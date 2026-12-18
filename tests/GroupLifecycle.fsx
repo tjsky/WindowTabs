@@ -92,6 +92,7 @@ let main() =
             member _.groupIcon _ = None
             member _.setGroupIcon(_,_) = ()
             member _.appWindows = workspaceWindows
+            member _.appWindowsChanged = (new Event<unit>()).Publish
             member _.getAutoGroupingEnabled _ = autoGroupingOn.Value
             member _.setAutoGroupingEnabled _ _ = ()
             member _.tabAppearanceInfo = ThemeService.currentAppearance()

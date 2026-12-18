@@ -95,8 +95,16 @@ type ProgramView() as this=
                     if not panel.IsDisposed then
                         showColors (apps())
                         list.Invalidate()))
-        // Apps opened since the last look join the list when the page is shown again or the
-        // settings window comes back to the front.
+        // Apps open and close while the page is up: the list follows them, looking once per burst.
+        let appChange = new CoalescedAction(250, fun () ->
+            if not panel.IsDisposed && panel.Visible then this.populateNodes())
+        let appWindowsEvent = Services.program.appWindowsChanged
+        let appWindowsHandler = Handler<unit>(fun _ _ ->
+            if not panel.IsDisposed then
+                invoker.asyncInvoke(fun () ->
+                    if not panel.IsDisposed && panel.Visible then appChange.Request()))
+        appWindowsEvent.AddHandler(appWindowsHandler)
+        // The page also catches up when it is shown again or the settings window comes back to the front.
         let rescan = EventHandler(fun _ _ -> if panel.Visible then this.populateNodes())
         let mutable owner : Form = null
         let watchOwner() =
@@ -113,8 +121,10 @@ type ProgramView() as this=
         panel.Disposed.Add(fun _ ->
             if not (isNull owner) then owner.Activated.RemoveHandler(rescan)
             (scanner :> IDisposable).Dispose()
+            (appChange :> IDisposable).Dispose()
             subscription.Dispose()
             colorSubscription.Dispose()
+            appWindowsEvent.RemoveHandler(appWindowsHandler)
             ImgHelper.disposeItems list.Roots)
 
     member private this.populateNodes() =

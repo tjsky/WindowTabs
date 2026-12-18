@@ -108,6 +108,7 @@ type DispatchedProgram(inner:IProgram, dispatcher:IDispatcher) =
         member _.groupIcon hwnd = dispatcher.Send(fun () -> inner.groupIcon hwnd)
         member _.setGroupIcon(hwnd,path) = dispatcher.Send(fun () -> inner.setGroupIcon(hwnd,path))
         member _.appWindows = dispatcher.Send(fun () -> inner.appWindows)
+        member _.appWindowsChanged = dispatcher.Send(fun () -> inner.appWindowsChanged)
         member _.getAutoGroupingEnabled path = dispatcher.Send(fun () -> inner.getAutoGroupingEnabled path)
         member _.setAutoGroupingEnabled path enabled = dispatcher.Send(fun () -> inner.setAutoGroupingEnabled path enabled)
         member _.tabAppearanceInfo = dispatcher.Send(fun () -> inner.tabAppearanceInfo)

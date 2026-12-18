@@ -85,6 +85,8 @@ type Program(lifetime:LifetimeScope, ?settings:Settings) as this =
 
     let inShutdown = Cell.create(false)
     let isSubscribed = lifetime.Own(new OwnedSubscriptions<IntPtr>())
+    /// For the app rules page, which lists running apps: a look at the desktop may have changed them.
+    let appWindowsChangedEvent = Event<unit>()
     /// Subscribed while full screen, with their moves: watched anew once they are windows again.
     let subscribedFullScreen = HashSet<IntPtr>()
     let isDroppedAndAwaitingGrouping = Cell.create(Set2())
@@ -738,6 +740,7 @@ type Program(lifetime:LifetimeScope, ?settings:Settings) as this =
             this.destroyEmptyGroups()
             this.removeUntabableWindows()
             this.forgetClosedWindows()
+            appWindowsChangedEvent.Trigger()
 
         this.exitIfNeeded() )
 
@@ -755,6 +758,7 @@ type Program(lifetime:LifetimeScope, ?settings:Settings) as this =
                         if group.windows.contains((=)hwnd) then group.removeWindow(hwnd))
                     if not exists then this.forgetWindow hwnd
             this.destroyEmptyGroups()
+            appWindowsChangedEvent.Trigger()
         this.exitIfNeeded() )
 
     member this.ensureWindowIsSubscribed(window:Window) =
@@ -1588,6 +1592,8 @@ type Program(lifetime:LifetimeScope, ?settings:Settings) as this =
 
         member x.appWindows =
             os.windowsInZorder.where(this.isAppWindow).map(fun w -> w.hwnd)
+
+        member x.appWindowsChanged = appWindowsChangedEvent.Publish
 
         member x.getAutoGroupingEnabled procPath =
             not(AppGroupingRules.hasEnabled settingsManager.settings.appGroupingRules procPath) &&

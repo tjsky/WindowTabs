@@ -471,6 +471,7 @@ let main() =
     let rejected = SettingsShortcut.encode (Keys.Control ||| Keys.B)
     let grouping = Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
     let mouse = Event<int32 * IntPtr>()
+    let appWindowsChanged = Event<unit>()
     // One group made by dragging tabs, as the program remembers it, and the ones taken apart.
     // An open window with an icon of its own stands for the Downloads folder.
     let openWindow = new Form(ShowInTaskbar=false,Icon=SystemIcons.Information)
@@ -502,6 +503,7 @@ let main() =
         member _.groupIcon _ = None
         member _.setGroupIcon(_,_) = ()
         member _.appWindows = List2()
+        member _.appWindowsChanged = appWindowsChanged.Publish
         member _.getAutoGroupingEnabled path = lock grouping (fun () -> grouping.Contains path)
         member _.setAutoGroupingEnabled path enabled =
             lock grouping (fun () -> (if enabled then grouping.Add path else grouping.Remove path) |> ignore)
@@ -1212,7 +1214,8 @@ let main() =
         form.PerformLayout()
         Application.DoEvents()
         appWindow.Value <- IntPtr.Zero
-        typeof<ProgramView>.GetMethod("populateNodes",BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(view,[||]) |> ignore
+        // Discovery reporting a change refreshes the page on its own, without switching away and back.
+        appWindowsChanged.Trigger()
         clock.Restart()
         while list.Roots.Count>0 && clock.ElapsedMilliseconds<5000L do
             Application.DoEvents()

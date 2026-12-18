@@ -198,6 +198,8 @@ type IProgram =
     /// Chooses, or with None clears, the picture for the taskbar button of a window's group.
     abstract member setGroupIcon : IntPtr * string option -> unit
     abstract member appWindows : List2<IntPtr>
+    /// Raised after discovery looked at the desktop, so apps may have opened, closed or changed windows.
+    abstract member appWindowsChanged: IEvent<unit>
     abstract member getAutoGroupingEnabled : string -> bool
     abstract member setAutoGroupingEnabled : string -> bool -> unit
     abstract member tabAppearanceInfo : TabAppearanceInfo

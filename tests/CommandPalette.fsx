@@ -104,6 +104,7 @@ let main() =
             member _.groupIcon _ = None
             member _.setGroupIcon(_,path) = calls.Enqueue(sprintf "setGroupIcon %A" path)
             member _.appWindows = List2()
+            member _.appWindowsChanged = (new Event<unit>()).Publish
             member _.getAutoGroupingEnabled path = match autoGrouped.TryGetValue path with | true,on -> on | _ -> false
             member _.setAutoGroupingEnabled path enabled = autoGrouped.[path] <- enabled
             member _.tabAppearanceInfo = ThemeService.currentAppearance()

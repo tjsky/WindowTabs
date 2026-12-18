@@ -30,6 +30,7 @@ let run measure iterations (pixels:Bitmap -> string) (results:JArray) (images:JA
             member _.setIsTabbingEnabledForProcesses _ _ = ()
             member _.getIsTabbingEnabledForProcess _ = false })
         let mouse = Event<int32 * IntPtr>()
+        let appWindowsChanged = Event<unit>()
         Services.register<IProgram>({ new IProgram with
             member _.version = "benchmark"
             member _.isFirstRun = false
@@ -47,6 +48,7 @@ let run measure iterations (pixels:Bitmap -> string) (results:JArray) (images:JA
             member _.groupIcon _ = None
             member _.setGroupIcon(_,_) = ()
             member _.appWindows = List2()
+            member _.appWindowsChanged = appWindowsChanged.Publish
             member _.getAutoGroupingEnabled _ = false
             member _.setAutoGroupingEnabled _ _ = ()
             member _.tabAppearanceInfo = ThemeService.currentAppearance()

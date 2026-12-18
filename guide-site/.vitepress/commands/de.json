@@ -1,0 +1,765 @@
+[
+    {
+        "id":  "next-tab",
+        "category":  "TabCommands",
+        "name":  "Zum nächsten Tab wechseln",
+        "description":  "Zeigt das Fenster auf dem nächsten Tab dieser Gruppe.",
+        "keywords":  "Tastenkürzel Tastenkombination Hotkey"
+    },
+    {
+        "id":  "previous-tab",
+        "category":  "TabCommands",
+        "name":  "Zum vorherigen Tab wechseln",
+        "description":  "Zeigt das Fenster auf dem vorherigen Tab dieser Gruppe.",
+        "keywords":  "Tastenkürzel Tastenkombination Hotkey"
+    },
+    {
+        "id":  "switch-to-tab-1",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 1 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-2",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 2 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-3",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 3 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-4",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 4 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-5",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 5 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-6",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 6 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-7",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 7 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-8",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 8 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "switch-to-tab-9",
+        "category":  "TabCommands",
+        "name":  "Zu Tab 9 wechseln",
+        "description":  "",
+        "keywords":  ""
+    },
+    {
+        "id":  "last-used-tab",
+        "category":  "TabCommands",
+        "name":  "Zum zuletzt verwendeten Tab wechseln",
+        "description":  "Wechselt zum vorher aktiven Tab; erneut drücken, um zurückzukehren.",
+        "keywords":  "Tastenkürzel zuletzt zurück wechseln umschalten"
+    },
+    {
+        "id":  "switch-group-windows",
+        "category":  "TabCommands",
+        "name":  "Zwischen Fenstern dieser Gruppe wechseln",
+        "description":  "Wählen Sie ein Fenster aus dieser Tabgruppe aus.",
+        "keywords":  ""
+    },
+    {
+        "id":  "search-tabs",
+        "category":  "TabCommands",
+        "name":  "Fenster wechseln",
+        "description":  "Wechselt anhand des Titels oder App-Namens zu einem Fenster.",
+        "keywords":  "suchen finden"
+    },
+    {
+        "id":  "switch-groups",
+        "category":  "TabCommands",
+        "name":  "Gruppe wechseln",
+        "description":  "Wechselt per Name, Titel oder App zu einer Fenstergruppe.",
+        "keywords":  "suchen Gruppe Tabs"
+    },
+    {
+        "id":  "command-palette",
+        "category":  "TabCommands",
+        "name":  "Befehlspalette",
+        "description":  "Suchen Sie nach dem Namen eines Befehls oder einer Einstellung. Wählen Sie einen Befehl aus, um ihn auszuführen, oder eine Einstellung, um ihren Wert zu ändern.",
+        "keywords":  "Aktionen Suche überall"
+    },
+    {
+        "id":  "new-tab",
+        "category":  "TabCommands",
+        "name":  "Neuer Tab",
+        "description":  "Öffnet ein weiteres Fenster der App im aktiven Tab.",
+        "keywords":  "neues Fenster starten"
+    },
+    {
+        "id":  "close-tab",
+        "category":  "TabCommands",
+        "name":  "Tab schließen",
+        "description":  "Schließt das Fenster des aktiven Tabs.",
+        "keywords":  "Fenster schließen"
+    },
+    {
+        "id":  "rename-tab",
+        "category":  "TabCommands",
+        "name":  "Tab umbenennen",
+        "description":  "Ändert den Namen des aktiven Tabs. Lassen Sie das Feld leer, um wieder den Fenstertitel zu verwenden.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "reset-tab-name",
+        "category":  "TabCommands",
+        "name":  "Tabnamen zurücksetzen",
+        "description":  "Entfernt den eigenen Namen des Tabs, sodass wieder der Fenstertitel angezeigt wird.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "pin-tab",
+        "category":  "TabCommands",
+        "name":  "Tab anheften",
+        "description":  "Heftet den aktiven Tab an oder löst ihn wieder. Angeheftete Tabs stehen am Anfang der Gruppe und zeigen eine Stecknadel anstelle der Schaltfläche zum Schließen. Wenn Sie mehrere Tabs auf einmal schließen, bleiben sie geöffnet.",
+        "keywords":  "anheften lösen behalten"
+    },
+    {
+        "id":  "tab-color",
+        "category":  "TabCommands",
+        "name":  "Tabfarbe…",
+        "description":  "Wählen Sie eine Palettenfarbe für den aktiven Tab oder entfernen Sie die Farbe.",
+        "keywords":  "Farbe"
+    },
+    {
+        "id":  "tab-icon",
+        "category":  "TabCommands",
+        "name":  "Tabsymbol",
+        "description":  "Ändern Sie das Bild dieses Tabs. Das ursprüngliche Symbol bleibt unten rechts sichtbar.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "change-tab-icon",
+        "category":  "TabCommands",
+        "name":  "Tabsymbol ändern…",
+        "description":  "Ändern Sie das Bild dieses Tabs. Das ursprüngliche Symbol bleibt unten rechts sichtbar.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "restore-tab-icon",
+        "category":  "TabCommands",
+        "name":  "Tabsymbol wiederherstellen",
+        "description":  "Entfernt das benutzerdefinierte Tabsymbol und zeigt wieder das ursprüngliche Fenstersymbol an.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "custom-tab-color",
+        "category":  "TabCommands",
+        "name":  "Benutzerdefinierte Tabfarbe…",
+        "description":  "Wählen Sie eine eigene Farbe für den aktiven Tab.",
+        "keywords":  "Farbe Farben"
+    },
+    {
+        "id":  "remember-tab-color",
+        "category":  "TabCommands",
+        "name":  "Tabfarbe für diese App merken",
+        "description":  "Legt die Farbe des aktiven Tabs als Standard für diese App fest. Führen Sie den Befehl erneut aus, um die gespeicherte Farbe zu entfernen.",
+        "keywords":  "Farbe Farben"
+    },
+    {
+        "id":  "remember-group-color",
+        "category":  "TabCommands",
+        "name":  "Tabfarbe für diese Gruppe merken",
+        "description":  "Legt die Farbe des aktiven Tabs als Standard für eine appübergreifende oder manuell erstellte Gruppe fest. Führen Sie den Befehl erneut aus, um die gespeicherte Gruppenfarbe zu entfernen.",
+        "keywords":  "Farbe Farben"
+    },
+    {
+        "id":  "clear-tab-color",
+        "category":  "TabCommands",
+        "name":  "Tabfarbe entfernen",
+        "description":  "Entfernt die Farbe des aktiven Tabs und die für seine App und seine Gruppe gespeicherten Farben.",
+        "keywords":  "Farbe Farben"
+    },
+    {
+        "id":  "move-tab-left",
+        "category":  "TabCommands",
+        "name":  "Tab nach links verschieben",
+        "description":  "Verschiebt den Tab um eine Position nach links, bei seitlicher Tableiste nach oben.",
+        "keywords":  "umsortieren aufwärts"
+    },
+    {
+        "id":  "move-tab-right",
+        "category":  "TabCommands",
+        "name":  "Tab nach rechts verschieben",
+        "description":  "Verschiebt den Tab um eine Position nach rechts, bei seitlicher Tableiste nach unten.",
+        "keywords":  "umsortieren abwärts"
+    },
+    {
+        "id":  "new-group",
+        "category":  "GroupCommands",
+        "name":  "Neue Gruppe",
+        "description":  "Wählen Sie geöffnete Fenster für eine neue Tabgruppe aus.",
+        "keywords":  "zusammenführen verbinden Fenster"
+    },
+    {
+        "id":  "close-windows",
+        "category":  "TabCommands",
+        "name":  "Fenster schließen…",
+        "description":  "Fenster schließen…",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "add-existing-window",
+        "category":  "GroupCommands",
+        "name":  "Vorhandenes Fenster hinzufügen",
+        "description":  "Wählen Sie ein oder mehrere geöffnete Fenster aus, um sie der aktuellen Gruppe hinzuzufügen.",
+        "keywords":  "zusammenführen verbinden Fenster"
+    },
+    {
+        "id":  "sort-tabs",
+        "category":  "TabCommands",
+        "name":  "Nach App und Titel sortieren",
+        "description":  "Sortiert die Tabs der Gruppe nach App und dann nach Fenstertitel.",
+        "keywords":  "Reihenfolge"
+    },
+    {
+        "id":  "close-other-tabs",
+        "category":  "TabCommands",
+        "name":  "Andere Tabs schließen",
+        "description":  "Schließt die anderen Fenster der Gruppe. Der aktive Tab und angeheftete Tabs bleiben geöffnet.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "close-tabs-after",
+        "category":  "TabCommands",
+        "name":  "Tabs rechts schließen",
+        "description":  "Schließt die Fenster rechts vom aktiven Tab oder bei vertikaler Tableiste die Fenster darunter. Angeheftete Tabs bleiben offen.",
+        "keywords":  "Tab rechts unten danach"
+    },
+    {
+        "id":  "close-app-tabs",
+        "category":  "TabCommands",
+        "name":  "Alle Tabs dieser App schließen",
+        "description":  "Schließt in dieser Gruppe die Fenster derselben App wie der aktive Tab. Angeheftete Tabs bleiben offen.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "close-all-tabs",
+        "category":  "TabCommands",
+        "name":  "Alle Tabs schließen",
+        "description":  "Schließt alle Fenster der Gruppe außer denen mit angeheftetem Tab.",
+        "keywords":  "Tab"
+    },
+    {
+        "id":  "detach-tab",
+        "category":  "TabCommands",
+        "name":  "Tab in eine neue Gruppe verschieben",
+        "description":  "Verschiebt den aktiven Tab in eine eigene Gruppe.",
+        "keywords":  "lösen trennen Gruppierung aufheben"
+    },
+    {
+        "id":  "ungroup-tabs",
+        "category":  "GroupCommands",
+        "name":  "Diese Fenstergruppe auflösen",
+        "description":  "Löst die Gruppe in einzelne Fenster auf. Das aktive Fenster bleibt an seinem Platz.",
+        "keywords":  "Gruppierung aufheben trennen lösen teilen"
+    },
+    {
+        "id":  "group-app",
+        "category":  "GroupCommands",
+        "name":  "Fenster dieser App gruppieren",
+        "description":  "Holt alle Fenster der aktiven App in diese Gruppe, auch einzelne Fenster und Fenster aus anderen Gruppen.",
+        "keywords":  "Fenster zusammenführen sammeln verbinden"
+    },
+    {
+        "id":  "edit-groups",
+        "category":  "GroupCommands",
+        "name":  "Gruppen bearbeiten…",
+        "description":  "Verschieben Sie Tabs zwischen Gruppen oder führen Sie ganze Gruppen zusammen. Die Änderungen werden beim Speichern übernommen.",
+        "keywords":  "Gruppeneditor Layout neu ordnen organisieren"
+    },
+    {
+        "id":  "move-tab-to-group",
+        "category":  "TabCommands",
+        "name":  "Tab in eine Gruppe verschieben…",
+        "description":  "Wählen Sie die Gruppe aus, in die Sie den aktiven Tab verschieben möchten. Suchen Sie nach dem Gruppennamen oder dem Titel eines Tabs.",
+        "keywords":  "hinzufügen zusammenführen"
+    },
+    {
+        "id":  "group-icons-only",
+        "category":  "GroupCommands",
+        "name":  "Nur Symbole anzeigen (diese Gruppe)",
+        "description":  "Blendet die Tabtitel in dieser Gruppe aus. Führen Sie den Befehl erneut aus, um sie wieder einzublenden.",
+        "keywords":  "Titel kompakt"
+    },
+    {
+        "id":  "group-tab-position",
+        "category":  "GroupCommands",
+        "name":  "Tabposition (diese Gruppe)…",
+        "description":  "Diese Änderung gilt nur für die aktuelle Gruppe. Die Vorgabe für neue Gruppen können Sie in den Einstellungen ändern.",
+        "keywords":  "verschieben oben unten links rechts Seite"
+    },
+    {
+        "id":  "group-always-on-top",
+        "category":  "GroupCommands",
+        "name":  "Fenster oder Gruppe immer im Vordergrund halten",
+        "description":  "Hält das aktuelle Fenster oder die Gruppe im Vordergrund. Erneutes Ausführen hebt die Fixierung auf.",
+        "keywords":  "immer im Vordergrund"
+    },
+    {
+        "id":  "minimize-window",
+        "category":  "GroupCommands",
+        "name":  "Fenster minimieren",
+        "description":  "Minimiert das aktive Fenster.",
+        "keywords":  "Fenster ausblenden minimieren"
+    },
+    {
+        "id":  "maximize-window",
+        "category":  "GroupCommands",
+        "name":  "Fenster maximieren oder wiederherstellen",
+        "description":  "Maximiert das aktive Fenster oder stellt bei einem maximierten Fenster die vorherige Größe wieder her.",
+        "keywords":  "Fenster maximieren wiederherstellen vergrößern"
+    },
+    {
+        "id":  "snap-window-left",
+        "category":  "GroupCommands",
+        "name":  "Fenster an der linken Bildschirmhälfte andocken",
+        "description":  "Ordnet das aktive Fenster auf der linken Hälfte seines Bildschirms an.",
+        "keywords":  "Fenster andocken links Hälfte anordnen"
+    },
+    {
+        "id":  "snap-window-right",
+        "category":  "GroupCommands",
+        "name":  "Fenster an der rechten Bildschirmhälfte andocken",
+        "description":  "Ordnet das aktive Fenster auf der rechten Hälfte seines Bildschirms an.",
+        "keywords":  "Fenster andocken rechts Hälfte anordnen"
+    },
+    {
+        "id":  "move-window-next-monitor",
+        "category":  "GroupCommands",
+        "name":  "Fenster auf den nächsten Monitor verschieben",
+        "description":  "Verschiebt das aktive Fenster auf den nächsten Bildschirm.",
+        "keywords":  "Fenster Monitor Bildschirm verschieben nächster"
+    },
+    {
+        "id":  "close-window",
+        "category":  "GroupCommands",
+        "name":  "Fenster schließen",
+        "description":  "Schließt das aktive Fenster, auch wenn es keine Tabs hat.",
+        "keywords":  "Fenster schließen beenden"
+    },
+    {
+        "id":  "group-keep-window-sizes",
+        "category":  "GroupCommands",
+        "name":  "Größe und Position jedes Fensters beibehalten",
+        "description":  "Beim Tabwechsel behält jedes Fenster seine eigene Größe und Position.",
+        "keywords":  "unabhängige Fenster"
+    },
+    {
+        "id":  "group-inactive-off-screen",
+        "category":  "GroupCommands",
+        "name":  "Inaktive Fenster außerhalb des Bildschirms halten",
+        "description":  "Nützlich für transparente Fenster.",
+        "keywords":  "Fensterverhalten"
+    },
+    {
+        "id":  "group-tab-alignment",
+        "category":  "GroupCommands",
+        "name":  "Tabausrichtung (diese Gruppe)…",
+        "description":  "Diese Änderung gilt nur für die aktuelle Gruppe. Die Vorgabe für neue Gruppen können Sie in den Einstellungen ändern.",
+        "keywords":  "verschieben Ausrichtung zentrieren Mitte"
+    },
+    {
+        "id":  "group-auto-hide",
+        "category":  "GroupCommands",
+        "name":  "Tabs automatisch ausblenden (diese Gruppe)…",
+        "description":  "Diese Änderung gilt nur für die aktuelle Gruppe. Die Vorgabe für neue Gruppen können Sie in den Einstellungen ändern.",
+        "keywords":  "einklappen ausblenden"
+    },
+    {
+        "id":  "combine-group-taskbar-icons",
+        "category":  "GroupCommands",
+        "name":  "Symbole in der Taskleiste gruppieren (diese Gruppe)",
+        "description":  "Diese Änderung gilt nur für die aktuelle Gruppe. Die Vorgabe für neue Gruppen können Sie in den Einstellungen ändern.",
+        "keywords":  "zusammenfassen Taskleiste"
+    },
+    {
+        "id":  "change-group-icon",
+        "category":  "GroupCommands",
+        "name":  "Taskleistensymbol ändern…",
+        "description":  "Verfügbar, wenn die Gruppe ein gemeinsames Taskleistensymbol verwendet.",
+        "keywords":  "Bild Symbol"
+    },
+    {
+        "id":  "restore-group-icon",
+        "category":  "GroupCommands",
+        "name":  "Taskleistensymbol wiederherstellen",
+        "description":  "Verfügbar, wenn die Gruppe ein gemeinsames Taskleistensymbol verwendet.",
+        "keywords":  "Standardsymbol"
+    },
+    {
+        "id":  "tabs-for-app",
+        "category":  "GroupCommands",
+        "name":  "Tabs für diese App verwenden",
+        "description":  "Aktiviert oder deaktiviert Tabs für die App des aktiven Fensters.",
+        "keywords":  "aktivieren deaktivieren App Anwendung"
+    },
+    {
+        "id":  "auto-group-app",
+        "category":  "GroupCommands",
+        "name":  "Fenster dieser App automatisch gruppieren",
+        "description":  "Gruppiert neue Fenster der aktuellen App automatisch.",
+        "keywords":  "Anwendung App Gruppierung gruppieren"
+    },
+    {
+        "id":  "number-shortcut-for-app",
+        "category":  "GroupCommands",
+        "name":  "In dieser App Tabs per Nummer wechseln",
+        "description":  "Verwenden Sie in dieser App Tastenkürzel mit Ziffern, um Tabs nach ihrer Position auszuwählen.",
+        "keywords":  "Ziffer Nummer Zahl Anwendung App"
+    },
+    {
+        "id":  "tab-shortcuts-for-app",
+        "category":  "GroupCommands",
+        "name":  "In dieser App Tastenkürzel für Tabs verwenden",
+        "description":  "Deaktivieren Sie diese Option, damit die App Tastenkürzel für Tabs einschließlich der Zahlenkombinationen selbst verarbeitet. Globale Tastenkürzel von WindowTabs bleiben aktiv.",
+        "keywords":  "ausschließen Ausschlussliste Blacklist Anwendung App Tasten"
+    },
+    {
+        "id":  "mouse-gestures-for-app",
+        "category":  "GroupCommands",
+        "name":  "Gesten in dieser App verwenden",
+        "description":  "Wenn Sie diese Option deaktivieren, sind in dieser App auch globale Gesten ausgeschaltet. Die App verarbeitet Rechtsklicks und das Ziehen mit der rechten Maustaste selbst.",
+        "keywords":  "Mausgesten Gesten ausschließen Rechtsklick"
+    },
+    {
+        "id":  "split-next",
+        "category":  "SplitCommands",
+        "name":  "Ansicht mit dem nächsten Tab teilen",
+        "description":  "Zeigt den aktiven und den nächsten Tab nebeneinander.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-pick-right",
+        "category":  "SplitCommands",
+        "name":  "Fenster rechts hinzufügen…",
+        "description":  "Ein geöffnetes Fenster auswählen und rechts neben dem aktuellen Fenster anordnen.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-pick-below",
+        "category":  "SplitCommands",
+        "name":  "Fenster unten hinzufügen…",
+        "description":  "Ein geöffnetes Fenster auswählen und unter dem aktuellen Fenster anordnen.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-pick-left",
+        "category":  "SplitCommands",
+        "name":  "Fenster links hinzufügen…",
+        "description":  "Ein geöffnetes Fenster auswählen und links neben dem aktuellen Fenster anordnen.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-pick-above",
+        "category":  "SplitCommands",
+        "name":  "Fenster oben hinzufügen…",
+        "description":  "Ein geöffnetes Fenster auswählen und über dem aktuellen Fenster anordnen.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-focus-left",
+        "category":  "SplitCommands",
+        "name":  "Zum linken Bereich wechseln",
+        "description":  "Verschiebt den Eingabefokus in den Bereich links neben dem aktuellen Bereich.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-focus-right",
+        "category":  "SplitCommands",
+        "name":  "Zum rechten Bereich wechseln",
+        "description":  "Verschiebt den Eingabefokus in den Bereich rechts neben dem aktuellen Bereich.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-focus-up",
+        "category":  "SplitCommands",
+        "name":  "Zum oberen Bereich wechseln",
+        "description":  "Verschiebt den Eingabefokus in den Bereich über dem aktuellen Bereich.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-focus-down",
+        "category":  "SplitCommands",
+        "name":  "Zum unteren Bereich wechseln",
+        "description":  "Verschiebt den Eingabefokus in den Bereich unter dem aktuellen Bereich.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-focus-other",
+        "category":  "SplitCommands",
+        "name":  "Zum nächsten Bereich wechseln",
+        "description":  "Wechselt der Reihe nach durch die Bereiche und blendet ausgeblendete Bereiche wieder ein.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-swap",
+        "category":  "SplitCommands",
+        "name":  "Bereiche tauschen",
+        "description":  "Tauscht den aktiven Bereich mit dem Inhalt auf der anderen Seite der Trennlinie.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-equalize",
+        "category":  "SplitCommands",
+        "name":  "Bereiche gleich groß machen",
+        "description":  "Verteilt den Platz gleichmäßig auf beide Seiten der aktuellen Trennlinie.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-turn",
+        "category":  "SplitCommands",
+        "name":  "Teilungsrichtung wechseln",
+        "description":  "Wechselt zwischen nebeneinander und untereinander angeordneten Bereichen.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-close-pane",
+        "category":  "SplitCommands",
+        "name":  "Aktiven Bereich schließen",
+        "description":  "Der aktive Bereich verlässt die geteilte Ansicht. Der benachbarte Bereich nimmt seinen Platz ein. Das Fenster bleibt als Tab geöffnet.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "split-end",
+        "category":  "SplitCommands",
+        "name":  "Geteilte Ansicht beenden",
+        "description":  "Kehrt zur Tabansicht zurück, in der jeweils nur ein Fenster zu sehen ist.",
+        "keywords":  "geteilte Ansicht Bereich"
+    },
+    {
+        "id":  "save-group-template",
+        "category":  "GroupCommands",
+        "name":  "Aktuelle Gruppe als Vorlage speichern",
+        "description":  "Speichert die Apps und Ordner der Gruppe in der Reihenfolge der Tabs. Ungespeicherte Inhalte und App-Sitzungen werden nicht übernommen.",
+        "keywords":  "Gruppenvorlagen"
+    },
+    {
+        "id":  "new-group-from-template",
+        "category":  "AppCommands",
+        "name":  "Neue Gruppe aus einer Vorlage öffnen",
+        "description":  "Speichert die Apps und Ordner der Gruppe in der Reihenfolge der Tabs. Ungespeicherte Inhalte und App-Sitzungen werden nicht übernommen.",
+        "keywords":  "Gruppenvorlagen"
+    },
+    {
+        "id":  "manage-group-templates",
+        "category":  "AppCommands",
+        "name":  "Gruppenvorlagen verwalten",
+        "description":  "Speichert die Apps und Ordner der Gruppe in der Reihenfolge der Tabs. Ungespeicherte Inhalte und App-Sitzungen werden nicht übernommen.",
+        "keywords":  "Gruppenvorlagen"
+    },
+    {
+        "id":  "save-workspace",
+        "category":  "WorkspaceCommands",
+        "name":  "Arbeitsbereich speichern",
+        "description":  "Speichert die aktuellen Fenster mit ihren Gruppen und Positionen als neuen Arbeitsbereich.",
+        "keywords":  "Arbeitsbereich Layout Anordnung"
+    },
+    {
+        "id":  "restore-workspace",
+        "category":  "WorkspaceCommands",
+        "name":  "Arbeitsbereich wiederherstellen",
+        "description":  "Stellt den zuletzt gespeicherten oder wiederhergestellten Arbeitsbereich wieder her.",
+        "keywords":  "Arbeitsbereich Layout Anordnung"
+    },
+    {
+        "id":  "restore-workspace-named",
+        "category":  "WorkspaceCommands",
+        "name":  "Arbeitsbereich wiederherstellen…",
+        "description":  "Wählen Sie einen gespeicherten Arbeitsbereich, um seine Fenster und deren Anordnung wiederherzustellen.",
+        "keywords":  "Layout Anordnung"
+    },
+    {
+        "id":  "delete-workspace",
+        "category":  "WorkspaceCommands",
+        "name":  "Arbeitsbereich löschen…",
+        "description":  "Der ausgewählte Arbeitsbereich wird sofort gelöscht. Geöffnete Fenster bleiben geöffnet.",
+        "keywords":  "entfernen löschen Layout Anordnung"
+    },
+    {
+        "id":  "swap-tab-colors",
+        "category":  "SettingsCommands",
+        "name":  "Farben aktiver und inaktiver Tabs tauschen",
+        "description":  "Tauscht die Hintergrundfarben aktiver und inaktiver Tabs.",
+        "keywords":  "Farbe Farben"
+    },
+    {
+        "id":  "reset-tab-colors",
+        "category":  "SettingsCommands",
+        "name":  "Tabfarben zurücksetzen",
+        "description":  "Stellt die Farben der ausgewählten Voreinstellung wieder her.",
+        "keywords":  "Farbe Farben"
+    },
+    {
+        "id":  "open-settings",
+        "category":  "SettingsCommands",
+        "name":  "Einstellungen öffnen",
+        "description":  "Öffnet die Einstellungen von WindowTabs, um die Darstellung, Tastenkürzel und Anwendungsregeln zu ändern.",
+        "keywords":  "Einstellungen Präferenzen Optionen"
+    },
+    {
+        "id":  "edge-top-up",
+        "category":  "SettingsCommands",
+        "name":  "Oberer Rand · Nach oben scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-top-down",
+        "category":  "SettingsCommands",
+        "name":  "Oberer Rand · Nach unten scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-top-middle",
+        "category":  "SettingsCommands",
+        "name":  "Oberer Rand · Mittelklick",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-bottom-up",
+        "category":  "SettingsCommands",
+        "name":  "Unterer Rand · Nach oben scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-bottom-down",
+        "category":  "SettingsCommands",
+        "name":  "Unterer Rand · Nach unten scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-bottom-middle",
+        "category":  "SettingsCommands",
+        "name":  "Unterer Rand · Mittelklick",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-left-up",
+        "category":  "SettingsCommands",
+        "name":  "Linker Rand · Nach oben scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-left-down",
+        "category":  "SettingsCommands",
+        "name":  "Linker Rand · Nach unten scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-left-middle",
+        "category":  "SettingsCommands",
+        "name":  "Linker Rand · Mittelklick",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-right-up",
+        "category":  "SettingsCommands",
+        "name":  "Rechter Rand · Nach oben scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-right-down",
+        "category":  "SettingsCommands",
+        "name":  "Rechter Rand · Nach unten scrollen",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "edge-right-middle",
+        "category":  "SettingsCommands",
+        "name":  "Rechter Rand · Mittelklick",
+        "description":  "Drehen Sie am äußeren Bildschirmrand das Mausrad oder drücken Sie die mittlere Maustaste, um eine Aktion auszuführen.",
+        "keywords":  "Mausgeste Rand Mausrad Mittelklick Lautstärke"
+    },
+    {
+        "id":  "corner-top-left",
+        "category":  "SettingsCommands",
+        "name":  "Obere linke Ecke",
+        "description":  "Lassen Sie den Mauszeiger in einer äußeren Bildschirmecke ruhen, um eine Aktion auszulösen.",
+        "keywords":  "Mausgeste aktive Ecke Auslöser"
+    },
+    {
+        "id":  "corner-top-right",
+        "category":  "SettingsCommands",
+        "name":  "Obere rechte Ecke",
+        "description":  "Lassen Sie den Mauszeiger in einer äußeren Bildschirmecke ruhen, um eine Aktion auszulösen.",
+        "keywords":  "Mausgeste aktive Ecke Auslöser"
+    },
+    {
+        "id":  "corner-bottom-left",
+        "category":  "SettingsCommands",
+        "name":  "Untere linke Ecke",
+        "description":  "Lassen Sie den Mauszeiger in einer äußeren Bildschirmecke ruhen, um eine Aktion auszulösen.",
+        "keywords":  "Mausgeste aktive Ecke Auslöser"
+    },
+    {
+        "id":  "corner-bottom-right",
+        "category":  "SettingsCommands",
+        "name":  "Untere rechte Ecke",
+        "description":  "Lassen Sie den Mauszeiger in einer äußeren Bildschirmecke ruhen, um eine Aktion auszulösen.",
+        "keywords":  "Mausgeste aktive Ecke Auslöser"
+    },
+    {
+        "id":  "open-system-screenshot",
+        "category":  "AppCommands",
+        "name":  "Screenshot erstellen",
+        "description":  "Öffnet das Snipping Tool von Windows (ms-screenclip:).",
+        "keywords":  "Screenshot Bildschirmaufnahme Snipping Tool OCR screenclip"
+    },
+    {
+        "id":  "refresh-windows",
+        "category":  "AppCommands",
+        "name":  "Fenster erneut suchen",
+        "description":  "Sucht nach geöffneten Fenstern, die WindowTabs übersehen hat, und gruppiert die dafür geeigneten Fenster.",
+        "keywords":  "erneut suchen aktualisieren neu laden"
+    },
+    {
+        "id":  "exit",
+        "category":  "AppCommands",
+        "name":  "WindowTabs beenden",
+        "description":  "Beendet WindowTabs und zeigt jedes Fenster wieder einzeln an.",
+        "keywords":  "beenden schließen"
+    }
+]

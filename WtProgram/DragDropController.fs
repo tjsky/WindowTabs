@@ -1,4 +1,4 @@
-﻿namespace Bemo
+namespace Bemo
 open System
 open System.Windows.Forms
 
@@ -51,6 +51,18 @@ module DragRouting =
     let movesToStrip (strips:Map2<IntPtr,IDragDropTarget>) (pt:Pt) (current:IntPtr) (hit:IntPtr) =
         hit<>IntPtr.Zero && hit<>current && takenBy strips pt hit
 
+    /// A drag can stop before the window it carried has moved out of the way. Recheck
+    /// the exposed surface in stacking order, stopping at the first real obstruction.
+    let exposedAt (pt:Pt) (layouts:Map2<IntPtr,ILayoutDropTarget>) =
+        Win32Helper.GetWindowsInZOrder()
+        |> Array.tryFind(fun hwnd ->
+            WinUserApi.IsWindowVisible hwnd && not (WinUserApi.IsIconic hwnd) &&
+            (Win32Helper.GetVisibleWindowRectangle hwnd).Rect.containsPoint pt &&
+            not (WindowCloaking.IsCloaked hwnd) &&
+            (layouts.contains hwnd ||
+             (WinUserApi.GetWindowLong(hwnd,WindowLongFieldOffset.GWL_EXSTYLE).ToInt64() &&& 0x20L)=0L))
+        |> Option.filter layouts.contains
+
     /// The top-level window under a point, and its owner. The point lands on an app's child
     /// window, a browser's page say, which no group knows: over such apps a dragged tab never
     /// offered a pane.
@@ -59,6 +71,110 @@ module DragRouting =
         let root = if hit=IntPtr.Zero then IntPtr.Zero else WinUserApi.GetAncestor(hit,GetAncestorConstants.GA_ROOT)
         let owner = if root=IntPtr.Zero then IntPtr.Zero else WinUserApi.GetWindow(root,GetWindowConstants.GW_OWNER)
         root,owner
+
+    /// A point just below the row hits its member window, or an owned helper, instead of the strip.
+    let batchSlot (strips:Map2<IntPtr,IDragDropTarget>) (layouts:Map2<IntPtr,ILayoutDropTarget>) members pt hit owner preview =
+        let candidate =
+            match strips.tryFind hit with
+            | Some target -> Some(box target)
+            | None -> layouts.tryFind hit |> Option.orElseWith(fun () -> layouts.tryFind owner) |> Option.map box
+        candidate |> Option.bind(function
+            | :? IBatchSlot as target ->
+                let bounds = preview |> Option.bind(fun (shown,rects) -> if obj.ReferenceEquals(shown,target) then Some rects else None)
+                target.slot(pt,members,bounds) |> Option.map(fun slot -> target,slot)
+            | _ -> None)
+
+type BatchDragState(batch:BatchDrag, source:IBatchSlot, aim, floating:AnimationWindow, offset:Pt) =
+    let row = lazy(AnimationWindow(OS()))
+    let carried = batch.members |> List.map Tab |> Set.ofList
+    let mutable shown = None
+    let mutable windowsHidden = false
+    let hideWindows hide =
+        if hide<>windowsHidden then
+            windowsHidden <- hide
+            batch.members |> List.iter(if hide then BatchDragWindows.hide else BatchDragWindows.restore)
+    let timer = new Timer(Interval=15)
+    let clock = Diagnostics.Stopwatch()
+    let mutable preview : BatchRowPreview option = None
+    let mutable pointer = Pt.empty
+    let mutable painted = Map.empty<Tab,Pt>
+    let mutable offsets = Map.empty<Tab,Pt>
+    let draw() =
+        match preview with
+        | None -> timer.Stop()
+        | Some scene ->
+            let t = max 0.0 (1.0 - clock.Elapsed.TotalMilliseconds / 180.0)
+            let remaining = t*t*t
+            let positions = scene.positions pointer |> Map.map(fun tab point ->
+                match offsets.TryFind tab with
+                | Some delta -> point.add(delta.mulf(remaining,remaining))
+                | None -> point)
+            if positions<>painted then
+                row.Value.setImage(scene.draw positions)
+                painted <- positions
+            if remaining<=0.0 || offsets.IsEmpty then timer.Stop()
+    let hidden = Set.toList carried
+    let mutable covered : (IntPtr * IBatchSlot) option = None
+    let uncover() =
+        covered |> Option.iter(fun (hwnd,target) ->
+            target.mask((if hwnd=batch.source then hidden else []),false))
+        covered <- None
+    do
+        source.mask(hidden,false)
+        timer.Tick.Add(fun _ -> draw())
+    let locate (pt:Pt) =
+        let bounds =
+            match covered,preview,shown with
+            | Some(_,target),Some scene,Some(_,order) ->
+                Some(target,{order=order;motion=pt.sub pointer;painted=scene.screenBounds painted
+                             next=scene.screenBounds(scene.positions pt)})
+            | _ -> None
+        aim pt bounds
+    member _.destination pt = locate pt |> Option.map snd
+    interface IDragState with
+        member _.mouseMove pt =
+            match locate pt with
+            | Some(target:IBatchSlot,((strip,order) as slot)) ->
+                if strip<>batch.source then hideWindows true
+                pointer <- pt
+                if shown<>Some slot then
+                    let scene = target.picture(batch,order)
+                    if Option.map fst covered<>Some strip then
+                        uncover()
+                        target.mask((if strip=batch.source then hidden else []),true)
+                        covered <- Some(strip,target)
+                    offsets <-
+                        if SystemInformation.UIEffectsEnabled && Option.map fst shown=Some strip then
+                            scene.positions pt |> Map.toList |> List.choose(fun (tab,point) ->
+                                match painted.TryFind tab with
+                                | Some previous when previous<>point && not(carried.Contains tab) -> Some(tab,previous.sub point)
+                                | _ -> None) |> Map.ofList
+                        else Map.empty
+                    preview <- Some scene
+                    painted <- Map.empty
+                    clock.Restart()
+                    row.Value.setLocation scene.location
+                    draw()
+                    row.Value.setIsVisible(true)
+                    shown <- Some slot
+                timer.Start()
+                floating.setIsVisible(false)
+            | None ->
+                hideWindows true
+                timer.Stop()
+                preview <- None
+                if row.IsValueCreated then row.Value.setIsVisible(false)
+                uncover()
+                shown <- None
+                floating.setLocation(pt.sub(offset))
+                floating.setIsVisible(true)
+        member _.dispose() =
+            hideWindows false
+            timer.Dispose()
+            preview <- None
+            if row.IsValueCreated then row.Value.Dispose()
+            uncover()
+            source.endBatch()
 
 type DragCapturedStateInfo = {
     target : IDragDropTarget
@@ -148,7 +264,7 @@ module LayoutDwell =
             | _ -> Some {key=key;zone=zone;anchor=pt;since=now;shown=false;offered=now},false
 
 type DragFloatingStateInfo = {
-    imageOffset : Pt
+    imageOffset : unit -> Pt
     targets: Map2<IntPtr, IDragDropTarget>
     layoutTargets: Map2<IntPtr, ILayoutDropTarget>
     data: obj
@@ -169,6 +285,7 @@ type DragFloatingState(info:DragFloatingStateInfo) =
     let mutable aimed : (IntPtr * ILayoutDropTarget * Pt) option = None
     /// The window a split was just flung away from, while the pointer stays over it.
     let mutable flung : IntPtr option = None
+    let mutable retryAt : Pt option = None
     let restTimer = new Timer(Interval=25)
     /// Where the pointer was a moment ago and when, and how fast it has moved since, in logical
     /// pixels a millisecond: measured over 20 ms or more, as single moves come too close together.
@@ -186,7 +303,7 @@ type DragFloatingState(info:DragFloatingStateInfo) =
         marked |> Option.iter(fun target -> target.clearPreview())
         marked <- None
     let float(ptScreen:Pt) =
-        animationWindow.setLocation(ptScreen.sub(info.imageOffset))
+        animationWindow.setLocation(ptScreen.sub(info.imageOffset()))
         animationWindow.setIsVisible(true)
     /// The preview for the pointer at `pt` over `key`, once it may show: one call to the group
     /// for what is there. The strip to join instead, when the point lies near its tabs.
@@ -195,7 +312,8 @@ type DragFloatingState(info:DragFloatingStateInfo) =
         | Some old when not(obj.ReferenceEquals(old,target)) -> old.clearPreview()
         | _ -> ()
         marked <- Some target
-        let now,radius = clock.ElapsedMilliseconds,Dpi.scale LayoutDwell.restRadius
+        let now = clock.ElapsedMilliseconds
+        let radius = Dpi.scaleAt (Dpi.forPoint pt.x pt.y) LayoutDwell.restRadius
         measure pt now
         if flung<>Some key then flung <- None
         match dwell,LayoutDwell.fling speed dwell with
@@ -220,10 +338,28 @@ type DragFloatingState(info:DragFloatingStateInfo) =
             aimed <- (if aim=SplitAim && not show then Some(key,target,pt) else None)
             if aimed.IsSome then restTimer.Start() else restTimer.Stop()
             None
+    let joinStrip strip ptScreen =
+        clearCandidate()
+        dwell <- None
+        flung <- None
+        aimed <- None
+        restTimer.Stop()
+        animationWindow.setIsVisible(false)
+        info.onDragIn(strip, ptScreen)
     do restTimer.Tick.Add(fun _ ->
-        match aimed with
-        | Some(key,target,pt) -> previewAt key target pt |> ignore
-        | None -> restTimer.Stop())
+        match aimed,retryAt with
+        | Some(key,target,pt),_ ->
+            match previewAt key target pt with
+            | Some strip when info.targets.contains strip -> joinStrip strip pt
+            | _ -> ()
+        | None,Some pt ->
+            retryAt <- None
+            restTimer.Stop()
+            DragRouting.exposedAt pt info.layoutTargets |> Option.iter(fun key ->
+                match previewAt key (info.layoutTargets.find key) pt with
+                | Some strip when info.targets.contains strip -> joinStrip strip pt
+                | _ -> ())
+        | None,None -> restTimer.Stop())
     /// Drops into the pane under the pointer; false when there is none, or its place is still
     /// growing: let go then, the tab comes out as when let go before the rest was over.
     member this.commit(pt) =
@@ -235,29 +371,25 @@ type DragFloatingState(info:DragFloatingStateInfo) =
         | _ -> false
     interface IDragState with
         member this.mouseMove(ptScreen) =
+            retryAt <- None
             let hit,owner = DragRouting.windowsAt ptScreen
-            let joinStrip strip =
-                clearCandidate()
-                dwell <- None
-                flung <- None
-                aimed <- None
-                restTimer.Stop()
-                animationWindow.setIsVisible(false)
-                info.onDragIn(strip, ptScreen)
             match DragRouting.resolve info.targets info.layoutTargets ptScreen hit owner with
-            | StripHit target -> joinStrip target
+            | StripHit target -> joinStrip target ptScreen
             | LayoutHit key ->
                 let target = info.layoutTargets.find key
                 // Over a group's window near its tabs, the tab goes with them.
                 match previewAt key target ptScreen with
-                | Some strip when info.targets.contains strip -> joinStrip strip
+                | Some strip when info.targets.contains strip -> joinStrip strip ptScreen
                 | _ -> float ptScreen
             | FreeHit ->
                 clearCandidate()
                 dwell <- None
                 flung <- None
                 aimed <- None
+                // Do the z-order walk once after motion stops, never on every mouse move.
+                retryAt <- Some ptScreen
                 restTimer.Stop()
+                restTimer.Start()
                 float ptScreen
         member this.dispose() =
             restTimer.Dispose()
@@ -269,7 +401,7 @@ type DragActionInfo = {
     layoutTargets : Map2<IntPtr, ILayoutDropTarget>
     notifications: Set2<IDragDropNotification>
     initialHwnd : IntPtr
-    image : (Img -> unit) -> Img
+    image : unit -> Img
     imageOffset : Pt
     initialPt : Pt
     data: obj
@@ -292,6 +424,9 @@ type DragAction(info:DragActionInfo) =
     let timer = new Timer()
     let animationWindowCell = Cell.create(None:Option<AnimationWindow>)
     let mutable finished = false
+    let invoker = InvokerService.invoker
+    let mutable carriedImage : Img option = None
+    let mutable previewOffset = Pt(0,0)
 
     member this.setNextState(newState:obj) =
         let newState = unbox<IDragState>(newState)
@@ -306,6 +441,8 @@ type DragAction(info:DragActionInfo) =
         timer.Dispose()
         dragStateCell.value.Value.dispose()
         animationWindowCell.value.iter <| fun window -> window.Dispose()
+        carriedImage |> Option.iter(fun image -> image.bitmap.Dispose())
+        carriedImage <- None
 
     member private this.notifyEnd() =
         info.targets.values.iter <| fun target -> target.dragEnd()
@@ -333,6 +470,14 @@ type DragAction(info:DragActionInfo) =
                 info.onCancel()
                 // Let go before a drag began, a click: cancelled with the button still down, none.
                 if drop.IsSome || not(info.buttonDown()) then info.clicked()
+            | :? BatchDragState as state,where ->
+                try
+                    let destination =
+                        try where |> Option.bind state.destination
+                        finally this.release()
+                    where |> Option.iter(fun pt ->
+                        Services.get<IBatchMove>().drop(unbox<BatchDrag> info.data,destination,pt))
+                finally this.notifyEnd()
             | :? DragCapturedState,Some _ ->
                 this.release()
                 this.notifyEnd()
@@ -376,7 +521,7 @@ type DragAction(info:DragActionInfo) =
             targets = info.targets
             layoutTargets = info.layoutTargets
             data = info.data
-            imageOffset = info.imageOffset
+            imageOffset = (fun () -> info.imageOffset.add(previewOffset))
             animationWindow = animationWindowCell.value.Value
             onDragIn = fun (targetHwnd, ptScreen) ->
                 this.dragEnter(targetHwnd, ptScreen, false)
@@ -395,7 +540,10 @@ type DragAction(info:DragActionInfo) =
                 onDragOut = fun(ptScreen) ->
                     let targetHwnd,_ = DragRouting.windowsAt ptScreen
                     if DragRouting.takenBy info.targets ptScreen targetHwnd then this.dragEnter(targetHwnd, ptScreen, false)
-                    else this.dragFloat()
+                    else
+                        this.dragFloat()
+                        // A single move can cross a monitor boundary and stop on a drop zone.
+                        dragStateCell.value.Value.mouseMove ptScreen
             })
         else
             if isInitial then target.dragExit()
@@ -407,24 +555,54 @@ type DragAction(info:DragActionInfo) =
             onBegin = fun() ->
                 animationWindowCell.value <-
                     let animationWindow = AnimationWindow(os)
-                    // The image carries its own see-through window; the tab on it stays solid.
-                    animationWindow.setAlpha(byte(0xFF))
-                    // The image comes drawn at the size it shows: its window small, its tab
-                    // readable. The window's picture may follow a moment later, from another
-                    // thread: printed before the drag could start, a large window held it up.
-                    let invoker = InvokerService.invoker
-                    let later (image:Img) =
-                        invoker.asyncInvoke(fun () ->
-                            match animationWindowCell.value with
-                            | Some window when not finished -> window.setImage image
-                            | _ -> image.bitmap.Dispose())
-                    try animationWindow.setImage(info.image later)
+                    try animationWindow.setImage(info.image())
                     with _ -> ()
                     Some(animationWindow)
+                match info.data with
+                | :? TabDragInfo as drag ->
+                    carriedImage <- Some(info.image())
+                    let (Tab hwnd) = drag.tab
+                    let limit = Sz(Dpi.scale 240,Dpi.scale 180)
+                    let cornerRadius = float32 (Dpi.scale 6)
+                    let shadowPadding = Dpi.scale 9
+                    // A detached tab leaves its group's capture cache; this picture belongs to
+                    // the drag so that completion still arrives after that membership is gone.
+                    ThreadHelper.queueBackground(fun () ->
+                        try
+                            use bitmap = Win32Helper.PrintWindow(hwnd)
+                            use stream = new System.IO.MemoryStream()
+                            bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png)
+                            let bytes = stream.ToArray()
+                            invoker.asyncInvoke(fun () ->
+                                match carriedImage with
+                                | Some tab when not finished ->
+                                    use stream = new System.IO.MemoryStream(bytes)
+                                    use bitmap = new System.Drawing.Bitmap(stream)
+                                    let preview = DragTabs.withPreview drag.below cornerRadius limit tab (Img(bitmap))
+                                    use previewBitmap = preview.bitmap
+                                    let image = TabShadow.withDragShadow shadowPadding preview
+                                    previewOffset <- (DragTabs.tabAt drag.below tab preview).add(Pt(shadowPadding,shadowPadding))
+                                    animationWindowCell.value.Value.setImageAt(image,ptScreenCell.value.sub(info.imageOffset.add(previewOffset)))
+                                | _ -> ())
+                        with _ -> ())
+                | _ -> ()
                 info.targets.values.iter <| fun target -> target.dragBegin()
                 info.notifications.items.iter <| fun n -> n.dragBegin()
                 info.onBegin()
-                this.dragEnter(info.initialHwnd, info.initialPt, true)
+                match info.data with
+                | :? BatchDrag as batch ->
+                    let aim pt bounds =
+                        let hit,owner = DragRouting.windowsAt pt
+                        DragRouting.batchSlot info.targets info.layoutTargets batch.members pt hit owner bounds
+                    let source = info.targets.find(batch.source) :?> IBatchSlot
+                    let state = BatchDragState(batch,source,aim,animationWindowCell.value.Value,info.imageOffset)
+                    this.setNextState state
+                    (state :> IDragState).mouseMove ptScreenCell.value
+                | _ ->
+                    this.dragEnter(info.initialHwnd, info.initialPt, true)
+                    match dragStateCell.value.Value with
+                    | :? DragCapturedState as source when source.target.takes ptScreenCell.value -> ()
+                    | state -> state.mouseMove ptScreenCell.value
         })
 
     member this.start() =

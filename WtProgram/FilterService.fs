@@ -4,8 +4,6 @@ open System
 type FilterService() as this =
     let os = OS()
     let blackListedExeNames = 
-        // Elevated apps such as Task Manager need no entry: a process WindowTabs cannot query, as
-        // when WindowTabs is not elevated itself, is never an app window. Elevated, it manages them.
         if System.Diagnostics.Debugger.IsAttached then Set2(List2(["devenv.exe"])) else Set2(List2())
 
     member this.includedPaths 
@@ -31,23 +29,20 @@ type FilterService() as this =
         blackListedExeNames.contains(window.pid.exeName)
 
     member this.isAppWindowStyle (window:Window) = 
-        let style = IntPtr( 
-            WindowsStyles.WS_OVERLAPPEDWINDOW &&&
-            ~~~WindowsStyles.WS_CAPTION &&&
-            ~~~WindowsStyles.WS_THICKFRAME &&&
-            ~~~WindowsStyles.WS_SYSMENU
-        )
-        Win32Helper.IntPtrAnd(window.styleEx, IntPtr(WindowsExtendedStyles.WS_EX_TOOLWINDOW)) = IntPtr.Zero &&
-        Win32Helper.IntPtrAnd(window.style, style) = style
-    
+        // Independent settings windows can minimize without offering maximize.
+        window.hasStyle WindowsStyles.WS_MINIMIZEBOX &&
+        not (window.hasStyle WindowsStyles.WS_CHILD || window.hasStyleEx WindowsExtendedStyles.WS_EX_TOOLWINDOW) &&
+        // Shell copy/move progress has a minimize button too, but is not a folder window.
+        window.className <> "OperationStatusWindow"
+
     member this.isAppWindow (window:Window) =
         let tests = List2([
-            fun() -> window.pid.canQueryProcess
             fun() -> this.isAppWindowStyle(window)
             fun() -> window.pid.isCurrentProcess.not
             fun() -> window.isWindow
             fun() -> window.isVisible
-            fun() -> window.isTopMost.not
+            fun() -> not window.isTopMost || GroupTopmost.marked window.hwnd
+            fun() -> window.pid.canQueryProcess
             fun() -> this.isValidOwner(window)
             //Win32 Dialogue class
             fun() -> window.className <> "#32770"
@@ -69,10 +64,11 @@ type FilterService() as this =
     member this.screenRegion = os.screenRegion
 
     member this.isOnScreenOrMinimized(window:Window) =
-        if window.isMinimized then true
+        if window.isMinimized || IndependentWindowParking.parked window.hwnd then true
         else
+            let bounds = window.bounds
             use region = this.screenRegion
-            region.containsRect(window.bounds)
+            region.containsRect(bounds) || OffScreenHiding.isHidden window.hwnd bounds.location
     
     /// An app turned on or off in the app rules keeps that choice; the default is for the rest.
     member this.getIsTabbingEnabledForProcess(processPath) =

@@ -6,19 +6,22 @@ param([ValidateRange(1, 3600)][int]$TimeoutSeconds = 120, [switch]$Coverage,
       [switch]$NoRetry,
       # Run the suites on the current desktop instead of a hidden one, to watch them.
       [switch]$VisibleDesktop,
-      [ValidateSet('Reliability', 'Architecture', 'SplitView', 'GroupEditor', 'StartupGrouping', 'DpiLayout', 'SettingsTheme', 'SettingsEditors', 'TabShadow', 'WindowIcon', 'GroupLifecycle', 'GroupOperations', 'CommandPalette', 'PopupRendering', 'TabInteraction', 'TaskbarPreview', 'PrintWindowProbe', 'MouseGestures', 'SplitViewDesktop')]
+      [ValidateSet('Reliability', 'Architecture', 'SplitView', 'GroupEditor', 'StartupGrouping', 'DpiLayout', 'SettingsTheme', 'SettingsEditors', 'TabShadow', 'WindowIcon', 'GroupLifecycle', 'GroupOperations', 'CommandPalette', 'PopupRendering', 'TabInteraction', 'TaskbarPreview', 'PrintWindowProbe', 'MouseGestures', 'SplitViewDesktop', 'GroupEditorDesktop')]
       [string[]]$Suites = @('Reliability', 'Architecture', 'SplitView', 'GroupEditor', 'StartupGrouping', 'DpiLayout', 'SettingsTheme', 'SettingsEditors', 'TabShadow', 'WindowIcon', 'GroupLifecycle', 'GroupOperations', 'CommandPalette', 'PopupRendering', 'TabInteraction', 'TaskbarPreview', 'PrintWindowProbe', 'MouseGestures'))
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'The .NET SDK (dotnet) is required.' }
 if (-not $Coverage -and ($MinimumLineCoverage -gt 0 -or $MinimumBranchCoverage -gt 0)) { throw 'Coverage thresholds require -Coverage.' }
+$defaultTimeout = -not $PSBoundParameters.ContainsKey('TimeoutSeconds')
+if ($Coverage -and $defaultTimeout) { $TimeoutSeconds = 420 }
+$previousCoverageEnv = $env:WINDOWTABS_COVERAGE
+$previousStackSeconds = $env:WINDOWTABS_TEST_STACK_SECONDS
+if ($Coverage) { $env:WINDOWTABS_COVERAGE = '1' } else { Remove-Item Env:WINDOWTABS_COVERAGE -ErrorAction SilentlyContinue }
 Push-Location $repo
-$taskRegressionMutex = [Threading.Mutex]::new($false, 'Local\WindowTabs.NativeRegressionTests')
-$taskOwnsRegressionMutex = $false
+$checkoutLock = $null
+$testDesktop = $null
 try {
-    try { $taskOwnsRegressionMutex = $taskRegressionMutex.WaitOne(0) }
-    catch [Threading.AbandonedMutexException] { $taskOwnsRegressionMutex = $true }
-    if (-not $taskOwnsRegressionMutex) { throw 'Another WindowTabs native regression run is active; wait for it to finish before starting this run.' }
+    $checkoutLock = & "$PSScriptRoot\Enter-TestLock.ps1" -Checkout
     # Keep each folder's files together: Visual Studio's F# project tree cannot
     # show a folder whose files are interleaved with another folder's.
     [xml]$project = Get-Content -LiteralPath WtProgram\WtProgram.fsproj -Raw
@@ -75,7 +78,6 @@ try {
     # WinForms keeps dropdowns and tooltips on a screen, so suites that place their
     # windows off-screen still flash popups in a corner and can take focus. A desktop
     # of their own keeps them out of sight; child processes inherit it.
-    $testDesktop = $null
     if (-not $VisibleDesktop) {
         Add-Type -TypeDefinition @'
 using System;
@@ -137,16 +139,17 @@ public sealed class DesktopProcess : IDisposable {
     public void Dispose() { if (process != IntPtr.Zero) { CloseHandle(process); process = IntPtr.Zero; } }
 }
 '@
-        $testDesktopName = "WindowTabsTests-$PID"
-        # GENERIC_ALL: the suites create windows and hooks on it.
-        $testDesktop = [DesktopProcess]::CreateDesktop($testDesktopName, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x10000000, [IntPtr]::Zero)
-        if ($testDesktop -eq [IntPtr]::Zero) { throw 'Could not create the hidden test desktop; pass -VisibleDesktop to run on this one.' }
     }
     function Invoke-Test($name, $attempt) {
+        # StartupGrouping exercises real process launches and handoff deadlines in series.
+        $limit = if ($name -eq 'StartupGrouping' -and $defaultTimeout -and -not $Coverage) { 180 } else { $TimeoutSeconds }
+        # TestInit.fsx reports the main thread's stack shortly before this suite's deadline.
+        $env:WINDOWTABS_TEST_STACK_SECONDS = [Math]::Max(5, $limit - 10)
         $logName = if ($Repeat -gt 1) { "$name.run-$iteration" } else { $name }
         $stdout = Join-Path $output "$logName.attempt-$attempt.stdout.log"
         $stderr = Join-Path $output "$logName.attempt-$attempt.stderr.log"
         $executable = Join-Path $runOutput "$name.exe"
+        $watch = [Diagnostics.Stopwatch]::StartNew()
         if ($testDesktop) {
             $process = [DesktopProcess]::new($executable, $testDesktopName, $stdout, $stderr)
         } else {
@@ -154,15 +157,20 @@ public sealed class DesktopProcess : IDisposable {
             # Keep the native process handle open so Windows PowerShell retains ExitCode.
             $processHandle = $process.Handle
         }
-        $timedOut = -not $process.WaitForExit($TimeoutSeconds * 1000)
+        $timedOut = -not $process.WaitForExit($limit * 1000)
         if ($timedOut) {
             $process.Kill()
         }
         $process.WaitForExit(-1) | Out-Null
+        $watch.Stop()
         $exitCode = $process.ExitCode
         if ($testDesktop) { $process.Dispose() }
-        $record = [pscustomobject]@{ Suite = $name; Run = $iteration; Attempt = $attempt; ExitCode = $exitCode; TimedOut = $timedOut }
+        $record = [pscustomobject]@{
+            Suite = $name; Run = $iteration; Attempt = $attempt; ExitCode = $exitCode; TimedOut = $timedOut
+            DurationMs = $watch.ElapsedMilliseconds; TimeoutSeconds = $limit
+        }
         $record | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $output 'test-results.jsonl')
+        Write-Host "$name run $iteration took $($watch.ElapsedMilliseconds) ms (limit $limit s)"
         if ($Coverage) {
             # Flush each process separately; do not leave multiple recorder streams
             # for one collection at the end of the suite.
@@ -171,18 +179,23 @@ public sealed class DesktopProcess : IDisposable {
         }
         Get-Content -LiteralPath $stdout | Out-Host
         Get-Content -LiteralPath $stderr | Out-Host
-        if ($timedOut) { throw "$name timed out after $TimeoutSeconds seconds." }
+        if ($timedOut) { throw "$name timed out after $limit seconds." }
         if ($exitCode -eq 0 -and -not (Select-String -LiteralPath $stdout -Pattern '^TEST_BODY_COMPLETE$' -Quiet)) {
             throw "$name exited without completing its test body and cleanup."
         }
         [pscustomobject]@{ ExitCode = $exitCode }
     }
-    # A suite writes its main thread's stack out shortly before it would be killed (TestInit.fsx).
-    $env:WINDOWTABS_TEST_STACK_SECONDS = [Math]::Max(5, $TimeoutSeconds - 10)
-    # Native UI tests share desktop focus and must not run in parallel.
-    Set-Content -LiteralPath (Join-Path $output 'test-results.jsonl') -Value ''
+    # Wait only for the part that shares focus. Queue time does not count against a suite.
     $failures = @()
+    $nativeLock = & "$PSScriptRoot\Enter-TestLock.ps1"
     try {
+      if (-not $VisibleDesktop) {
+          $testDesktopName = "WindowTabsTests-$PID"
+          # GENERIC_ALL: the suites create windows and hooks on it.
+          $testDesktop = [DesktopProcess]::CreateDesktop($testDesktopName, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x10000000, [IntPtr]::Zero)
+          if ($testDesktop -eq [IntPtr]::Zero) { throw 'Could not create the hidden test desktop; pass -VisibleDesktop to run on this one.' }
+      }
+      Set-Content -LiteralPath (Join-Path $output 'test-results.jsonl') -Value '' -NoNewline
       foreach ($iteration in 1..$Repeat) {
         foreach ($name in $names) {
             try {
@@ -195,6 +208,9 @@ public sealed class DesktopProcess : IDisposable {
         }
       }
     } finally {
+        if ($testDesktop) { [DesktopProcess]::CloseDesktop($testDesktop) | Out-Null }
+        $nativeLock.ReleaseMutex()
+        $nativeLock.Dispose()
         if ($Coverage) {
             dotnet reportgenerator "-reports:$report" "-targetdir:$coverageRoot/report" '-reporttypes:Html;Cobertura;TextSummary'
             if ($LASTEXITCODE -ne 0) { throw 'Coverage reporting failed.' }
@@ -212,8 +228,9 @@ public sealed class DesktopProcess : IDisposable {
     }
     if ($failures.Count -gt 0) { throw ($failures -join [Environment]::NewLine) }
 } finally {
-    if ($testDesktop) { [DesktopProcess]::CloseDesktop($testDesktop) | Out-Null }
-    if ($taskOwnsRegressionMutex) { $taskRegressionMutex.ReleaseMutex() }
-    $taskRegressionMutex.Dispose()
+    $env:WINDOWTABS_TEST_STACK_SECONDS = $previousStackSeconds
+    if ($null -eq $previousCoverageEnv) { Remove-Item Env:WINDOWTABS_COVERAGE -ErrorAction SilentlyContinue }
+    else { $env:WINDOWTABS_COVERAGE = $previousCoverageEnv }
+    if ($checkoutLock) { $checkoutLock.ReleaseMutex(); $checkoutLock.Dispose() }
     Pop-Location
 }

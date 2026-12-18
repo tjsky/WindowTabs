@@ -10,6 +10,10 @@ open System.Runtime.InteropServices
 open Bemo
 module Native =
     [<DllImport("user32.dll")>]
+    extern bool GetGUIThreadInfo(int threadId, GUITHREADINFO& info)
+    [<DllImport("kernel32.dll")>]
+    extern int GetCurrentThreadId()
+    [<DllImport("user32.dll")>]
     extern IntPtr SetThreadDpiAwarenessContext(IntPtr context)
     [<DllImport("user32.dll")>]
     extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam)
@@ -32,6 +36,71 @@ let main() =
     try
         for dpi in [96;144;192] do
             Dpi.set dpi
+            let frame = Rect(Pt(100,100),Dpi.scaleSize(Sz(600,400)))
+            let row = { windowBounds=frame; monitorBounds=List2([Rect(Pt(),Dpi.scaleSize(Sz(1920,1080)))])
+                        decoratorHeight=Dpi.scale 25; decoratorHeightOffset=0
+                        decoratorIndentNormal=Dpi.scale 3; decoratorIndentFlipped=Dpi.scale 80 }
+            let smallScreen = Rect(Pt(),Sz(1024,768))
+            let checkAt x y expected =
+                let placement = {row with windowBounds=Rect(Pt(x,y),Sz(600,400));monitorBounds=List2([smallScreen])}
+                check (placement.shouldShowInside=expected) "Wrong strip side on a small work area"
+            checkAt 0 (Dpi.scale 5) true
+            checkAt 0 (Dpi.scale 50) false
+            checkAt 1024 0 false
+            let corners = Dpi.scale 8
+            let room = frame.width-2*corners
+            let outside = row.topPlacement(room+1)
+            check (not outside.showInside && outside.bounds.left=frame.left+corners && outside.bounds.right=frame.right-corners)
+                  "A nearly full outside row overhangs the upper corners"
+            check (row.topPlacement(room).bounds=row.bounds) "A row with room beside it gained extra margins"
+            let indented = { row with decoratorIndentNormal=Dpi.scale 18 }
+            check (indented.topPlacement(frame.width).bounds=indented.bounds) "Corner clearance added to a wider custom margin"
+            let inside = { row with windowBounds=frame.move(0,-frame.y) }
+            let overlay = inside.topPlacement(frame.width)
+            check (overlay.showInside && overlay.bounds=inside.insideBounds) "Corner clearance changed a title-bar overlay"
+            // The bottom row mirrors the top one: under the window, clear of its lower corners, or over
+            // its lower edge where the screen leaves no room beneath.
+            let beneath = row.bottomPlacement(room)
+            check (not beneath.showInside && beneath.bounds=Rect(Pt(frame.x+row.decoratorIndentNormal,frame.bottom-row.decoratorHeightOffset),
+                                                                 Sz(frame.width-2*row.decoratorIndentNormal,row.decoratorHeight)))
+                  "A bottom row did not stand under the window's lower edge"
+            let fullRow = row.bottomPlacement(room+1)
+            check (not fullRow.showInside && fullRow.bounds.left=frame.left+corners && fullRow.bounds.right=frame.right-corners)
+                  "A nearly full bottom row overhangs the lower corners"
+            let screen = Dpi.scaleSize(Sz(1920,1080))
+            let lowest = { row with windowBounds=Rect(Pt(100,screen.height-frame.height),frame.size) }
+            let lower = lowest.bottomPlacement(frame.width)
+            check (lower.showInside && lower.bounds.bottom=screen.height && lower.bounds.width=frame.width-2*row.decoratorIndentNormal)
+                  "A bottom row did not end on the last row of a window that ends where the screen does"
+            let work = Rect(Pt(0,0),Sz(screen.width,screen.height-Dpi.scale 48))
+            let fullscreen = { row with windowBounds=Rect(Pt(0,0),screen); monitorBounds=List2([work]) }
+            let fullBottom = fullscreen.bottomPlacement(frame.width)
+            check (fullBottom.showInside && fullBottom.bounds.bottom=work.bottom)
+                  "Fullscreen bottom tabs fell below the work area"
+            let behindTaskbar = { row with windowBounds=Rect(Pt(100,work.bottom-frame.height+Dpi.scale 20),frame.size); monitorBounds=List2([work]) }
+            let clampedBottom = behindTaskbar.bottomPlacement(frame.width)
+            check (clampedBottom.showInside && clampedBottom.bounds.bottom=work.bottom)
+                  "Window extending behind taskbar left bottom tabs behind taskbar"
+            let offscreen = { row with windowBounds=Rect(Pt(-20000,-20000),frame.size); monitorBounds=List2([work]) }
+            let offscreenBottom = offscreen.bottomPlacement(room)
+            check (not offscreenBottom.showInside && offscreenBottom.bounds.top=offscreen.windowBounds.bottom-offscreen.decoratorHeightOffset)
+                  "Off-screen fixture window should remain unclamped"
+            // A tab dropped on the desktop keeps its place under the pointer whichever side of the
+            // window its row lies: the window starts below a row over it and ends above one under it.
+            let overlapping = { row with decoratorHeightOffset=Dpi.scale 2 }
+            let hold,grab = Pt(Dpi.scale 700,Dpi.scale 600),Pt(Dpi.scale 12,Dpi.scale 9)
+            let lone : TabInfo = { text=""; iconSmall=SystemIcons.Application; iconBig=SystemIcons.Application; preview=(fun () -> Img(Sz(1,1)))
+                                   cachedPreview=(fun _ -> Img(Sz(1,1))); isRenamed=false; splitOwner=System.IntPtr.Zero; splitTrail=None; isPinned=false }
+            for below in [false;true] do
+                let drag = { sourceInFront=true; tab=Tab IntPtr.Zero; tabOffset=grab; tabSize=Dpi.scaleSize(Sz(100,30)); tabInfo=lone
+                             tabShift=0; tabAlignment=TabLeft; column=None; below=below }
+                let offset = DragOutPlacement.windowOffset overlapping.decoratorIndentNormal overlapping.decoratorHeight overlapping.decoratorHeightOffset below frame.height
+                let landed = { overlapping with windowBounds=DragOutPlacement.landing hold drag frame.size offset None }
+                let placed = if below then landed.bottomPlacement(Dpi.scale 100) else landed.topPlacement(Dpi.scale 100)
+                // The tab starts one pixel into a top row and on the first row of a bottom one.
+                let tabTop = if below then 0 else 1
+                check (not placed.showInside && placed.bounds.location=hold.sub(grab).sub(Pt(0,tabTop)) && landed.windowBounds.size=frame.size)
+                      (sprintf "A window dropped from a %s row did not keep its tab under the pointer: row at %A for the pointer at %A" (if below then "bottom" else "top") placed.bounds hold)
             for dock in [TabDockLeft;TabDockRight] do
                 for inside in [false;true] do
                     let area = Rect(Pt(0,0),Sz(Dpi.scale 1920,Dpi.scale 1080))
@@ -145,6 +214,12 @@ let main() =
             let language = window.Controls.Find("language",true).[0]
             check (version.Cursor=language.Cursor && version.AccessibleRole=AccessibleRole.PushButton)
                   "Version button does not share the language picker's cursor or button semantics"
+            let brand = language.Parent.Controls |> Seq.cast<Control> |> Seq.find(fun c -> c.Text="WindowTabs")
+            check (brand.Top=language.Top && brand.Height=language.Height && brand.Right<=language.Left)
+                  "The brand and language picker do not share a centered row"
+            let brandSize = brand.GetPreferredSize(Size(0,0))
+            check (brandSize.Width<=brand.Width && brandSize.Height<=brand.Height)
+                  (sprintf "The brand cannot fit on one line: %A in %A" brandSize brand.Size)
             let previousText = version.Text
             try
                 version.Text <- "v2026.10.10-beta.1"
@@ -156,6 +231,178 @@ let main() =
                       "Language picker overlaps the version link"
             finally version.Text <- previousText
         checkVersionFooter settingsForm
+        // Exercise the themed scrollbar with an isolated cached release, without a network request.
+        let releaseBody = "**Full Changelog**: [v1](https://example.com/v1)\\n" + String.replicate 32 "Intro\\n" +
+                          "<details open><summary>Changes</summary>Folded note\\n" + String.replicate 60 "**Change** [PR](https://example.com/pr)\\n" +
+                          "</details>\\n" + String.replicate 60 "A release note.\\n"
+        let cacheRelease tag =
+            File.WriteAllText(Services.settings.path+".release-cache",
+                sprintf """{"tag_name":"%s","draft":false,"prerelease":false,"body":"%s"}""" tag releaseBody)
+        cacheRelease "v65535.1.1"
+        use updateChecks = UpdateDialog.start ignore
+        let mutable switchWorked = false
+        let mutable barWorked = false
+        let mutable styledNotes = false
+        settingsForm.BeginInvoke(Action(fun () ->
+            let dialog = Application.OpenForms |> Seq.cast<Form> |> Seq.find(fun f -> f.Text=tr Strings.Updates.title)
+            try
+                let toggle = dialog.Controls.Find("automatic-updates",true).[0] :?> SettingsToggle
+                let preview = dialog.Controls.Find("prerelease-updates",true).[0] :?> SettingsToggle
+                check (preview.Visible && not preview.Checked) "Prereleases were hidden or enabled by default"
+                let previewLabel = preview.Parent.Controls.[0]
+                preview.Enabled <- false
+                check (previewLabel.Enabled && previewLabel.ForeColor=(SettingsColors.current()).muted)
+                      "Checking for updates lost the themed pre-release label"
+                typeof<Control>.GetMethod("OnClick",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic)
+                    .Invoke(previewLabel,[|box EventArgs.Empty|]) |> ignore
+                preview.Enabled <- true
+                check (not preview.Checked && previewLabel.ForeColor=(SettingsColors.current()).text)
+                      "Disabled label changed channels or failed to restore its colour"
+                let enter (control:Control) =
+                    typeof<Control>.GetMethod("OnMouseEnter",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic)
+                        .Invoke(control,[|box EventArgs.Empty|]) |> ignore
+                let helpVisible() =
+                    Application.OpenForms |> Seq.cast<Form> |> Seq.exists(fun f -> f.Visible && f.GetType().Name="SettingsHelpPopup")
+                for switch in [toggle;preview] do
+                    enter switch.Parent.Controls.[0]
+                    check (helpVisible()) "Update setting label lost its hover help"
+                    enter switch
+                    check (not (helpVisible())) "Update switch displayed hover help"
+                File.WriteAllText(Services.settings.path+".prerelease-cache",
+                    """[{"tag_name":"v65535.1.2-beta.1","draft":false,"prerelease":true,"body":"Beta notes"}]""")
+                preview.Checked <- true
+                check (unbox<bool>(Services.settings.getValue("prereleaseUpdates")) &&
+                       dialog.Controls.Find("release-version-link",true).[0].AccessibleName="v65535.1.2-beta.1")
+                      "Enabling prereleases did not switch to the preview cache"
+                Services.settings.setValue("prereleaseUpdates",box false)
+                check (not preview.Checked && UpdateDialog.available()) "Disabling prereleases did not restore stable updates"
+                let tools = toggle.Parent
+                let header = tools.Parent :?> TableLayoutPanel
+                let heading = header.GetControlFromPosition(0,0)
+                let releasesLink = dialog.Controls.Find("all-releases-link",true).[0]
+                let manual = tools.Controls |> Seq.cast<Control> |> Seq.find(fun c -> c.Text=Strings.Updates.check.en)
+                let checkTools() =
+                    check (heading.Text=Strings.Updates.available.en && header.GetRow(tools)=0 &&
+                           tools.Left>=heading.Right && tools.Right=header.ClientSize.Width &&
+                           manual.Right<=tools.ClientSize.Width && toggle.Visible && manual.Visible)
+                          "English update controls did not fit beside the heading at the top right"
+                    check (header.GetRow(releasesLink)=1 && releasesLink.Top>=tools.Bottom && releasesLink.Right=tools.Right)
+                          "Release link did not align beneath Check now"
+                let checkFooter() =
+                    let footer = preview.Parent.Parent :?> TableLayoutPanel
+                    let caption = preview.Parent.Controls.[0]
+                    check (caption.Right<=preview.Left && caption.Top<preview.Bottom && preview.Top<caption.Bottom &&
+                           preview.Right<=preview.Parent.ClientSize.Width)
+                          "Pre-release switch wrapped below its caption or was clipped"
+                    check (preview.Visible && preview.Parent.Left=0 && footer.Bottom=footer.Parent.ClientSize.Height-footer.Parent.Padding.Bottom &&
+                           preview.Parent.Right<=footer.GetControlFromPosition(3,0).Left)
+                          "Pre-release switch did not fit at the bottom left beside the download button"
+                checkFooter()
+                let originalSize = dialog.ClientSize
+                if originalSize.Width>=Dpi.scale 744 then
+                    checkTools()
+                    dialog.ClientSize <- Size(Dpi.scale 420,originalSize.Height)
+                    check (header.GetRow(tools)=2 && not (tools.Bounds.IntersectsWith(releasesLink.Bounds)))
+                          "Narrow update dialog overlapped the release link and update controls"
+                    checkFooter()
+                    dialog.ClientSize <- originalSize
+                    checkTools()
+                let initiallyOn = toggle.Checked && toggle.Visible
+                toggle.Checked <- false
+                switchWorked <- initiallyOn && not (unbox<bool>(Services.settings.getValue("automaticUpdates")))
+                let rec descendants (c:Control) = seq {
+                    yield c
+                    for child in c.Controls do yield! descendants child }
+                let controls = descendants dialog
+                let notes = controls |> Seq.pick(function :? RichTextBox as box -> Some box | _ -> None)
+                check (notes.Focus()) "Release notes lost keyboard focus"
+                check (notes.Cursor=Cursors.Arrow) "Release notes started with an editing pointer"
+                let mutable gui = GUITHREADINFO(cbSize=Marshal.SizeOf<GUITHREADINFO>())
+                check (Native.GetGUIThreadInfo(Native.GetCurrentThreadId(),&gui) && gui.hwndFocus=notes.Handle && gui.flags &&& 1=0)
+                      "Read-only release notes displayed an editing caret"
+                let bar = controls |> Seq.pick(function :? SettingsScrollBar as bar -> Some bar | _ -> None)
+                let overflow = bar.Visible && notes.ClientSize.Width=notes.Parent.ClientSize.Width
+                notes.Select(0,4)
+                let bold = notes.SelectionFont.Bold
+                notes.Select(notes.Text.IndexOf("v1"),2)
+                let plainLink = not notes.SelectionFont.Underline && notes.SelectionColor.ToArgb()=(SettingsColors.current()).accentText.ToArgb()
+                let point = notes.GetPositionFromCharIndex(notes.SelectionStart)
+                let address = dialog.Controls.Find("link-destination",true).[0]
+                let mouseAt (x:int) (y:int) = typeof<Control>.GetMethod("OnMouseMove",Reflection.BindingFlags.NonPublic ||| Reflection.BindingFlags.Instance).Invoke(notes,[|box (MouseEventArgs(MouseButtons.None,0,x,y,0))|]) |> ignore
+                mouseAt (point.X+1) (point.Y+1)
+                check (notes.Cursor=Cursors.Hand) "Release link lost its hand pointer"
+                let waitForPreview() =
+                    let clock = Diagnostics.Stopwatch.StartNew()
+                    while not address.Visible && clock.ElapsedMilliseconds<1500L do
+                        Application.DoEvents()
+                        Threading.Thread.Sleep(10)
+                check (not address.Visible) "Passing over a link immediately showed its URL"
+                waitForPreview()
+                let previewed = address.Visible && address.Text="https://example.com/v1"
+                mouseAt 1 1
+                check (notes.Cursor=Cursors.Arrow) "Leaving a link showed an editing pointer"
+                let bodyPoint = IntPtr((3 <<< 16) ||| 3)
+                Native.SendMessage(notes.Handle,0x0201,IntPtr(1),bodyPoint) |> ignore
+                Native.SendMessage(notes.Handle,0x0202,IntPtr.Zero,bodyPoint) |> ignore
+                check (Native.GetGUIThreadInfo(Native.GetCurrentThreadId(),&gui) && gui.flags &&& 1=0)
+                      "Clicking release notes restored the editing caret"
+                styledNotes <- bold && plainLink && previewed && not address.Visible && not notes.SelectionFont.Underline
+                let versionLink = dialog.Controls.Find("release-version-link",true).[0] :?> SettingsLink
+                check (versionLink.Visible && versionLink.TabStop && versionLink.Kind=WebLink && versionLink.AccessibleName="v65535.1.1")
+                      "The offered release version must be a visible keyboard-accessible web link"
+                let raiseHover name = typeof<Control>.GetMethod(name,Reflection.BindingFlags.NonPublic ||| Reflection.BindingFlags.Instance).Invoke(versionLink,[|box EventArgs.Empty|]) |> ignore
+                raiseHover "OnMouseEnter"
+                waitForPreview()
+                check (address.Visible && address.Text.EndsWith("/releases/tag/v65535.1.1")) "Hovering the release version lost its destination"
+                raiseHover "OnMouseLeave"
+                check (not address.Visible) "Leaving the version link left its URL visible"
+                let linkPosition = releasesLink.PointToScreen(Point.Empty)
+                let versionControls = versionLink.Parent.Controls |> Seq.cast<Control> |> Seq.toArray
+                for control in versionControls do control.Visible <- false
+                check (releasesLink.PointToScreen(Point.Empty)=linkPosition) "Hiding version text moved the releases link"
+                for control in versionControls do control.Visible <- true
+                let summary = notes.Text.IndexOf("▼ Changes")
+                check (summary>=0 && notes.Text.Contains("Folded note")) "Release details were not initially expanded"
+                notes.Select(summary,0)
+                notes.ScrollToCaret()
+                let at = notes.GetPositionFromCharIndex(summary)
+                let mutable trackChanges = 0
+                use track = bar.VisibleChanged.Subscribe(fun _ -> trackChanges <- trackChanges+1)
+                let xy = IntPtr(((at.Y+3) <<< 16) ||| (at.X+3))
+                Native.SendMessage(notes.Handle,0x0201,IntPtr(1),xy) |> ignore
+                Native.SendMessage(notes.Handle,0x0202,IntPtr.Zero,xy) |> ignore
+                check (notes.Text.Contains("▶ Changes") && not(notes.Text.Contains("Folded note"))) "Clicking the disclosure did not collapse it"
+                Native.SendMessage(notes.Handle,0x0100,IntPtr(int Keys.Enter),IntPtr.Zero) |> ignore
+                check (notes.Text.Contains("▼ Changes") && notes.Text.Contains("Folded note")) "Enter did not expand the section again"
+                check (notes.GetPositionFromCharIndex(summary).Y=at.Y && trackChanges=0)
+                      "Expanding release notes moved the heading or flashed the scroll track"
+                notes.Text <- "Fits"
+                barWorked <- overflow && not bar.Visible
+                let reminders = dialog.Controls.Find("version-reminders",true).[0] :?> SettingsIconButton
+                check (reminders.Visible && reminders.Checked && reminders.Parent=versionLink.Parent &&
+                       reminders.Left>=versionLink.Right && reminders.Right<=reminders.Parent.ClientSize.Width)
+                      "Reminder bell was not beside the offered version"
+                reminders.PerformClick()
+                check (not reminders.Checked && not (UpdateDialog.available())) "Muting the bell left the release notice visible"
+                reminders.PerformClick()
+                check (reminders.Checked && UpdateDialog.available()) "Re-enabling reminders did not restore the release notice"
+                reminders.PerformClick()
+            finally dialog.Close())) |> ignore
+        Localization.setPreference "en"
+        try (settingsForm.Controls.Find("version-link",true).[0] :?> Button).PerformClick()
+        finally Localization.setPreference (Services.settings.getValue("language") :?> string)
+        check switchWorked "The version footer did not open the enabled update switch or save its new value"
+        check barWorked "The release notes did not replace the native track or hide the thumb for short text"
+        check styledNotes "Release notes lost their bold label or themed link styling in the dialog"
+        check (not (UpdateDialog.available())) "Skipping the release left its notification visible"
+        updateChecks.Dispose()
+        settings.clearCaches()
+        let notifiedAfterStartup() =
+            use timer = UpdateDialog.start ignore
+            UpdateDialog.available()
+        check (not (notifiedAfterStartup())) "Reloading settings and the release cache brought back a skipped release"
+        cacheRelease "v65535.1.2"
+        check (notifiedAfterStartup()) "Ignoring one release suppressed a later version"
         let target = start*2
         let bounds = settingsForm.Bounds
         let memory = Marshal.AllocHGlobal(16)
@@ -170,9 +417,9 @@ let main() =
         Application.DoEvents()
         let expected = 10.5f*float32 target/float32(Dpi.system())
         let shown = Seq.append (labels settingsForm) (settingsForm.Controls.Find("tabStyle",true) |> Seq.cast<Control>)
-                    |> Seq.filter(fun c -> c.Visible && c.Font.Style=FontStyle.Regular) |> List.ofSeq
-        // Headings are in the Semibold face: sections a step larger than the body, parts at its size.
-        let isHeading (c:Control) = c.Font.Name=SettingsUi.sectionFont().Name
+                    |> Seq.filter(fun c -> c.Visible && (c.Font.Style=FontStyle.Regular || c.Font.Bold)) |> List.ofSeq
+        // Heading weight survives script fallback, while point sizes follow the monitor DPI.
+        let isHeading (c:Control) = c.Font.Bold
         // Descriptions a step smaller than the body, as WinUI's captions.
         let described = 9.0f*float32 target/float32(Dpi.system())
         let sizes = shown |> List.filter(isHeading >> not) |> List.map(fun c -> c.Font.Size) |> List.distinct

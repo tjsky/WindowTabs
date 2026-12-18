@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://windowtabs.app/sitemap.xml
+Sitemap: https://windowtabs.app/guide/sitemap.xml

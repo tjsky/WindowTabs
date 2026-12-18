@@ -19,7 +19,7 @@ uses the standard joined style. Switching briefly expands auto-hidden tabs, and
 Ctrl+Alt+N opens a new tab and Ctrl+Alt+W closes one; middle-clicking a tab closes it.
 The Alt+Tab replacement, taskbar icon combining, leader
 selection, hover activation and automatic coloring are opt-in. Search defaults to
-Ctrl+Alt+T to leave common launcher shortcuts available. The configured leader
+Ctrl+Alt+T (windows) and Ctrl+Alt+G (groups) to leave common launcher shortcuts available. The configured leader
 is Alt+F when enabled.
 
 Stored preferences take priority. Missing optional settings and a full reset use the
@@ -66,11 +66,11 @@ app's effective tab choice in `includedPaths` or `excludedPaths`, and changing t
 default snapshots currently running apps before applying the new value. Existing
 choices survive either direction of a default change and subsequent launches.
 
-Enabled mappings remove that application's legacy `autoGroupingPaths` entry, turn
-its tabs on (a group only gathers windows with tabs), take the app out of the list
-above and take precedence in the runtime. Disabling or deleting a mapping lists
-the app again, without re-enabling the old automatic setting. Changing an enabled mapping uses the existing app regroup
-path, enables tabs and applies the destination to its open windows. Both grouping
+An enabled all-windows rule turns tabs on and makes the app's row read-only.
+The saved choice in `autoGroupingPaths` stays checked if selected. Disabling,
+deleting or narrowing the last all-windows rule restores that choice for windows
+outside any remaining rules. Settings, tab menus and commands share the same state.
+Editing a rule or explicitly enabling Auto-group regroups existing windows. Both grouping
 paths still require compatible virtual desktop membership. Older title-based rows
 migrate to application-only mappings, keeping the first row per executable.
 
@@ -103,9 +103,9 @@ Search must not instantiate unopened pages. Page selection reuses controls. Them
 
 No setting exposed by the settings UI requires restarting WindowTabs after the live-update fixes below.
 The taskbar default is deliberately scoped to **new groups**, which its description states. Settings a group can override from its tab menu (tab position, auto-hide, taskbar icons) carry an (i) button that says so.
-The preview's default tab position and vertical column width are also scoped to new
-groups and saved in settings. Individual groups retain their menu position and
-resized width when these defaults change.
+Changing tab position or column width updates existing groups, including
+those with a local override for that setting. Changing one preserves the other.
+The global alignment changes only directions without a group override.
 
 | Setting | Effect and limitations | Runtime path |
 | --- | --- | --- |
@@ -115,12 +115,14 @@ resized width when these defaults change.
 | Auto-hide tabs (Never / When maximized / Always) | Updates existing groups immediately; "maximized" means the window is maximized or its tabs sit inside it for lack of room above (`TabStrip.isShownInside`), which covers top snaps and windows moved against the top edge; a mode chosen in a group's tab menu takes priority. Pointer, drag and menu state still control expansion. Replaces the former `autoHide` and `minimalMode` toggles, which are migrated on load (minimal mode → Always) and dropped on save. | `TabStripDecorator.initAutoHide` subscription |
 | Show tabs briefly after switching | Updates existing groups immediately; expands auto-hidden tabs for about a second after a tab switch, in either auto-hide mode. Defaults on, except for legacy minimal mode; an explicitly saved value is preserved. Hidden in the page while auto-hide is Never. | `TabStripDecorator.initAutoHide` subscription |
 | Align tabs | Updates both normal and maximized positions in existing groups. A position explicitly chosen in the tab menu stays overridden for that direction. Previously applied only to new groups. | `TabStripDecorator` → `TabStrip.setDefaultAlignment` |
-| Default tab position (preview); default vertical column width | Saved across restarts and used by new groups. Existing groups retain their layout; their tab menu and exposed column edge provide individual overrides. Width is stored in logical pixels, from 120 to 420. | `SettingsCatalog` → `Settings` → `TabStrip` initialization |
-| Show icons only | Off by default. Updates existing groups immediately and seeds new tab strips; like the tab position, it replaces a group's menu choice when it changes. A group's choice from its tab menu is part of its tab layout, so it is saved on its windows and in workspaces and goes with a window into the next group it starts. A width from the settings or a layout keeps icons only; dragging a vertical column's edge out shows the titles. Layouts saved before this choice existed show titles. | `SettingsCatalog` → `Settings` → `TabStrip` initialization; `GroupTabLayout` |
+| Position tabs and vertical column width | Apply immediately to open groups and seed new ones. The column defaults to 220 logical pixels and accepts 48–420. At 48 it shows icons only. | `SettingsCatalog` → `TabStripDecorator` subscriptions → `TabStrip` |
+| Show icons only | Off by default. Updates existing groups immediately and seeds new tab strips; like the tab position, it replaces a group's menu choice when it changes. A group's choice from its tab menu is part of its tab layout, so it is saved on its windows and in workspaces and goes with a window into the next group it starts. A width from the settings or a layout keeps icons only. Hovering a vertical icon keeps the column narrow and shows the title after a pause. When window previews are enabled, inactive tabs also show a thumbnail. Dragging the column edge out restores titles. Layouts saved before this choice existed show titles. | `SettingsCatalog` → `Settings` → `TabStrip` initialization; `GroupTabLayout` |
+| Window behavior | The tab menu and palette save both switches independently. Keeping each window’s size and position parks inactive windows so their edges cannot stick out behind the active window. With **Keep inactive windows off-screen** enabled, inactive windows stay off-screen even when they share a frame. Older layouts with an automatic second check restore only the first switch. | `WindowGroup`, `WindowTabLayout`, `WorkspaceData` |
 | Combine taskbar icons per group | Global preference applies to new groups. Use an existing group's tab menu to change that group without restarting the app. Taskbar plugin and preview-window lifetime are tied to the group; the existing menu action rebuilds it. Automatically rebuilding every group could discard its local state and interrupt interaction, so this remains explicitly scoped. | `GroupInfo` plugin creation; `Desktop.restartGroup` |
+| Notification badges | Follow the group's actual taskbar combination automatically. Only windows without their own explicit AppID participate. Separating buttons restores the borrowed window style and clears only IDs assigned by WindowTabs. | `SuperBarPlugin` |
 | Replace Alt+Tab | Installs or removes the switcher immediately. | `Program.updateTaskSwitcher` |
 | Group windows in Alt+Tab | Used when the next Alt+Tab list is built; requires the WindowTabs switcher, and is hidden in the page while it is off. | `TaskSwitcher.windows` |
-| Tab shortcuts (next/previous tab, switch windows, command palette, new tab, close tab) | Registers immediately. A conflict rejects the edit and preserves the working shortcut. Close tab closes the window of the tab in front, and only a tab's. Each box is the editors' width; its × shows on hover or focus. The page lists only the shortcuts with a key to begin with; every other command, the split view's, the workspaces', the tab menu's and the settings', gets its key in the command palette, which shows it beside the command's name, and the settings window's search leaves them out (`SettingsCatalog.inSettingsWindow`). | `Program.setHotKey` → `HotKeyManager` |
+| Tab shortcuts (next/previous tab, switch windows, switch groups, command palette, new tab, close tab) | Registers immediately. A conflict rejects the edit and preserves the working shortcut. Close tab closes the window of the tab in front, and only a tab's. Each box is the editors' width; its × shows on hover or focus. The page lists only the shortcuts with a key to begin with; every other command, the split view's, the workspaces', the tab menu's and the settings', gets its key in the command palette, which shows it beside the command's name, and the settings window's search leaves them out (`SettingsCatalog.inSettingsWindow`). | `Program.setHotKey` → `HotKeyManager` |
 | List keys (Move down / Move up the list) | Move the choice in the command palette and the window search, beside the arrows; unbound by default, and set in the palette alone (Enter or Alt+Enter on their rows), not on the Shortcuts page. Kept in the settings and never registered for the whole desktop, so one may also be Tab alone, with or without Shift (`SettingsShortcut.isAcceptableInList`); it is checked before Tab goes round the scopes. A key pressed for a shortcut that another command or a key of the lists has moves to the one it was pressed for, which says where it came from (`Commands.holderOf`); one another program holds is refused as in use. Only Alt+Enter, which sets a shortcut in the palette, is refused for every shortcut; keys Windows uses, such as Alt+F4 or Ctrl+Esc, are the user's to take. Enter alone while recording removes one. | `Commands.listKeys`, `Commands.holderOf`, `TabSearchForm` key handling, `SettingsShortcut.reservedFor` |
 | Switch tabs by number (Off / Ctrl + 1–9 / Alt + 1–9) | One choice; enables/disables on existing groups immediately. The plugin is always installed and checks the current setting on key-down; key-up does not activate a tab. Off, an app switched on from the tab menu still uses the last key, shown on a row of its own only then. | `NumericTabHotKeyPlugin`; `HotKeyView` |
 | Hover activation; Shift + scroll; middle-click closes a tab | Used on the next matching pointer/wheel event. | `TabStrip.processMouse`; `MouseScrollPlugin`; `TabStripDecorator` |
@@ -134,6 +136,31 @@ resized width when these defaults change.
 | Workspaces | Two parts: Groups now, with Edit groups… opening the group editor over the desktop as it is; and Saved workspaces, where Save/edit changes stored layouts (Edit, or double-click or Enter on an item) and Restore applies them when invoked. | `WorkspaceModel`, `Program.editGroups` |
 
 New group subscriptions marshal changes onto the group thread and are disposed on group exit.
+
+## Vertical tabs
+
+Choose Left or Right under **Position tabs** for a column. The tab menu
+changes just that group. Its position, width and alignment travel with the
+open windows across group rebuilds and restarts. Workspaces store these
+choices separately. See [remembered layouts](architecture.md#taskbar-recovery-and-remembered-layouts).
+
+`WindowDecorator.sideFit` chooses the monitor with the largest overlap with
+the owner. The column sits outside when it fits on that monitor. Otherwise
+it overlays the visible edge below a 32-pixel caption inset. Maximized windows
+use the work area to exclude invisible borders. The overlay may cover an app
+scrollbar. All sizes here are logical pixels.
+
+Rows are at least 32 pixels high. Alignment runs from top to bottom. An
+overflowing column scrolls to the selected tab. During a drag, holding a tab
+near the top or bottom scrolls one row every 80 ms. Moving away or leaving
+the target stops scrolling. Transfers between rows and columns preserve the
+relative grab point.
+
+Auto-hide reveals the column from its attached edge. Its collapsed strip is
+4 pixels wide and the revealed area allows 16 pixels of pointer tolerance
+beyond the outside edge. Revealing an icon column keeps its narrow width.
+See [TabInteraction and DpiLayout](testing.md#local-commands) for hover,
+resizing, transfer and placement checks.
 
 ## Validation
 

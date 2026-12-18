@@ -48,8 +48,13 @@ type ServiceProvider() =
         ServiceProvider.localServices.ContainsKey(t) || services.ContainsKey(t)
 
 /// Typed service boundaries: each member is marshalled to the owning thread explicitly.
+type DispatchedBatchMove(dispatcher:IDispatcher, commit) =
+    interface IBatchMove with
+        member _.drop(batch,target,pt) = dispatcher.Post(fun () -> commit(batch,target,pt))
+
 type DispatchedSettings(inner:ISettings, dispatcher:IDispatcher, ?published:Collections.Concurrent.ConcurrentDictionary<string,obj>) =
     interface ISettings with
+        member _.saveGestureActions(gestures,triggers,order) = dispatcher.Send(fun () -> inner.saveGestureActions(gestures,triggers,order))
         member _.appearance = dispatcher.Send(fun () -> inner.appearance)
         member _.updateAppearance change = dispatcher.Send(fun () -> inner.updateAppearance change)
         // Tab strips read settings on mouse moves. Off the owner thread a value is fetched once
@@ -83,6 +88,7 @@ type DispatchedDesktop(inner:IDesktop, dispatcher:IDispatcher) =
         member _.groupChanged = dispatcher.Send(fun () -> inner.groupChanged)
         member _.foregroundGroup = dispatcher.Send(fun () -> inner.foregroundGroup)
         member _.adoptIntoPane(group,hwnd,path) = dispatcher.Post(fun () -> inner.adoptIntoPane(group,hwnd,path))
+        member _.addExistingWindow(group,hwnd) = dispatcher.Post(fun () -> inner.addExistingWindow(group,hwnd))
         member _.adoptBeside(group,hwnd,drop,partner) = dispatcher.Post(fun () -> inner.adoptBeside(group,hwnd,drop,partner))
 
 type DispatchedProgram(inner:IProgram, dispatcher:IDispatcher) =
@@ -96,6 +102,8 @@ type DispatchedProgram(inner:IProgram, dispatcher:IDispatcher) =
         member _.setWindowNameOverride value = dispatcher.Send(fun () -> inner.setWindowNameOverride value)
         // Reads an immutable snapshot; called by tab strips on every title change.
         member _.getWindowNameOverride hwnd = inner.getWindowNameOverride hwnd
+        member _.getTabIcon hwnd = inner.getTabIcon hwnd
+        member _.setTabIcon(hwnd,path) = dispatcher.Send(fun () -> inner.setTabIcon(hwnd,path))
         member _.getTabColorOverride hwnd = inner.getTabColorOverride hwnd
         member _.setTabColorOverride value = dispatcher.Send(fun () -> inner.setTabColorOverride value)
         member _.getTabColor(hwnd,peers) = dispatcher.Send(fun () -> inner.getTabColor(hwnd,peers))
@@ -109,10 +117,11 @@ type DispatchedProgram(inner:IProgram, dispatcher:IDispatcher) =
         member _.setGroupIcon(hwnd,path) = dispatcher.Send(fun () -> inner.setGroupIcon(hwnd,path))
         member _.appWindows = dispatcher.Send(fun () -> inner.appWindows)
         member _.appWindowsChanged = dispatcher.Send(fun () -> inner.appWindowsChanged)
-        member _.getAutoGroupingEnabled path = dispatcher.Send(fun () -> inner.getAutoGroupingEnabled path)
+        member _.autoGroupingForApp path = dispatcher.Send(fun () -> inner.autoGroupingForApp path)
         member _.setAutoGroupingEnabled path enabled = dispatcher.Send(fun () -> inner.setAutoGroupingEnabled path enabled)
         member _.tabAppearanceInfo = dispatcher.Send(fun () -> inner.tabAppearanceInfo)
         member _.setHotKey key value = dispatcher.Send(fun () -> inner.setHotKey key value)
+        member _.tabMenuState path = dispatcher.Send(fun () -> inner.tabMenuState path)
         member _.getHotKey key = dispatcher.Send(fun () -> inner.getHotKey key)
         // Starting a program can take a while; the tab menu must not wait for it.
         member _.newTab hwnd = dispatcher.Post(fun () -> inner.newTab hwnd)
@@ -120,15 +129,32 @@ type DispatchedProgram(inner:IProgram, dispatcher:IDispatcher) =
         member _.suspendTabMonitoring() = dispatcher.Send(fun () -> inner.suspendTabMonitoring())
         member _.resumeTabMonitoring() = dispatcher.Send(fun () -> inner.resumeTabMonitoring())
         member _.llMouse = dispatcher.Send(fun () -> inner.llMouse)
-        member _.paneCandidates() = dispatcher.Send(fun () -> inner.paneCandidates())
+        member _.windowCandidates target = dispatcher.Send(fun () -> inner.windowCandidates target)
+        member _.switchGroupWindows hwnd = dispatcher.Post(fun () -> inner.switchGroupWindows hwnd)
         member _.toggleSearch scope = dispatcher.Post(fun () -> inner.toggleSearch scope)
+        member _.saveGroupTemplate hwnd = dispatcher.Post(fun () -> inner.saveGroupTemplate hwnd)
+        member _.openGroupTemplate id = dispatcher.Post(fun () -> inner.openGroupTemplate id)
+        member _.editGroupTemplate id = dispatcher.Post(fun () -> inner.editGroupTemplate id)
         member _.saveWorkspace() = dispatcher.Post(fun () -> inner.saveWorkspace())
         member _.restoreWorkspace() = dispatcher.Post(fun () -> inner.restoreWorkspace())
         member _.restoreWorkspaceNamed name = dispatcher.Post(fun () -> inner.restoreWorkspaceNamed name)
+        member _.moveTabTargets hwnd = dispatcher.Send(fun () ->
+            inner.moveTabTargets hwnd |> List.map(fun (name,apps,move) -> name,apps,(fun () -> dispatcher.Post(move))))
         member _.detachTab hwnd = dispatcher.Post(fun () -> inner.detachTab hwnd)
         member _.editGroups hwnd = dispatcher.Post(fun () -> inner.editGroups hwnd)
         member _.windowShortcuts() = dispatcher.Send(fun () -> inner.windowShortcuts())
         member _.setWindowShortcut shortcut = dispatcher.Send(fun () -> inner.setWindowShortcut shortcut)
+        member _.customCommands() = dispatcher.Send(fun () -> inner.customCommands())
+        member _.saveCustomCommand command = dispatcher.Send(fun () -> inner.saveCustomCommand command)
+        member _.deleteCustomCommand id = dispatcher.Send(fun () -> inner.deleteCustomCommand id)
+        member _.groupShortcuts() = dispatcher.Send(fun () -> inner.groupShortcuts())
+        member _.setGroupShortcut shortcut = dispatcher.Send(fun () -> inner.setGroupShortcut shortcut)
+        member _.shortcutHolder code =
+            dispatcher.Send(fun () -> inner.shortcutHolder code)
+            |> Option.map(fun holder ->
+                { holder with
+                    release=(fun () -> dispatcher.Send(fun () -> holder.release()))
+                    restore=(fun () -> dispatcher.Send(fun () -> holder.restore())) })
 
 type DispatchedFilterService(inner:IFilterService, dispatcher:IDispatcher) =
     interface IFilterService with
@@ -147,6 +173,7 @@ type DispatchedManagerView(inner:IManagerView, dispatcher:IDispatcher) =
         member _.show() = dispatcher.Send(fun () -> inner.show())
         member _.show(view:SettingsViewType) = dispatcher.Send(fun () -> inner.show(view))
         member _.showSetting id = dispatcher.Send(fun () -> inner.showSetting id)
+        member _.editGestureAction title current apply = dispatcher.Send(fun () -> inner.editGestureAction title current apply)
 
 type WtServiceProvider() =
     inherit ServiceProvider()

@@ -21,9 +21,9 @@ let appearance =
 
 let font = new Font("Segoe UI",9.0f)
 let info text icon =
-    { TabDisplayInfo.tint=None; colorStyle="Fill"; numberBadge=None; bgColor=None
+    { TabDisplayInfo.tint=None; activeIndicator="Off"; colorStyle="Fill"; numberBadge=None; bgColor=None
       text=text; textFont=font; textBrush=(new SolidBrush(Color.Black):>Brush)
-      icon=icon; splitTrail=None; isPinned=false; closeButton="ActiveAndHover" }
+      icon=icon; splitOwner=IntPtr.Zero; splitTrail=None; isPinned=false; closeButton="ActiveAndHover" }
 
 let height = TabMetrics.scaled appearance.tabHeight 25
 let sprite isTop text icon width =

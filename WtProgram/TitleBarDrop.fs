@@ -23,6 +23,16 @@ type TitleBarAim =
     | OffTarget
     | OnBar of strip:IntPtr * index:int
 
+/// The cached preview and its tab rectangles in screen coordinates. No group-owned
+/// icons or drawing callbacks are needed to move the tabs on the desktop thread.
+[<NoEquality; NoComparison>]
+type TitleBarRow = {
+    image:Img
+    origin:Pt
+    slots:(Tab * Rect) list
+    original:Map<Tab,Rect>
+    vertical:bool }
+
 /// A group's strip as the target of a window carried by its own title bar.
 type ITitleBarDropTarget =
     /// The drag began (true) or ended: the tabs come out for it, or may hide again. Begun, the
@@ -34,12 +44,14 @@ type ITitleBarDropTarget =
     /// on the group's thread. With the group's own tabs' places as the row stands now, read at
     /// the same moment: read as the drag began, the row may still have been coming out, and the
     /// gap was aimed beside it.
-    abstract member rowImage : brought:(Tab * TabInfo) list * index:int * front:IntPtr * (Img * Pt * Rect list -> unit) -> unit
+    abstract member rowImage : brought:(Tab * TabInfo) list * index:int * front:IntPtr * (TitleBarRow -> unit) -> unit
+    /// Keep the strip hittable beneath the preview. Signal when its own pixels are back.
+    abstract member coverRow : bool * (unit -> unit) -> unit
     /// The tabs a title bar drop would bring, with what they show, handed over on the group's
     /// thread: the window's own, or with `whole` every tab of the group in its order, as a group
     /// of several joins whole. With where the window's own tab's middle is from the frame's top
     /// left, as the tab rides on the window: the gap is aimed from there, where the tab is seen.
-    abstract member tabInfos : whole:bool * IntPtr * ((Tab * TabInfo) list * Pt option -> unit) -> unit
+    abstract member tabInfos : whole:bool * IntPtr * ((Tab * TabInfo) list * (Pt * bool) option -> unit) -> unit
     /// The window's own tabs are shown in another group's row, where a release puts them: its own
     /// row, carried along with it, hides meanwhile, so they show in one place, as a tab drag's do.
     abstract member shownElsewhere : bool -> unit
@@ -57,30 +69,29 @@ type TitleBarMetrics = {
 /// the groups as read, so tests check them without moving a window.
 module TitleBarDrop =
     /// Logical pixels.
+    let reach = 48
     let caption = 32
     let band = 8
 
     let isVertical dock = dock=TabDockLeft || dock=TabDockRight
 
     let metrics (scale:int -> int) margin =
-        { margin=scale margin; caption=scale caption; band=scale band }
+        { margin=scale (max margin reach); caption=scale caption; band=scale band }
 
-    /// The tabs' bar, across the group's width (down its height for tabs at a side), with the
+    /// The visible tabs with a small margin, with the
     /// title bar under it: a user laying one title bar over another has the pointer there.
-    let bars (m:TitleBarMetrics) (t:TitleBarTarget) =
+    let tabBounds (t:TitleBarTarget) =
         match t.tabs with
-        | [] -> []
-        | tabs ->
-            let left = tabs |> List.map(fun r -> r.left) |> List.min
-            let top = tabs |> List.map(fun r -> r.top) |> List.min
-            let right = tabs |> List.map(fun r -> r.right) |> List.max
-            let bottom = tabs |> List.map(fun r -> r.bottom) |> List.max
-            let ltrb l t r b = Rect(Pt(l,t),Sz(max 0 (r-l),max 0 (b-t)))
-            let captionBand = ltrb t.frame.left t.frame.top t.frame.right (t.frame.top+min m.caption t.frame.height)
-            if isVertical t.dock then [ltrb (left-m.margin) t.frame.top (right+m.margin) t.frame.bottom; captionBand]
-            else [ltrb (min left t.frame.left) (top-m.margin) (max right t.frame.right) (bottom+m.margin); captionBand]
+        | [] -> None
+        | first::rest -> Some(List.fold (fun (area:Rect) tab -> area.union tab) first rest)
 
-    let onBar m t (pt:Pt) = bars m t |> List.exists(fun r -> r.containsPoint pt)
+    let withinBar (m:TitleBarMetrics) (t:TitleBarTarget) bounds (pt:Pt) =
+        bounds |> Option.exists(fun (r:Rect) ->
+            pt.x>=r.left-m.margin && pt.x<r.right+m.margin &&
+            ((pt.y>=r.top-m.margin && pt.y<r.bottom+m.margin) ||
+             (pt.y>=t.frame.top && pt.y<t.frame.top+min m.caption t.frame.height)))
+
+    let onBar m t pt = withinBar m t (tabBounds t) pt
 
     /// The gap among the tabs nearest the pointer, never ahead of the pinned tabs.
     let insertion (t:TitleBarTarget) (pt:Pt) =
@@ -95,13 +106,10 @@ module TitleBarDrop =
         pt.x<monitor.left+bandWidth || pt.x>=monitor.right-bandWidth ||
         pt.y<monitor.top+bandWidth || pt.y>=monitor.bottom-bandWidth
 
-    /// What a release at `pt` would do. `hit`: the group whose window or tabs are first under
-    /// the pointer, past the window carried; None over anything else. `tab`: where the window's
-    /// own tab is, carried along with it: the gap nearest it, so the tab goes in where it is seen,
-    /// not where the pointer holds the title bar, often far to one side of it.
-    let aim (m:TitleBarMetrics) (hit:TitleBarTarget option) (monitor:Rect) (pt:Pt) (tab:Pt) =
-        if inBand m.band monitor pt then OffTarget
+    /// The carried tab selects the target and insertion gap. The pointer reserves screen edges for snapping.
+    let aim (m:TitleBarMetrics) (monitor:Rect) (pt:Pt) (tab:Pt) nearTarget hitAt =
+        if inBand m.band monitor pt || not (nearTarget tab) then OffTarget
         else
-            match hit with
-            | Some t when onBar m t pt -> OnBar(t.strip,insertion t tab)
+            match hitAt tab with
+            | Some t when onBar m t tab -> OnBar(t.strip,insertion t tab)
             | _ -> OffTarget

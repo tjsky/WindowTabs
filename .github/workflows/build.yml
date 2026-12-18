@@ -16,6 +16,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Test the translation checker
+        run: python tests/test_check_translations.py
+
       - name: Cache NuGet packages
         uses: actions/cache@v5
         with:
@@ -23,10 +26,13 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.fsproj', '**/*.csproj', 'dotnet-tools.json') }}
           restore-keys: nuget-${{ runner.os }}-
 
+      - name: Install release resource compressor
+        run: 'python -m pip install --only-binary=:all: -r packaging/requirements.txt'
+
       # The SDK-style projects target .NET Framework 4.8 and restore their NuGet
-      # packages; the Release configuration static-links them into a single exe.
+      # packages. Release static-links them into a single exe.
       - name: Build Release
-        run: dotnet build WindowTabs.sln -c Release
+        run: dotnet build WindowTabs.sln -c Release -p:UseZopfli=true
 
       - name: Smoke test isolated Release assembly
         shell: powershell
@@ -62,11 +68,11 @@ jobs:
       matrix:
         include:
           - group: architecture
-            suites: 'Architecture,SplitView,GroupEditor,StartupGrouping,WindowIcon'
+            suites: 'Architecture,SplitView,GroupEditor,StartupGrouping,WindowIcon,SettingsTheme'
           - group: operations
-            suites: 'GroupOperations,SettingsEditors,CommandPalette,MouseGestures'
+            suites: 'GroupOperations,SettingsEditors,CommandPalette,MouseGestures,PrintWindowProbe'
           - group: ui
-            suites: 'Reliability,DpiLayout,SettingsTheme,TabShadow,GroupLifecycle,PopupRendering,TabInteraction,TaskbarPreview,PrintWindowProbe'
+            suites: 'Reliability,DpiLayout,TabShadow,GroupLifecycle,PopupRendering,TabInteraction,TaskbarPreview'
 
     steps:
       - uses: actions/checkout@v6

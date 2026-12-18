@@ -98,6 +98,8 @@ let main() =
         member _.shutdown() = ()
         member _.setWindowNameOverride _ = ()
         member _.getWindowNameOverride _ = None
+        member _.getTabIcon _ = None
+        member _.setTabIcon(_,_) = ()
         member _.getTabColorOverride _ = None
         member _.setTabColorOverride _ = ()
         member _.getTabColor(_,_) = None
@@ -109,27 +111,39 @@ let main() =
         member _.ungroupHandMade _ = ()
         member _.groupIcon _ = None
         member _.setGroupIcon(_,_) = ()
+        member _.appWindowsChanged = (Event<unit>()).Publish
         member _.appWindows = List2()
-        member _.appWindowsChanged = (new Event<unit>()).Publish
-        member _.getAutoGroupingEnabled _ = false
+        member _.autoGroupingForApp _ = { selected=false; editable=true }
         member _.setAutoGroupingEnabled _ _ = ()
         member _.tabAppearanceInfo = ThemeService.currentAppearance()
         member _.setHotKey _ _ = true
+        member self.tabMenuState path = TabMenuState.read self Services.filter path
         member _.getHotKey _ = 0
         member _.newTab _ = ()
         member _.activateWindow _ = ()
         member _.suspendTabMonitoring() = ()
         member _.resumeTabMonitoring() = ()
         member _.llMouse = mouse.Publish
-        member _.paneCandidates() = []
+        member _.windowCandidates _ = []
+        member _.switchGroupWindows _ = ()
         member _.toggleSearch _ = ()
+        member _.saveGroupTemplate _ = ()
+        member _.openGroupTemplate _ = ()
+        member _.editGroupTemplate _ = ()
         member _.saveWorkspace() = ()
         member _.restoreWorkspace() = ()
         member _.restoreWorkspaceNamed _ = ()
+        member _.moveTabTargets _ = []
         member _.detachTab _ = ()
         member _.editGroups _ = ()
         member _.windowShortcuts() = []
-        member _.setWindowShortcut _ = true})
+        member _.setWindowShortcut _ = true
+        member _.customCommands() = []
+        member _.saveCustomCommand _ = true
+        member _.deleteCustomCommand _ = ()
+        member _.groupShortcuts() = []
+        member _.setGroupShortcut _ = true
+        member _.shortcutHolder _ = None})
     Services.register<IFilterService>({new IFilterService with
         member _.isAppWindow _ = false
         member _.isAppWindowStyle _ = false
@@ -525,8 +539,11 @@ let main() =
             check (timeUntil 2000 (fun () -> not(covers()))).IsSome "The fade between tabs stayed"
             waitOperation()
             check (onGroup(fun group -> group.topWindow=hb && group.splitLayout.IsNone)) "The switch between tabs did not bring the tab up"
-            onGroup(fun group -> group.tabActivate(Tab ha,false))
+            let beforeDrop = coversShown()
+            onGroup(fun group -> group.holdForDrag ha; group.releaseDrag(ha,true))
+            check (coversShown()=beforeDrop) "Dropping a tab faded the previous window back over it"
             waitOperation()
+            check (onGroup(fun group -> group.topWindow=ha)) "The dropped tab did not remain in front"
             onGroup(fun group -> group.execute(SplitWith(hc,SideBySide),current=ha))
             waitOperation()
             onGroup(fun group -> group.execute(EndSplit(Some ha)))

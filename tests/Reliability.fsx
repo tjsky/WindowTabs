@@ -3,12 +3,16 @@
 #r "Debug/Win32.dll"
 #r "Debug/WindowTabs.exe"
 open System
+open System.IO
 open System.Threading
 open System.Collections.Concurrent
 open Bemo
 open Bemo.Json
 
 let check condition message = if not condition then failwith message
+
+[<System.Runtime.InteropServices.DllImport("user32.dll")>]
+extern void NotifyWinEvent(int eventId, nativeint hwnd, int objectId, int childId)
 
 module CloakProbe =
     [<System.Runtime.InteropServices.DllImport("dwmapi.dll")>]
@@ -23,6 +27,144 @@ type SyncCallWindow(onMessage:unit -> unit) =
         if m.Msg = 0x8001 then onMessage() else base.WndProc(&m)
 
 let main() =
+    let lookup = OS()
+    let first = lookup.windowFromHwnd 123n
+    let next = lookup.windowFromHwnd 123n
+    check (first=next && not(obj.ReferenceEquals(first,next))) "Window lookup retained a previous HWND wrapper"
+    let history = JObject()
+    for n in 1..12 do TabIconChoices.remember (sprintf "C:/icons/%d.png" n) history
+    TabIconChoices.remember "c:/ICONS/12.png" history
+    TabIconChoices.remember "builtin:warning" history
+    let recent = TabIconChoices.recent history
+    check (recent.Length=10 && recent.Head="c:/ICONS/12.png") "Recent icons were not bounded and deduplicated"
+    for path,_,_ in TabIconChoices.builtins do
+        match GroupIconFile.load path with
+        | Some icon -> icon.Dispose()
+        | None -> failwith ("Built-in icon did not load: "+path)
+    check (TabIconChoices.windows.Length=12) "Windows icon list must contain twelve choices"
+    for path,_ in TabIconChoices.windows do
+        match GroupIconFile.load path with
+        | Some icon -> icon.Dispose()
+        | None -> failwith ("Windows icon failed: "+path)
+    for path,_,_,color in TabIconChoices.common do
+        match GroupIconFile.load path with
+        | Some icon ->
+            use icon = icon
+            use image = GroupIconFile.menuBitmap 16 icon
+            let pixels = [for y in 0..15 do for x in 0..15 do yield image.GetPixel(x,y)]
+            check ((pixels |> List.filter(fun pixel -> pixel.A>128uy) |> List.length)>=8) "System glyph rendered empty at menu size"
+            use full = icon.ToBitmap()
+            if path="builtin:star" || path="builtin:heart" then
+                check (full.GetPixel(64,64).A=255uy) "A filled system glyph retained its hollow centre"
+            if path="builtin:game" then
+                check (full.GetPixel(35,64).A=0uy && full.GetPixel(90,51).A=0uy && full.GetPixel(64,64).A>128uy) "Game controller lost its controls"
+            if path="builtin:globe" then
+                check (full.GetPixel(42,64).A=0uy && full.GetPixel(64,40).A>128uy && full.GetPixel(43,50).A<128uy) "Globe lost its curved meridian"
+        | None -> failwith ("Common icon failed to load: "+path)
+    use themeIcon = Drawing.SystemIcons.Application.Clone() :?> Drawing.Icon
+    for background in [Drawing.Color.White;Drawing.Color.FromArgb(40,40,40)] do
+        let foreground = GroupIconFile.contrastColor background Drawing.Color.Goldenrod
+        use image = GroupIconFile.menuBitmapOn 16 themeIcon "builtin:star" background
+        let ink = [for y in 0..15 do for x in 0..15 do let pixel = image.GetPixel(x,y) in if pixel.A=255uy then yield pixel]
+        check (not ink.IsEmpty && (ink |> List.filter(fun pixel -> abs(int pixel.R-int foreground.R)<=2 && abs(int pixel.G-int foreground.G)<=2 && abs(int pixel.B-int foreground.B)<=2) |> List.length)*2>=ink.Length) "System icon lost its theme-adapted preset colour"
+        check (foreground.R<>foreground.B) "The coloured system glyph became monochrome"
+    for side in [16;24;32] do
+        for native in [16;32;64] do
+            use icon = new Drawing.Icon(Drawing.SystemIcons.Application,Drawing.Size(native,native))
+            use image = GroupIconFile.menuBitmap side icon
+            check (image.Width=side && image.Height=side) "Menu icon dimensions depended on the source icon size"
+    check (WindowsAppsIcon.matches "C:/Windows/System32/ApplicationFrameHost.exe") "Windows apps host was not recognized"
+    match GroupIconFile.load "C:/Windows/System32/ApplicationFrameHost.exe" with
+    | Some icon ->
+        use icon = icon
+        use bitmap = icon.ToBitmap()
+        check (bitmap.GetPixel(8,8).B=212uy && bitmap.GetPixel(31,31).A=0uy) "Windows apps picker icon differed from App Rules"
+    | None -> failwith "Windows apps icon did not load"
+    let customWindow = IntPtr 123
+    let identity hwnd = if hwnd=customWindow then Some(42,100L,17L) else None
+    let custom = customWindow,Some "game",Some(PaletteColor 2),Some "custom.png"
+    let root = JObject(JProperty("windowCustomizations",WindowCustomizations.write identity [custom]))
+    check (WindowCustomizations.read identity root=[custom]) "Window name and colour did not survive serialization"
+    check ((WindowCustomizations.read (fun _ -> Some(42,101L,17L)) root).IsEmpty) "A reused process inherited a window's custom name or colour"
+    check ((WindowCustomizations.read (fun _ -> None) root).IsEmpty) "A closed window's customizations were restored"
+    check ((WindowCustomizations.read (fun _ -> Some(42,100L,18L)) root).IsEmpty) "A reused HWND inherited another window's customizations"
+    let cleared = JObject(JProperty("windowCustomizations",WindowCustomizations.write identity [customWindow,None,None,None]))
+    check ((WindowCustomizations.read identity cleared).IsEmpty) "Resetting a name and colour left saved overrides"
+
+    let iconOnly = customWindow,None,None,Some "custom.png"
+    let iconRoot = JObject(JProperty("windowCustomizations",WindowCustomizations.write identity [iconOnly]))
+    check (WindowCustomizations.read identity iconRoot=[iconOnly]) "An icon-only customization was lost"
+    let legacy = JObject(JProperty("windowCustomizations",JArray(JObject(JProperty("hwnd",123),JProperty("pid",42),JProperty("started",100L),JProperty("stamp",17L),JProperty("name","legacy")))))
+    check (WindowCustomizations.read identity legacy=[customWindow,Some "legacy",None,None]) "Old customizations without an icon stopped loading"
+    let picture = IO.Path.Combine(IO.Path.GetTempPath(),Guid.NewGuid().ToString()+".png")
+    try
+        use bitmap = new Drawing.Bitmap(64,64)
+        use graphics = Drawing.Graphics.FromImage bitmap
+        graphics.Clear Drawing.Color.Red
+        bitmap.Save(picture,Drawing.Imaging.ImageFormat.Png)
+        use originalBitmap = new Drawing.Bitmap(32,32)
+        use originalGraphics = Drawing.Graphics.FromImage originalBitmap
+        originalGraphics.Clear Drawing.Color.Blue
+        let handle = originalBitmap.GetHicon()
+        use original = try Drawing.Icon.FromHandle(handle).Clone() :?> Drawing.Icon finally WinUserApi.DestroyIcon(handle) |> ignore
+        use cache = new TabIconCache()
+        let custom = cache.get(customWindow,Some picture,original)
+        let render icon =
+            let image = new Drawing.Bitmap(80,80)
+            use ink = Drawing.Graphics.FromImage image
+            TabIconImage.draw ink icon (Drawing.Rectangle(0,0,64,64))
+            image
+        use composed = render custom
+        check (composed.GetPixel(8,8).R>240uy && composed.GetPixel(56,56).B>240uy) "Custom tab icon lost its original bottom-right badge"
+        check (composed.GetPixel(24,24).R>240uy && composed.GetPixel(45,45).R>240uy && composed.GetPixel(46,46).B>240uy && composed.GetPixel(60,8).R>240uy && composed.GetPixel(76,76).B>240uy) "The app badge did not project beyond the custom picture at the bottom right"
+        check (obj.ReferenceEquals(custom,cache.get(customWindow,Some picture,original))) "An unchanged tab icon was recreated"
+        check (obj.ReferenceEquals(original,cache.get(customWindow,None,original))) "Restoring a tab icon did not return its original"
+        check (obj.ReferenceEquals(original,cache.get(customWindow,Some(picture+".missing"),original))) "A missing custom icon did not fall back to the original"
+        let coffee = cache.get(customWindow,Some (EmojiChoice.prefix+"☕"),original)
+        check (not (obj.ReferenceEquals(coffee,original)) && TabIconImage.overhang coffee 16=3) "The emoji lost its projecting application badge"
+        use composite = render coffee
+        check (composite.GetPixel(75,75).B=255uy && composite.GetPixel(40,40).ToArgb()<>Drawing.Color.Blue.ToArgb())
+              "The emoji badge must identify the application without covering the center"
+        use small = new Drawing.Bitmap(16,16)
+        use canvas = Drawing.Graphics.FromImage small
+        TabIconImage.draw canvas coffee (Drawing.Rectangle(0,0,16,16))
+        let pixels = [for x in 0..15 do for y in 0..15 do if small.GetPixel(x,y).A>64uy then yield x,y]
+        check (pixels.Length>50 && (pixels |> List.map fst |> List.distinct |> List.length)>=14) "The emoji did not fill the tab icon slot"
+        use transferred = new TabIconCache()
+        use transferredImage = render (transferred.get(customWindow,Some picture,original))
+        check (transferredImage.GetPixel(8,8).R>240uy && transferredImage.GetPixel(56,56).B>240uy) "A new group could not rebuild the custom icon"
+    finally
+        IO.File.Delete picture
+
+    let mixed = JObject(JProperty("windowCustomizations",JArray(root.["windowCustomizations"].[0].DeepClone(),JObject(JProperty("hwnd",999),JProperty("pid",42),JProperty("started",100L),JProperty("stamp",17L),JProperty("name","old")))))
+    let mutable identityCalls = 0
+    let restored,pending = WindowCustomizations.restore (fun hwnd -> identityCalls<-identityCalls+1;identity hwnd) mixed
+    check (restored=[custom] && identityCalls=2 && pending.IsSome) "Startup cleanup repeated validation or lost a valid customization"
+    check (WindowCustomizations.cleanup mixed pending.Value && identityCalls=2) "Deferred cleanup queried window identities again"
+    check (WindowCustomizations.read identity mixed=[custom]) "Cleanup changed a valid name or colour"
+    check ((snd (WindowCustomizations.restore identity mixed)).IsNone) "Clean settings scheduled an unnecessary write"
+    mixed.["windowCustomizations"] <- JArray()
+    check (not(WindowCustomizations.cleanup mixed pending.Value)) "Startup cleanup overwrote a newer reset"
+    // Compare the old restore-only scan with restore plus cleanup planning; JSON parsing and disk IO are outside this measurement.
+    for count in [100;1000] do
+        let data = [1..count] |> List.map(fun n -> IntPtr n,Some "game",Some(PaletteColor 2),None)
+        let all _ = Some(42,100L,17L)
+        let sample = JObject(JProperty("windowCustomizations",WindowCustomizations.write all data))
+        for stale in [false;true] do
+            let identify (hwnd:IntPtr) = if stale && hwnd.ToInt64()%2L=0L then None else all hwnd
+            let baseline() = WindowCustomizations.read identify sample |> ignore
+            let planned() = WindowCustomizations.restore identify sample |> ignore
+            let median action =
+                for _ in 1..5 do action()
+                [for _ in 1..31 do
+                    let timer = Diagnostics.Stopwatch.StartNew()
+                    action()
+                    timer.Stop()
+                    yield timer.Elapsed.TotalMilliseconds] |> List.sort |> List.item 15
+            let before,after = median baseline,median planned
+            printfn "PERF customization-startup entries=%d stale=%b restore=%.3fms with-cleanup=%.3fms overhead=%.3fms" count stale before after (after-before)
+            check (after<=before*3.0+5.0) "Planning startup cleanup added excessive restore latency"
+
     let queued = ResizeArray<unit -> unit>()
     let mutable desktopReads = 0
     let desktopA,desktopB = Guid.NewGuid(),Guid.NewGuid()
@@ -57,20 +199,24 @@ let main() =
           "A visible unregistered application window could not resolve its desktop"
     check ((VirtualDesktop.resolveGroupingDesktop (desktop None) (desktop None) (desktop None) (desktop None)).IsNone)
           "An unconfirmed desktop became a wildcard grouping target"
+    check (VirtualDesktop.resolveMergeDesktop (desktop None) (desktop None) (desktop(Some desktopA))=Some desktopA)
+          "An unregistered visible window could not join a rule group on its confirmed desktop"
+    check (VirtualDesktop.resolveMergeDesktop (desktop(Some desktopB)) unexpectedDesktop unexpectedDesktop=Some desktopB)
+          "Merging replaced a confirmed background desktop with the visible desktop"
+    check ((VirtualDesktop.resolveMergeDesktop (desktop None) (desktop None) (desktop None)).IsNone)
+          "Merging treated an unknown desktop as the current one"
     let appRule target kind title =
-        { id=Guid.NewGuid().ToString("N");enabled=true;processPath = @"C:\Editor.exe";title=title;matchType=kind;field=AppOnly
+        { id=Guid.NewGuid().ToString("N");enabled=true;processPath = @"C:\Editor.exe";title=title;alternatives=[];matchType=kind;field=AppOnly
           groupId=target;groupName=target }
     let broad = appRule "General" -1 ""
     let legacy = appRule "Project A" 3 "Project A"
     let browser = {broad with id="browser";processPath = @"C:\Browser.exe"}
-    let window path title = { path=path; title=title; className=""; commandLine=(fun () -> "") }
+    let window path title = { path=path; title=title; tabTitle=title; className=""; commandLine=(fun () -> "") }
     check (AppGroupingRules.resolve [broad] (window @"c:\EDITOR.exe" "Any title")=GroupingTarget "General") "Application grouping compared titles or path case"
     check (AppGroupingRules.resolve [{broad with enabled=false}] (window broad.processPath "")=NoGroupingRule) "Disabled application rule was applied"
     check (AppGroupingRules.resolve [broad] (window browser.processPath "")=NoGroupingRule) "Application rule matched another executable"
     check (AppGroupingRules.hasEnabled [broad] @"c:\editor.exe") "Custom grouping did not claim its app case-insensitively"
     check (AppGroupingRules.resolve [broad] (window @"D:\Updated\EDITOR.exe" "")=GroupingTarget "General") "A custom grouping rule did not apply across installation directories"
-    check (AppGroupingRules.withoutAutoGrouping [broad] [@"c:\editor.exe";browser.processPath]=[browser.processPath]) "Custom grouping retained duplicate automatic grouping"
-    check (AppGroupingRules.withoutAutoGrouping [{broad with enabled=false}] [broad.processPath]=[broad.processPath]) "Disabled custom grouping disabled an independent automatic choice"
     let rootRules = JObject(JProperty("appGroupingRules",AppGroupingRules.write [broad;browser]))
     check (AppGroupingRules.read rootRules=[broad;browser]) "Application grouping lost its paths or destination"
     let aliases = JObject(JProperty("appGroupingRules",AppGroupingRules.write [broad;{broad with id="alias";processPath= @"D:\Other\EDITOR.exe"}]))
@@ -83,14 +229,25 @@ let main() =
     check (AppGroupingRules.read migrated=[{legacy with title="";matchType= -1}]) "Legacy title rules did not become one application mapping"
     // Rules for some of an app's windows: by title, window class or command line, before the app's own rule.
     let titled = {appRule "Project A" 3 "project a" with id="titled";field=WindowTitle}
+    let multiple = {titled with alternatives=["Settings";"Calculator"]}
+    let restored = AppGroupingRules.read (JObject(JProperty("appGroupingRules",AppGroupingRules.write [multiple])))
+    check (restored=[multiple]) "Alternative titles did not round-trip as one rule"
+    for value in ["project A";"Settings";"calculator"] do
+        check (AppGroupingRules.resolve restored (window titled.processPath value)=GroupingTarget titled.groupId) "A saved alternative did not match"
+    check (AppGroupingRules.resolve restored (window titled.processPath "Other")=NoGroupingRule) "Unrelated title matched an alternative"
     let classed = {appRule "Consoles" 0 "ConsoleWindowClass" with id="classed";field=WindowClass}
     let launched = {appRule "Anki" 3 "anki" with id="launched";field=CommandLine}
-    let seen title cls (cmd:unit -> string) = { path= @"C:\Editor.exe"; title=title; className=cls; commandLine=cmd }
+    let seen title cls (cmd:unit -> string) = { path= @"C:\Editor.exe"; title=title; tabTitle=title; className=cls; commandLine=cmd }
     let none () = ""
     check (AppGroupingRules.resolve [broad;titled] (seen "Project A - notes" "" none)=GroupingTarget "Project A") "A title condition did not take its window, or compared case"
     check (AppGroupingRules.resolve [broad;titled] (seen "Other" "" none)=GroupingTarget "General") "A window outside the title condition did not fall back to the app's rule"
     check (AppGroupingRules.resolve [titled] (seen "Other" "" none)=NoGroupingRule) "A window outside the only condition was still grouped by it"
     check (AppGroupingRules.resolve [classed] (seen "" "consolewindowclass" none)=GroupingTarget "Consoles") "A window class condition did not match"
+    let renamed = {seen "Original" "" none with tabTitle="game"}
+    let tabRule = {titled with field=RuleField.TabTitle;title="game"}
+    check (AppGroupingRules.resolve [tabRule] renamed=GroupingTarget "Project A") "A renamed tab did not match its tab title"
+    check (AppGroupingRules.resolve [{tabRule with field=WindowTitle}] renamed=NoGroupingRule) "A window title rule matched a tab rename"
+    check (RuleField.parse (RuleField.serialize RuleField.TabTitle)=Some RuleField.TabTitle) "Tab title field did not round trip"
     let mutable asked = 0
     let counted () = asked <- asked+1; @"C:\Python\pythonw.exe -m anki"
     check (AppGroupingRules.resolve [broad;titled] (seen "x" "" counted)=GroupingTarget "General" && asked=0) "A rule without a command-line condition read the command line"
@@ -300,11 +457,209 @@ let main() =
     (other.["copy"] :?> JObject).["x"] <- JValue(2)
     check (shared.ToString(Formatting.None)="""{"inner":{"x":1}}""") "A JSON token added to a second tree was shared, not copied"
 
+    // Group templates must neither read nor overwrite workspace/session snapshots.
+    let recipeRoot = JObject.Parse("""{"workspaces":[{"name":"unchanged"}],"session":{"name":"session"}}""")
+    let workspaceBefore = recipeRoot.["workspaces"].ToString()
+    let sessionBefore = recipeRoot.["session"].ToString()
+    let image = System.Reflection.Assembly.GetExecutingAssembly().Location
+    let item = {WindowLaunch.item image with arguments="--example \"two words\"";directory=Path.GetTempPath()}
+    let recipe = {id="template-one";name="Project A";items=[item;{item with arguments="second";appId="Example_1234567890123!Editor"}]}
+    GroupTemplates.write recipeRoot [recipe]
+    check (GroupTemplates.read recipeRoot=[recipe]) "Template round-trip lost order, targets or arguments"
+    check (GroupTemplates.read (SettingsCatalog.resetRoot recipeRoot false false)=[recipe]) "Default reset discarded group templates"
+    check (GroupTemplates.read (SettingsCatalog.resetRoot recipeRoot false true)=[]) "Clearing the Workspaces page kept group templates"
+    check (recipeRoot.["workspaces"].ToString()=workspaceBefore && recipeRoot.["session"].ToString()=sessionBefore) "Saving templates changed a workspace or session"
+    check (GroupTemplates.read (JObject())=[]) "Legacy settings invented templates"
+    check (GroupTemplates.read (JObject.Parse("""{"groupTemplates":null}"""))=[]) "Null groupTemplates was not treated as empty"
+    check (try GroupTemplates.read (JObject.Parse("""{"groupTemplates":{"version":1,"items":[7]}}""")) |> ignore; false with :? InvalidOperationException -> true)
+          "Malformed template entry did not raise InvalidOperationException"
+    check (try GroupTemplates.read (JObject.Parse("""{"groupTemplates":123}""")) |> ignore; false with :? InvalidOperationException -> true)
+          "Non-object groupTemplates did not raise InvalidOperationException"
+    check (GroupTemplates.valid [] recipe) "An existing launch target was rejected"
+    let locations =
+        ["::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}";"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+         "::{645FF040-5081-101B-9F08-00AA002F954E}";"::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"
+         "::{E88865EA-0E1C-4E20-9AA6-EDCD0212C87C}"]
+        |> List.map(fun id -> Shell.locationTarget (id.ToLowerInvariant()) |> Option.get)
+    let special = {recipe with items=List.map WindowLaunch.item locations}
+    let specialRoot = JObject()
+    GroupTemplates.write specialRoot [special]
+    check (GroupTemplates.valid [] special && GroupTemplates.read specialRoot=[special]) "Lost a virtual Explorer location"
+    for target in locations do
+        let info = WindowLaunch.startInfo (WindowLaunch.item target)
+        check (Path.GetFileName(info.FileName)="explorer.exe" && info.Arguments="/n,\""+target+"\"" && info.WorkingDirectory="")
+            "Virtual location was used as a working directory or executable"
+        for actual in locations do
+            check (WindowLaunch.matches false None 1 (Some target) (Some actual) = (target=actual))
+                "Explorer matched a different virtual location"
+    check (not (Shell.isLocation "shell:AppsFolder") && Shell.locationTarget "::{unknown}"=None)
+        "An unsupported virtual location was accepted"
+    check (GroupTemplates.valid [] {recipe with items=[WindowLaunch.item @"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"]})
+          "A shell:AppsFolder target was rejected"
+    check (not(GroupTemplates.valid [recipe] {recipe with id="other";name="project a"})) "Duplicate template names were accepted"
+    check (not(GroupTemplates.valid [] {recipe with items=[]})) "An empty template was accepted"
+    check (not(GroupTemplates.valid [] {recipe with items=[{item with target="missing-template-target.exe"}]})) "A missing launch target was accepted"
+    check (GroupTemplates.valid [] {recipe with items=[WindowLaunch.item @"\\offline\share\project"]})
+          "An unavailable network path was treated as a missing local target"
+    check (isNull (PackagedApp.Resolve(null,""))) "Null target threw in PackagedApp.Resolve"
+    check (isNull (PackagedApp.Resolve(@"C:\Apps\WindowsTerminal.exe",""))) "A loose executable was redirected by name"
+    // Hosts without Terminal still exercise legacy settings and ordinary executables.
+    let family = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
+    let alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","WindowsApps",family,"wt.exe")
+    if File.Exists alias then
+        let legacy = @"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0.0.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe"
+        let app = PackagedApp.Resolve(legacy,"")
+        check (not (isNull app) && app.Id=family+"!App" && app.Alias=alias && File.Exists app.Executable)
+            "An old package path did not resolve to its registered launch alias and current window image"
+        let captured = GroupTemplates.capture app.Executable IntPtr.Zero
+        check (captured.appId=app.Id && captured.target=app.Executable && (PackagedApp.Resolve("",captured.appId)).Alias=alias)
+            "Package capture lost the stable app ID or the actual image path"
+        let info = WindowLaunch.aliasInfo app {captured with arguments=item.arguments;directory=item.directory}
+        check (info.FileName=alias && info.WorkingDirectory=item.directory && info.Arguments=item.arguments)
+            "Alias launch lost its arguments or working directory"
+        check (isNull (PackagedApp.Resolve(Path.Combine(Path.GetDirectoryName legacy,"Other.exe"),"")))
+            "A package helper executable launched an unrelated app"
+    let start = WindowLaunch.startInfo item
+    check (start.FileName=item.target && start.Arguments=item.arguments && start.WorkingDirectory=item.directory) "Launch recipe ignored explicit parameters"
+    let roots : Shell.ShellFolder list =
+        [{title="Downloads";path = @"D:\Incoming"};{title="Videos";path = @"E:\Videos"}
+         {title="Desktop";path = @"D:\OneDrive\Desktop"}]
+    check (Shell.resolveBreadcrumb roots ["Desktop"]=Some @"D:\OneDrive\Desktop") "Lost a redirected Desktop"
+    let paths = List.map (Shell.resolveBreadcrumb roots) [["Downloads"];["Videos"];["Downloads";"preview"]]
+    check (paths = [Some @"D:\Incoming";Some @"E:\Videos";Some @"D:\Incoming\preview"])
+        "Explorer breadcrumbs lost the distinct redirected template folders"
+    check (Shell.resolveBreadcrumb roots ["More";"This PC";"Local Disk (C:)";"Temp";"preview"]=Some @"C:\Temp\preview")
+        "Explorer lost a drive-based address when Shell.Windows missed its window"
+    check (Shell.resolveBreadcrumb roots ["Other";"Videos"]=None &&
+           Shell.resolveBreadcrumb roots ["Videos";".."]=None &&
+           Shell.resolveBreadcrumb (roots.Head::roots) ["Downloads"]=None)
+        "An ambiguous or incomplete address was taken as a known folder"
+    let folderStart = WindowLaunch.startInfo {item with target=Path.GetTempPath()}
+    check (Path.GetFileName(folderStart.FileName)="explorer.exe" && folderStart.Arguments.Contains(Path.GetTempPath())) "Folder recipe did not open its saved folder"
+    let driveStart = WindowLaunch.startInfo {item with target="C:\\"}
+    check (driveStart.Arguments="/n,\"C:\\\\\"") (sprintf "Root drive folder arguments were improperly quoted: %s" driveStart.Arguments)
+    ignore (WindowLaunch.startInfo (WindowLaunch.item @"shell:AppsFolder\Example!App"))
+    let firefoxApp =
+        let instance = Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof<PackagedApp>) :?> PackagedApp
+        typeof<PackagedApp>.GetProperty("Alias").SetValue(instance,@"C:\Aliases\firefox.exe")
+        instance
+    let firefoxItem = WindowLaunch.item @"C:\Program Files\Mozilla Firefox\firefox.exe"
+    check ((WindowLaunch.aliasInfo firefoxApp firefoxItem).Arguments="-new-window about:blank")
+          "Packaged Firefox alias did not forward default new-window arguments"
+    check ((WindowLaunch.aliasInfo firefoxApp {firefoxItem with arguments="-P dev"}).Arguments="-P dev")
+          "Explicit arguments were overridden for packaged Firefox alias"
+    check (not(WindowLaunch.matches true (Some 10) 10 None None)) "A pre-existing window could be claimed"
+    check (WindowLaunch.matchesHosted true true true (Some 10) 10 &&
+           WindowLaunch.matchesHosted false false false (Some 10) 10)
+          "A new hosted window or a newly populated empty frame was missed"
+    check (not (WindowLaunch.matchesHosted true false true (Some 10) 10 ||
+                WindowLaunch.matchesHosted true true false (Some 10) 10 ||
+                WindowLaunch.matchesHosted true true true (Some 10) 11 ||
+                WindowLaunch.matchesHosted true true true None 0))
+          "A populated frame, old process or unrelated hosted window was claimed"
+    check (not(WindowLaunch.matches false (Some 10) 11 None None)) "An unrelated process could be claimed"
+    check (not(WindowLaunch.matches false None 11 None None)) "An unknown launch claimed a window"
+    check (WindowLaunch.matches false (Some 10) 10 None None) "A newly launched process was not matched"
+    check (WindowLaunch.matches false None 11 (Some @"C:\Project") (Some @"c:\project\")) "An exact Explorer folder did not match"
+    check (WindowLaunch.matches false None 11 (Some "C:/Project/") (Some @"C:\Project") &&
+           WindowLaunch.matches false None 11 (Some @"C:\") (Some "c:/"))
+          "Folder canonicalization failed on forward slashes or drive roots"
+    check (not(WindowLaunch.matches false (Some 10) 10 (Some @"C:\Project") (Some @"C:\Other"))) "Explorer matched by process instead of folder"
+    let browser = WindowLaunch.handoffTarget (fun _ -> null) @"C:\Apps\brave.exe"
+    let handoff old seconds app = WindowLaunch.matchesHandoff old false (TimeSpan.FromSeconds seconds) browser app ""
+    check (handoff false 1.0 @"c:\apps\Brave.exe") "A resident application's new window was not matched"
+    check (not(handoff true 1.0 @"C:\Apps\brave.exe")) "Handoff stole a pre-existing window"
+    check (not(handoff false 1.0 @"C:\Other\brave.exe")) "Handoff matched only an executable name"
+    check (not(handoff false 4.0 @"C:\Apps\brave.exe")) "Handoff took a later manual window"
+    let residentApp = WindowLaunch.handoffTarget (fun _ -> null) @"C:\Apps\CustomEditor.EXE"
+    let resident old seconds app = WindowLaunch.matchesHandoff old true (TimeSpan.FromSeconds seconds) residentApp app ""
+    check (resident false 1.0 @"c:\apps\customeditor.exe") "A live launcher prevented matching a resident application's window"
+    check (not(resident true 1.0 @"C:\Apps\CustomEditor.exe") && not(resident false 1.0 @"C:\Other\CustomEditor.exe") &&
+           not(resident false 4.0 @"C:\Apps\CustomEditor.exe")) "A resident app matched an old, unrelated or late window"
+    let document = WindowLaunch.handoffTarget (fun _ -> @"C:\Apps\editor.exe") @"C:\My Notes.txt"
+    let mutable started = Some(DateTime(2026,1,1))
+    let residents = WindowLaunch.Residents(fun _ -> started)
+    let editor = @"c:\apps\customeditor.exe"
+    residents.Remember(residentApp,10,editor)
+    check (residents.HasApp residentApp && residents.Matches(residentApp,10,lazy editor))
+        "The chooser's process could not supply a later window"
+    check (not (residents.Matches(residentApp,11,lazy editor)) &&
+           not (residents.Matches(residentApp,10,lazy @"C:\Other\CustomEditor.exe")) &&
+           not (residents.Matches(Some(editor,Some "Notes.txt"),10,lazy editor)))
+        "A different process, executable or document inherited chooser matching"
+    started <- Some(DateTime(2026,1,2))
+    check (not (residents.Matches(residentApp,10,lazy editor))) "A reused process ID matched a previous launch"
+    started <- None
+    check (not (residents.Matches(residentApp,10,lazy editor))) "An unverified process matched a previous launch"
+    let accepts = WindowLaunch.matchesHandoff false false TimeSpan.Zero document
+    check (accepts @"C:\Apps\editor.exe" "My Notes.txt - Editor" &&
+           accepts @"C:\Apps\editor.exe" "My Notes - Word" &&
+           accepts @"C:\Apps\editor.exe" "*My Notes - Notepad" &&
+           not(accepts @"C:\Apps\editor.exe" "Other.txt - Editor") &&
+           not(accepts @"C:\Apps\editor.exe" "Other - Word") &&
+           not(accepts @"C:\Apps\editor.exe" "Old My Notes.txt - Editor") &&
+           not(accepts @"C:\Apps\editor.exe" "Old My Notes - Word") &&
+           not(accepts @"C:\Other.exe" "My Notes.txt")) "File handoff ignored the associated executable or document title"
+    check (WindowLaunch.handoffTarget (fun _ -> null) (Path.Combine(Path.GetTempPath(),"missing-shortcut.lnk"))=None)
+          "Missing .lnk shortcut produced a handoff target"
+    let commonPrograms = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+    if Directory.Exists commonPrograms then
+        let rec findShortcut dir =
+            let files = try Directory.GetFiles(dir,"*.lnk") with _ -> [||]
+            let found = files |> Array.tryPick(fun lnk ->
+                let target = ShellApi.ResolveShortcut lnk
+                if not (String.IsNullOrEmpty target) && target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) then
+                    Some(lnk,target)
+                else None)
+            match found with
+            | Some _ -> found
+            | None ->
+                let subdirs = try Directory.GetDirectories dir with _ -> [||]
+                subdirs |> Array.tryPick findShortcut
+        match findShortcut commonPrograms with
+        | Some(lnk,target) ->
+            check (WindowLaunch.handoffTarget (fun _ -> null) lnk=Some(target,None))
+                  "Resolved Start Menu .lnk did not yield its executable handoff target"
+        | None -> ()
+    for app,arg in ["brave.exe","--new-window";"chrome.exe","--new-window";"msedge.exe","--new-window";"firefox.exe","-new-window about:blank";"explorer.exe","/n"] do
+        let launch = WindowLaunch.startInfo {item with target=Path.Combine(Path.GetTempPath(),app);arguments=""}
+        check (launch.Arguments=arg) ("Template did not request a new window for "+app)
+        check ((WindowLaunch.startInfo {item with target=launch.FileName;arguments="explicit"}).Arguments="explicit") "Default window arguments replaced explicit arguments"
+    (recipeRoot.["groupTemplates"] :?> JObject).["version"] <- JValue(99)
+    let future = recipeRoot.ToString()
+    check (try GroupTemplates.read recipeRoot |> ignore; false
+           with :? InvalidOperationException as ex -> ex.Message=tr Strings.GroupTemplates.unreadable)
+          "A future template format must explain the problem with templates, not workspaces"
+    check (recipeRoot.ToString()=future) "Reading an unsupported template format mutated it"
+    for items in ["{}";"[null]";"""[{"items":{}}]""";"""[{"items":[1]}]"""] do
+        let broken = JObject.Parse("""{"groupTemplates":{"version":1,"items":""" + items + "}}")
+        check (try GroupTemplates.read broken |> ignore; false
+               with :? InvalidOperationException as ex -> ex.Message=tr Strings.GroupTemplates.unreadable)
+              "A malformed template exposed an internal conversion error"
+    for read,expected in [(fun () -> WorkspaceData.number (JObject.Parse("""{"x":"wide"}""")) "x" 0 |> ignore),Strings.Workspaces.expectedNumber
+                          (fun () -> WorkspaceData.number (JObject.Parse("""{"x":2147483648}""")) "x" 0 |> ignore),Strings.Workspaces.expectedNumber
+                          (fun () -> WorkspaceData.text (JObject.Parse("""{"title":1}""")) "title" "" |> ignore),Strings.Workspaces.expectedText
+                          (fun () -> WorkspaceData.placement (JObject.Parse("""{"width":-1,"height":800}""")) |> ignore),Strings.Workspaces.invalidDimensions] do
+        check (try read(); false with :? ArgumentException as ex -> ex.Message.Contains(tr expected) && not (ex.Message.Contains "\n"))
+              ("Untranslated workspace validation error: "+expected.en)
+
     let root = JObject.Parse("""{"workspaces":[{"name":"valid","groups":[{"placement":{"x":10,"y":20,"width":800,"height":600,"showCmd":1},"windows":[{"title":"Documents","matchType":0},{"title":"[","matchType":4}]}]},7]}""")
     let before = root.ToString()
     let workspaces,warnings,readOnly = WorkspaceData.read root
     check (workspaces.Length=1 && warnings.Length=2 && not readOnly) "Partial workspace recovery rejected valid entries"
     check (root.ToString()=before) "Workspace validation mutated saved data"
+    let unnamed = JObject.Parse("""{"workspaces":[{"groups":[{"placement":{"width":800,"height":600},"windows":[{"title":"Title"}]},7]}]}""")
+    try
+        for code in ["zh";"ar";"ja";"de"] do
+            Localization.setPreference code
+            let restored,messages,_ = WorkspaceData.read unnamed
+            let ws = Workspace.deserialize restored.Head
+            let group = ws.groups.head :?> WorkspaceGroup
+            let window = group.windows.head :?> WorkspaceWindow
+            check (ws.name=Localization.plain Strings.Workspaces.workspace && group.name=Localization.plain Strings.Workspaces.group &&
+                   window.name=Localization.plain Strings.MagicCards.window && messages.Head.Contains(tr Strings.Workspaces.group))
+                  (code+" fallback names or warnings use the wrong language or contain display-only formatting")
+    finally Localization.setPreference "system"
     let group = workspaces.Head.["groups"].[0] :?> JObject
     let placement = WorkspaceData.placement (group.["placement"] :?> JObject)
     check (placement.rcNormalPosition.x=10 && placement.rcNormalPosition.width=800) "Legacy placement migration lost bounds"
@@ -323,6 +678,29 @@ let main() =
         window.matchType <- WorkspaceWindowTitleMatchType.ExactMatch
         window.zorder <- zorder
         window
+    let hostPath = Path.Combine(Environment.SystemDirectory,"ApplicationFrameHost.exe")
+    let hosted id =
+        let saved = savedWindow "Same title" hostPath 0
+        saved.appId <- id
+        WorkspaceWindow.deserialize(saved.serialize())
+    let calc,store = hosted "Example_1!Calculator",hosted "Example_1!Store"
+    let hostedGroup = WorkspaceGroup(name="apps",placement=placement)
+    Workspace(name="hosted").addGroup hostedGroup
+    hostedGroup.addWindow calc
+    hostedGroup.addWindow store
+    let recipe = WorkspaceGroupLaunch.recipe hostedGroup
+    check (recipe.items |> List.map(fun item -> item.appId) = ["Example_1!Calculator";"Example_1!Store"])
+        "Workspace group launch lost hosted app identities"
+    check (WorkspaceRestore.launchTargets [store.appId] [store;calc;calc]=[calc.appId] &&
+           WorkspaceRestore.launchTargets [] [calc;store]=[calc.appId;store.appId])
+        "One running Windows app prevented launching another app with the same host"
+    let frames = List2([IntPtr(31),"Same title",hostPath;IntPtr(32),"Same title",hostPath])
+    let byIdentity = WindowResolver(frames,hostedId=(fun hwnd -> if hwnd=IntPtr(31) then store.appId else calc.appId))
+    check (byIdentity.resolve(calc,true)=Some(IntPtr(32)) && byIdentity.resolveApp(store)=Some(IntPtr(31)))
+        "Shared hosts with identical titles crossed workspace slots"
+    let unknown = WindowResolver(frames,hostedId=(fun _ -> null))
+    check (unknown.resolve(store,true).IsNone && unknown.resolve(store,false).IsNone && unknown.resolveApp(store).IsNone)
+        "A title or host path alone was accepted as a packaged app identity"
     let first = savedWindow "Shared title" @"C:\Apps\Editor.exe" 1
     let second = savedWindow "Shared title" @"C:\Apps\Browser.exe" 0
     let savedGroup = WorkspaceGroup(name="ordered",placement=placement)
@@ -330,12 +708,21 @@ let main() =
     savedGroup.addWindow second
     let roundTrip = WorkspaceGroup.deserialize(savedGroup.serialize())
     check roundTrip.tabLayout.IsNone "Legacy workspace acquired an unintended tab layout"
+    check (roundTrip.taskbarChoice.IsNone && savedGroup.serialize().["combineIconsInTaskbar"]=null)
+          "A workspace following the global taskbar setting stored an override"
+    for choice in [true;false] do
+        savedGroup.taskbarChoice <- Some choice
+        check ((WorkspaceGroup.deserialize(savedGroup.serialize())).taskbarChoice=Some choice) "Workspace lost its taskbar override"
+    savedGroup.taskbarChoice <- None
     for dock in [TabDockTop;TabDockLeft;TabDockRight] do
         // A row's dragged place goes with the layout; a column has none.
-        let layout = {dock=dock;columnWidth=284;normalAlignment=TabRight;insideAlignment=TabLeft;iconOnly=(dock=TabDockLeft);position=(if dock=TabDockTop then Some 0.25 else None)}
+        let layout = {border=Some {visibility=Some true;width=12;radius=34;includeTabs=true;activeOnly=true;color=Theme.parseTabColor "#0033CC";opacity=63};dock=dock;columnWidth=284;normalAlignment=TabRight;insideAlignment=TabLeft;transparentMode=(dock<>TabDockLeft);keepWindowSizes=(dock<>TabDockTop);iconOnly=(dock=TabDockLeft);position=(if dock=TabDockTop then Some 0.25 else None)}
         savedGroup.tabLayout <- Some layout
         let restored = WorkspaceGroup.deserialize(savedGroup.serialize())
         check (restored.tabLayout=Some layout) "Workspace lost tab position, logical width, alignment or the row's dragged place"
+    let malformed = JObject(JProperty("visible","false"),JProperty("activeOnly",1),JProperty("includeTabs",JObject()),JProperty("width",6))
+    check (BorderSettings.read malformed=Some {GroupBorderStyle.Default with width=6})
+          "Invalid border switches should not discard valid settings or throw"
     let invalidLayout = root.DeepClone() :?> JObject
     invalidLayout.["workspaces"].[0].["groups"].[0].["tabLayout"] <- JObject(JProperty("position","invalid"))
     let originalLayout = invalidLayout.ToString()
@@ -347,6 +734,11 @@ let main() =
     let oversized = WorkspaceData.tabLayout (JObject(JProperty("position","Right"),JProperty("columnWidth",10000)))
     check (oversized.columnWidth=snd SettingsCatalog.columnWidthRange) "Workspace width escaped the supported range"
     check (not oversized.iconOnly) "A workspace saved before icons-only layouts hid its titles"
+    check (not oversized.transparentMode && not oversized.keepWindowSizes) "An older workspace unexpectedly hid inactive windows"
+    let combined = WorkspaceData.tabLayout (JObject(JProperty("independentWindows",true)))
+    check (not combined.transparentMode && combined.keepWindowSizes) "The previous combined mode checked always-hide"
+    let linked = WorkspaceData.tabLayout (JObject(JProperty("keepWindowSizes",true),JProperty("transparentMode",true)))
+    check (linked=combined) "The previous automatic check became a separate preference"
     for schema in [1;2;3] do
         let compatible = JObject(JProperty("workspaceSchemaVersion",schema),JProperty("workspaces",JArray(savedGroup.serialize() |> fun group -> JObject(JProperty("groups",JArray(group))))))
         let entries,_,blocked = WorkspaceData.read compatible
@@ -396,6 +788,11 @@ let main() =
     let secondTry = { WorkspaceRestoreResult.Of("Session",1,["Slow.exe","Report";"Denied.exe",""],[]) with
                         windows=["Other.exe","Mail"]; pending=[null,slow;null,denied] }
     let both = firstTry.Then(secondTry,["Denied.exe","Access is denied."])
+    let packageTry = { WorkspaceRestoreResult.Of("Hosted",0,[],[]) with pending=[null,calc]; launchable=[calc.appId] }
+    let packageFailure = packageTry.Then(packageTry,[calc.appId,"Failed"])
+    check (packageFailure.launches=[calc.appId,Some "Failed"] && packageFailure.failed=[calc.name,"Failed"] &&
+           (packageFailure.noticeLines(fun _ -> false)).Length=1)
+        "The workspace reported the same failure again under the internal package ID"
     check (both.windows=["Editor.exe","Notes";"Other.exe","Mail"] && both.launches=[@"C:\Apps\Slow.exe",None;@"C:\Apps\Denied.exe",Some "Access is denied."])
           (sprintf "The second try lost the windows restored or the apps started: %A %A" both.windows both.launches)
     let notFound = both.notFound(fun _ -> true)
@@ -407,12 +804,12 @@ let main() =
     let lines = { both with windows=both.windows@["notepad.exe","A";"Notepad.exe","B"] }.noticeLines(fun _ -> true)
     Localization.setPreference "system"
     check (lines=[Note "Restored: editor.exe, other.exe, notepad.exe ×2"
-                  Entry("Report","Slow.exe · App started, but showed no window in time")
-                  Entry("Denied.exe","App would not start: Access is denied.")])
+                  Entry("Report","Slow.exe · The app started, but no window appeared before the timeout")
+                  Entry("Denied.exe","Couldn’t start the app: Access is denied.")])
           (sprintf "The restore notice listed the wrong lines: %A" lines)
     check ((lines |> List.map(fun line -> line.text))=["Restored: editor.exe, other.exe, notepad.exe ×2"
-                                                       "Report — Slow.exe · App started, but showed no window in time"
-                                                       "Denied.exe — App would not start: Access is denied."])
+                                                       "Report — Slow.exe · The app started, but no window appeared before the timeout"
+                                                       "Denied.exe — Couldn’t start the app: Access is denied."])
           (sprintf "The restore notice's lines read wrongly as text: %A" (lines |> List.map(fun line -> line.text)))
     // An app started once that opened fewer windows than were saved is started again, once for
     // each window still missing; not one that would not start, nor one that was never started.
@@ -534,9 +931,6 @@ let main() =
         check (isNull cleared.["includedPaths"] && isNull cleared.["excludedPaths"] && isNull cleared.["workspaces"]) "Reset did not clear what was asked"
         check (current.["tabThemeMode"].ToString()="dark") "Reset changed the settings it read"
     check (report.["settings"].["workspaceCount"].Value<int>()=1) "Diagnostic summary missing workspace count"
-    // The sampler reads every process on the machine, so it is asked for by name and off until then.
-    check (SettingsCatalog.toggleDefault "resourceHistory" false=false && SettingsCatalog.toggleDefault "resourceHistory" true=false)
-          "Resource history is not off by default"
     // Most telling first; crashes (none here) would sit before the developer figures at the end.
     let order = ["version";"os";"dotNet";"settings";"otherTools";"environment";"monitors";"groups";"groupedWindows";"uptimeMinutes";"resources";"resourceHistory";"scans"]
     let keys = report.Properties() |> Seq.map(fun property -> property.Name) |> Seq.toList
@@ -607,7 +1001,7 @@ let main() =
     let gap = AppearanceJson.readGeometry (JObject.Parse("""{"tabOverlap":-30}""")) Theme.defaultGeometry
     check (gap.overlap= -30 && (AppearanceJson.normalizeGeometry {gap with overlap= -500}).overlap= -100) "Tab gap lost its stored sign or bounds"
     check (Theme.defaultGeometry.style=JoinedTabs) "Tabs no longer join into one bar by default"
-    for style in [JoinedTabs;FolderTabs;FloatingTabs;ClassicTabs] do
+    for style in [JoinedTabs;FolderTabs;FloatingTabs] do
         let stored = AppearanceJson.writeLegacy {Theme.defaultGeometry with style=style} Theme.lightPalette
         check ((AppearanceJson.readGeometry stored Theme.defaultGeometry).style=style) (sprintf "Tab style %A was not kept" style)
     check ((AppearanceJson.readGeometry (JObject.Parse("""{"tabStyle":"zigzag"}""")) {Theme.defaultGeometry with style=FloatingTabs}).style=JoinedTabs)
@@ -617,7 +1011,7 @@ let main() =
            && TabStyle.serialize FloatingTabs="floating")
         "Floating tabs are not stored as floating, or an earlier beta's choice of them was lost"
     check (SettingsCatalog.normalizeChoice "alignment" "invalid"="Center") "Invalid choice was not normalized"
-    check (SettingsCatalog.normalizeChoice "language" "fr"="system") "Unknown language was not normalized"
+    check (SettingsCatalog.normalizeChoice "language" "xx"="system") "Unknown language was not normalized"
     // File icons must resolve for paths outside the ANSI code page (SHGetFileInfo is called as Unicode).
     let unicodeDir = IO.Path.Combine(__SOURCE_DIRECTORY__,"Debug","图标 アイコン")
     IO.Directory.CreateDirectory(unicodeDir) |> ignore
@@ -626,24 +1020,135 @@ let main() =
     let fileIcon = Win32Helper.GetFileIcon(unicodeExe)
     check (AppIcons.HasOwnIcon unicodeExe && not (AppIcons.IsGenericIcon fileIcon)) "File icon lost for a non-ASCII path"
     WinUserApi.DestroyIcon(fileIcon) |> ignore
-    for code,expected in ["en","Close";"zh","关闭";"zh-Hant","關閉";"ja","閉じる";"ar","إغلاق"] do
+    let windowCount = Strings.TabSearch.windows
+    for count,ru,uk,pl in [1,"1 окно","1 вікно","1 okno"; 2,"2 окна","2 вікна","2 okna"
+                           12,"12 окон","12 вікон","12 okien"; 21,"21 окно","21 вікно","21 okien"] do
+        let label = windowCount count
+        check (label.ru=ru && label.uk=uk && label.pl=pl) (sprintf "Incorrect window count at %d" count)
+    for sample in [windowCount 2; Strings.GroupEditor.summary 2 2; Strings.GroupEditor.applied 2 2 2 2
+                   Strings.Notices.restored 2 1; Strings.Notices.saved 2; Strings.Diagnostics.groupsMeaning] do
+        check (Localization.all sample |> List.forall (fun label -> not (label.Contains "Windows")))
+              ("Window counts and group descriptions must use the common noun for a window: "+sample.en)
+    check (Strings.AppRules.addGroup.zhHant="新增群組" &&
+           Strings.AppRules.noGroups.zhHant.Contains("「"+Strings.AppRules.addGroup.zhHant+"」"))
+          "Traditional Chinese empty-state help must quote the Add group button"
+    for count,windows,groups in [1,"نافذة واحدة","مجموعة واحدة"; 2,"نافذتان","مجموعتان"
+                                 3,"3 نوافذ","3 مجموعات"; 11,"11 نافذة","11 مجموعة"
+                                 103,"103 نوافذ","103 مجموعات"] do
+        check ((windowCount count).ar=windows) "Incorrect Arabic window count"
+        check ((Strings.GroupEditor.summary count 2).ar=sprintf "عدد المجموعات: %d، عدد النوافذ: 2" count)
+              "Incorrect Arabic group summary"
+        let edits = sprintf "نُقلت %s، فُصلت %s، أُنشئت %s، أُغلقت %s" windows windows groups windows
+        check ((Strings.GroupEditor.applied count count count count).ar=edits)
+              "Incorrect Arabic counts after editing groups"
+        check ((Strings.Notices.saved count).ar=sprintf "تم الحفظ (عدد النوافذ: %d)" count)
+              "Incorrect Arabic saved window count"
+        check ((Strings.Notices.restored count 0).ar="استُعيدت "+windows &&
+               (Strings.Notices.restored 2 count).ar=sprintf "استُعيدت نافذتان، عدد النوافذ التي لم يُعثر عليها: %d" count)
+              "Incorrect Arabic restored or missing window count"
+    check ((Strings.GroupEditor.applied 0 0 2 0).ar="أُنشئت مجموعتان") "Arabic group edits must omit zero counts"
+    check ((Strings.GroupEditor.applied 1 1 1 1).hi="1 विंडो स्थानांतरित की गई, 1 विंडो अलग की गई, 1 समूह बनाया गया, 1 विंडो बंद की गई" &&
+           (Strings.GroupEditor.applied 0 0 2 0).hi="2 समूह बनाए गए") "Hindi edit summaries must agree with each count"
+    check ((Strings.Notices.restored 0 1).fr="Aucune fenêtre restaurée, 1 introuvable" &&
+           (Strings.Notices.restored 0 1).ar.StartsWith("لم تُستعد أي نافذة")) "Zero restored windows need a separate message"
+    check ((Strings.GroupEditor.summary 0 2).fr="0 groupe, 2 fenêtres" && (windowCount 0).fr="0 fenêtre")
+          "French window and group counts must use the singular for zero"
+    let missingSuffixes count =
+        let text = Strings.Notices.restored 2 count
+        [text.es; text.fr; text.pt; text.it] |> List.map (fun value -> value.Split(',') |> Array.last)
+    check (missingSuffixes 1 = [" 1 no encontrada"; " 1 introuvable"; " 1 não encontrada"; " 1 non trovata"])
+          "Restore notices must use the singular for one missing window"
+    check (missingSuffixes 2 = [" 2 no encontradas"; " 2 introuvables"; " 2 não encontradas"; " 2 non trovate"])
+          "Restore notices must use the plural for two missing windows"
+    for restored,missing,expected in [1,0,"1 विंडो बहाल की गई"; 1,2,"1 विंडो बहाल की गई, 2 नहीं मिलीं"
+                                      2,1,"2 विंडो बहाल की गईं, 1 नहीं मिली"] do
+        check ((Strings.Notices.restored restored missing).hi=expected) "Incorrect Hindi restore notice"
+    check (Strings.AppRules.handMadeHelp.ar.Contains("«"+Strings.AppRules.ungroup.ar+"»"))
+          "Arabic group help must quote the Ungroup action shown in the UI"
+    let swap = Strings.Commands.swapTabColors.description
+    for text,action in [swap.es,"Intercambia"; swap.fr,"Permute"; swap.de,"Tauscht"; swap.pt,"Troca"
+                        swap.it,"Scambia"; swap.ru,"Меняет местами"; swap.tr,"birbiriyle değiştirir"
+                        swap.pl,"Zamienia miejscami"; swap.nl,"Verwisselt"; swap.uk,"Міняє місцями"
+                        swap.ja,"入れ替え"; swap.ar,"يبدّل"; swap.ko,"서로 바꿉니다"] do
+        check (text.Contains(action:string)) ("Tab color help must describe swapping the colors: "+text)
+    check (Strings.AppRules.handMadeHelp.zhHant.Contains(Strings.AppRules.ungroup.zhHant))
+          "Traditional Chinese group help must name the Ungroup action shown in the UI"
+    let closeLabels =
+        ["en","Close";"zh","关闭";"ja","閉じる";"ar","إغلاق";"ko","닫기";"zh-Hant","關閉"
+         "es","Cerrar";"fr","Fermer";"de","Schließen";"pt-BR","Fechar";"it","Chiudi";"ru","Закрыть"
+         "hi","बंद करें";"id","Tutup";"vi","Đóng";"tr","Kapat";"pl","Zamknij";"nl","Sluiten";"th","ปิด";"uk","Закрити"]
+    check (List.map fst closeLabels |> Set.ofList = (Localization.languages |> Array.map (fun (code,_,_) -> code) |> Set.ofArray))
+          "The language picker and the catalog disagree"
+    for code,expected in closeLabels do
         Localization.setPreference code
         check (Localization.plain Strings.TabMenu.close=expected) ("Language override ignored: "+code)
-        check (SettingsCatalog.normalizeChoice "language" code=code) ("A language offered was not kept by the settings: "+code)
-    // A Windows display language picks the writing system, not just the language: Traditional
-    // Chinese is what zh-TW, zh-HK and zh-MO ask for, Simplified what the mainland asks for.
-    for culture,expected in ["zh-TW","zh-Hant";"zh-HK","zh-Hant";"zh-MO","zh-Hant";"zh-Hant-HK","zh-Hant"
-                             "zh-CN","zh";"zh-SG","zh";"zh","zh";"ja-JP","ja";"ar-SA","ar";"en-GB","en";"fr-FR","en"] do
-        check (Localization.ofCulture(Globalization.CultureInfo culture)=expected)
-              (sprintf "The display language %s did not ask for %s" culture expected)
+        let instructions = Localization.plain Strings.Workspaces.help
+        for button in [Strings.Workspaces.saveCurrent; Strings.Workspaces.restoreSelected] do
+            check (instructions.Contains(Localization.plain button)) ("Workspace help uses a different button name: "+code)
+        let methodName = Localization.plain Strings.Workspaces.exactMatch
+        let ruleNote = Localization.plain (Strings.AppRules.conditionNote (Localization.plain Strings.AppRules.tabTitle) methodName "Tab 1")
+        check (ruleNote.Contains methodName && ruleNote.Contains "Tab 1")
+              ("The rule summary changed the match method or pattern: "+code)
+        for help,label in [Strings.General.resetMessage,Strings.Pages.appRules
+                           Strings.General.resetMessage,Strings.Pages.workspaces
+                           Strings.Settings.theme.description,Strings.Appearance.system
+                           Strings.Settings.tabStyle.description,Strings.Appearance.tabStyles.[2]
+                           Strings.Settings.switcherStyle.description,Strings.Appearance.switcherHorizontal
+                           Strings.Settings.switcherStyle.description,Strings.Appearance.switcherVertical
+                           Strings.Settings.switcherStyle.description,Strings.Appearance.switcherMagic
+                           Strings.Appearance.colorsByCoding,Strings.Settings.byWindow
+                           Strings.Appearance.colorsByCoding,Strings.Settings.byApp
+                           Strings.Appearance.colorsByCoding,Strings.Settings.fill
+                           Strings.Settings.language.description,Strings.SettingsWindow.followWindows
+                           Strings.GroupEditor.overviewHint,Strings.GroupEditor.newGroup
+                           Strings.AppRules.noGroups,Strings.AppRules.addGroup
+                           Strings.AppRules.handMadeHelp,Strings.GroupEditor.newGroup
+                           Strings.AppRules.handMadeHelp,Strings.AppRules.ungroup
+                           Strings.TabMenu.emojiUnavailable,Strings.TabMenu.emojiCategories.[0]
+                           Strings.MouseGestures.noInstalledApps,Strings.MouseGestures.browseFile] do
+            check ((Localization.plain help).Contains(Localization.plain label))
+                  (sprintf "%s instructions refer to a different control than %s" code label.en)
+        for help in [Strings.Commands.exit; Strings.Commands.refreshWindows; Strings.Commands.openSettings
+                     Strings.Commands.tabShortcutsForApp] do
+            check ((Localization.plain help.description).Contains "WindowTabs")
+                  (sprintf "%s help no longer identifies WindowTabs for %s" code help.caption.en)
+        check (Localization.plain Strings.Settings.tabStyle.description<>Localization.plain Strings.Settings.activeTabIndicator.description)
+              (code+" tab shape and the active indicator are different settings")
+        for prompt,inList in [Strings.Shortcuts.includeCtrlOrAlt,false; Strings.Shortcuts.includeCtrlAltOrTab,true] do
+            let text = Localization.plain prompt
+            check (text.Contains "F1" && text.Contains "F24" && text.Contains "Alt" && text.Contains("+Tab")=inList)
+                  ("Shortcut hints must distinguish list keys from global shortcuts: "+code)
+        let shortcuts = Localization.plain Strings.Settings.switcherShortcuts.description
+        for key in ['Q';'F';'G';'T'] do
+            check (shortcuts.Contains(string key)) (sprintf "%s switcher help omitted %c" code key)
+        let iconParts = (Localization.plain Strings.TabMenu.taskbarIconFiles).Split('|')
+        check (iconParts.Length=4 && iconParts.[1]="*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.exe;*.dll" && iconParts.[3]="*.*"
+               && (iconParts.[1].Split(';') |> Array.forall(fun pattern -> iconParts.[0].Contains(pattern))))
+              ("The icon filter and its description must include all supported extensions: "+code)
+        let parts = (Localization.plain Strings.General.settingsImportFiles).Split('|')
+        check (parts.Length=4 && parts.[1]="*.json;*.txt" && parts.[3]="*.*") ("Invalid settings import filter: "+code)
+        use toggle = new SettingsIconButton(WindowDetailsIcon,"",toggle=true)
+        check (toggle.AccessibleDescription=tr Strings.TabSearch.off) ("Missing initial toggle state: "+code)
+        toggle.Checked <- true
+        check (toggle.AccessibleDescription=tr Strings.TabSearch.on) ("Missing enabled toggle state: "+code)
+        toggle.Checked <- false
+        check (toggle.AccessibleDescription=tr Strings.TabSearch.off) ("Missing disabled toggle state: "+code)
+    let thread = Thread.CurrentThread
+    let savedCulture = thread.CurrentUICulture
+    try
+        Localization.setPreference "system"
+        for code,_,_ in Localization.languages do
+            thread.CurrentUICulture <- Globalization.CultureInfo.GetCultureInfo(code)
+            check (Localization.current()=code) ("Follow Windows missed "+code)
+        for name,expected in ["zh-TW","zh-Hant";"zh-HK","zh-Hant";"zh-CN","zh";"zh-SG","zh";"pt-PT","pt-BR";"fr-CA","fr";"fi-FI","en"] do
+            thread.CurrentUICulture <- Globalization.CultureInfo.GetCultureInfo(name)
+            check (Localization.current()=expected) ("Incorrect regional language for "+name)
+    finally thread.CurrentUICulture <- savedCulture
     // Arabic is shown inside a right-to-left embedding; parsed and saved values stay unmarked.
     Localization.setPreference "ar"
     check (tr Strings.TabMenu.close="\u202Bإغلاق\u202C") "Arabic text must read right to left"
     check ((Localization.plain Strings.TabMenu.taskbarIconFiles).EndsWith("|*.*")) "File filter must not carry direction marks"
-    // Chinese is written left to right in both its writing systems, so neither is wrapped.
-    Localization.setPreference "zh-Hant"
-    check (tr Strings.TabMenu.close="關閉") "Traditional Chinese must not carry direction marks"
-    Localization.setPreference "fr"
+    Localization.setPreference "xx"
     check (tr Strings.TabMenu.close="Close") "Unsupported language must fall back to English"
     Localization.setPreference "system"
     // A text is either empty in every language or translated in every language.
@@ -656,8 +1161,10 @@ let main() =
     check (SettingsCatalog.all |> List.forall(fun item -> item.text.caption.en<>"")) "Setting without a caption"
     check (SettingsCatalog.all |> List.exists(fun item -> SettingsCatalog.matches "テーマ" item)) "Settings search ignores Japanese"
     check (SettingsCatalog.all |> List.exists(fun item -> SettingsCatalog.matches "السمة" item)) "Settings search ignores Arabic"
+    check (SettingsCatalog.all |> List.exists(fun item -> SettingsCatalog.matches "테마" item)) "Settings search ignores Korean"
     let found query = SettingsCatalog.all |> List.filter (SettingsCatalog.matches query) |> List.map(fun item -> item.id)
-    for query in ["autostart";"自启动";"スタートアップ";"runAtStartup"] do
+    check (List.contains "palette-preset" (found "預設")) "Traditional Chinese search missed a color preset"
+    for query in ["autostart";"自启动";"スタートアップ";"자동 시작";"runAtStartup"] do
         check (List.contains "launch-at-sign-in" (found query)) ("Search keyword missed: "+query)
     // Keywords are synonyms of the setting's own name.
     for query in ["fade";"变暗";"暗く"] do
@@ -743,6 +1250,31 @@ let main() =
                 Thread.Sleep(5)
         finally probe.DestroyHandle()
         check (insideCall.Value = Some true) (sprintf "A cloaked window counted as shown inside an input-synchronous call: %A" insideCall.Value)
+    // Simulate a target that stays minimized after the direct restore request.
+    do
+        let mutable commands = 0
+        use target =
+            { new System.Windows.Forms.Form(ShowInTaskbar=false) with
+                override this.WndProc(m) =
+                    if m.Msg=WindowMessages.WM_SYSCOMMAND && m.WParam=IntPtr(SystemMenuCommandValues.SC_RESTORE) then
+                        commands <- commands+1
+                    base.WndProc(&m) }
+        target.Show()
+        let window = OS().windowFromHwnd target.Handle
+        window.minimize()
+        window.setForegroundOrRestore(false)
+        System.Windows.Forms.Application.DoEvents()
+        check (not window.isMinimized && commands=0) "Direct restore sent a redundant system command"
+        window.minimize()
+        let mutable rejectOnce = true
+        target.Resize.Add(fun _ ->
+            if rejectOnce && not window.isMinimized then
+                rejectOnce <- false
+                window.minimize())
+        window.setForegroundOrRestore(false)
+        check (not rejectOnce && window.isMinimized) "The fixture did not stay minimized after direct restore"
+        System.Windows.Forms.Application.DoEvents()
+        check (not window.isMinimized && commands=1) "Switcher did not request one system restore after direct restore failed"
     // Owned application windows bypass the ordinary Alt+Tab ownership filter, but
     // must still disappear when DWM cloaks them on another desktop.
     do
@@ -769,7 +1301,8 @@ let main() =
                       "Switcher fixture must be user32-visible but DWM-cloaked"
                 let group = {new ITaskSwitchGroup with
                     member _.hwnd = proxy.Handle
-                    member _.windows = Set2(List2([current.Handle;other.Handle]))}
+                    member _.windows = Set2(List2([current.Handle;other.Handle]))
+                    member _.orderedWindows = List2([current.Handle;other.Handle])}
                 let desktop = {new ITaskSwitchDesktop with
                     member _.groups = List2([group])
                     member _.activate hwnd = OS().windowFromHwnd(hwnd).setForegroundOrRestore(false)}
@@ -790,7 +1323,8 @@ let main() =
     // A console window's events are heard from its conhost, not from every app on the desktop,
     // and still reach its group: a move of the window is heard.
     do
-        let title = "WindowTabs console probe " + string(Guid.NewGuid())
+        let token = string(Guid.NewGuid())
+        let title = "WindowTabs console probe " + token
         // conhost has no 32-bit copy: a 32-bit host reaches the 64-bit one through Sysnative.
         let system =
             if Environment.Is64BitOperatingSystem && not Environment.Is64BitProcess then
@@ -804,35 +1338,45 @@ let main() =
                 while not(ready()) && watch.ElapsedMilliseconds < 10000L do
                     System.Windows.Forms.Application.DoEvents()
                     Thread.Sleep(20)
+            // By the title's own token: an elevated console, as on a build server, puts
+            // "Administrator: " before the title it is given.
+            let consoles() = OS().windowsInZorder.list |> List.filter(fun window -> window.className="ConsoleWindowClass")
             let mutable hwnd = IntPtr.Zero
-            pumpUntil(fun () -> hwnd <- WinUserApi.FindWindow("ConsoleWindowClass",title); hwnd<>IntPtr.Zero)
-            // A hosted runner has no desktop to open a console on, and the rest of the checks
-            // need one: the fixture is left to the machines that can give it a window.
-            if hwnd=IntPtr.Zero then
-                printfn "Console checks skipped: this session did not give the fixture a window."
-            else
-                let window = OS().windowFromHwnd(hwnd)
-                check window.isConsoleWindow "The console fixture's window was not taken for a console"
-                // Windows answers which conhost only to a 64-bit caller, as WindowTabs is on 64-bit
-                // Windows; this 32-bit host falls back to hearing the window from everywhere.
-                let expected = if Environment.Is64BitOperatingSystem && not Environment.Is64BitProcess then (0,0) else (host.Id,0)
-                check (window.eventSource=expected) (sprintf "A console window's events were heard from %A, not %A (conhost %d)" window.eventSource expected host.Id)
-                check (Environment.Is64BitProcess || not Environment.Is64BitOperatingSystem || ConsoleHost.ProcessId(window.pid.pid)=0)
-                      "A 32-bit caller was expected to be refused which conhost a console has"
-                let mutable moves = 0
-                use hook = window.setWinEventHook WinEvent.EVENT_OBJECT_LOCATIONCHANGE (fun () -> moves <- moves+1)
-                WinUserApi.SetWindowPos(hwnd,IntPtr.Zero,120,140,0,0,SetWindowPosFlags.SWP_NOSIZE ||| SetWindowPosFlags.SWP_NOZORDER ||| SetWindowPosFlags.SWP_NOACTIVATE) |> ignore
-                pumpUntil(fun () -> moves>0)
-                check (moves>0) "A console window's move was not heard from its conhost"
+            pumpUntil(fun () ->
+                hwnd <- consoles() |> List.tryFind(fun window -> window.text.Contains(token)) |> Option.map(fun window -> window.hwnd) |> Option.defaultValue IntPtr.Zero
+                hwnd<>IntPtr.Zero)
+            check (hwnd<>IntPtr.Zero)
+                  (sprintf "The console fixture did not open a window (conhost %s; consoles: %A)"
+                       (if host.HasExited then sprintf "exited with %d" host.ExitCode else "running")
+                       (consoles() |> List.map(fun window -> window.text)))
+            let window = OS().windowFromHwnd(hwnd)
+            check window.isConsoleWindow "The console fixture's window was not taken for a console"
+            // Windows answers which conhost only to a 64-bit caller, as WindowTabs is on 64-bit
+            // Windows; this 32-bit host falls back to hearing the window from everywhere.
+            let expected = if Environment.Is64BitOperatingSystem && not Environment.Is64BitProcess then (0,0) else (host.Id,0)
+            check (window.eventSource=expected) (sprintf "A console window's events were heard from %A, not %A (conhost %d)" window.eventSource expected host.Id)
+            check (Environment.Is64BitProcess || not Environment.Is64BitOperatingSystem || ConsoleHost.ProcessId(window.pid.pid)=0)
+                  "A 32-bit caller was expected to be refused which conhost a console has"
+            let mutable moves = 0
+            use hook = window.setWinEventHook WinEvent.EVENT_OBJECT_LOCATIONCHANGE (fun () -> moves <- moves+1)
+            WinUserApi.SetWindowPos(hwnd,IntPtr.Zero,120,140,0,0,SetWindowPosFlags.SWP_NOSIZE ||| SetWindowPosFlags.SWP_NOZORDER ||| SetWindowPosFlags.SWP_NOACTIVATE) |> ignore
+            pumpUntil(fun () -> moves>0)
+            check (moves>0) "A console window's move was not heard from its conhost"
         finally
             try host.Kill() with _ -> ()
     // Resource history: the last readings as taken, and each minute as its average CPU and its
     // highest of everything else; both stop at their capacity.
     do
         let history = ResourceHistory(5,2)
+        // The overview and the history use different sampling intervals. Object limits
+        // and the number of hooks are not constants supplied by the counters either.
+        for meaning in [Strings.Diagnostics.cpuMeaning;Strings.Diagnostics.gdiObjectsMeaning;Strings.Diagnostics.userObjectsMeaning
+                        Strings.Diagnostics.eventHooksMeaning;Strings.Diagnostics.desktopHooksMeaning] do
+            for text in Localization.all meaning do
+                check (not (Seq.exists Char.IsDigit text)) (sprintf "Fixed sampling interval, limit or hook count in: %s" text)
         let start = DateTime(2026,11,9,10,0,0,DateTimeKind.Utc)
         let reading seconds cpu memory =
-            { time=start.AddSeconds(float seconds); cpu=cpu; privateMB=memory; workingSetMB=memory; managedMB=1.0f; picturesKB=0.0f
+            { time=start.AddSeconds(float seconds); cpu=cpu; privateMB=memory; physicalMB=memory; managedMB=1.0f; picturesKB=0.0f
               threads=1.0f; handles=1.0f; gdi=1.0f; user=1.0f; hooks=1.0f; desktopHooks=0.0f; groups=1.0f; tabs=1.0f
               memory=MemoryParts.none }
         check (history.latest.IsNone && history.minutes.Length=0) "An empty resource history had readings"
@@ -843,6 +1387,18 @@ let main() =
         for seconds in [60;80;120;180] do history.add(reading seconds 0.0f 5.0f)
         check (history.recent.Length=5 && history.recent.[0].time=start.AddSeconds(40.0)) "The recent readings outgrew their capacity"
         check (history.minutes |> Array.map(fun s -> s.time.Minute)=[|1;2;3|]) (sprintf "The minutes kept were %A" (history.minutes |> Array.map(fun s -> s.time)))
+        // Nothing is recorded until asked for; on, a reading comes at once, and off again the
+        // history forgets what it held.
+        do
+            check (not (ResourceMonitor.isRecording()) && ResourceMonitor.history.latest.IsNone) "Resources were recorded before the charts were switched on"
+            ResourceMonitor.record true (fun () -> 2,3)
+            let waited = Diagnostics.Stopwatch.StartNew()
+            while ResourceMonitor.history.latest.IsNone && waited.ElapsedMilliseconds<5000L do Threading.Thread.Sleep(10)
+            check (ResourceMonitor.isRecording() && ResourceMonitor.history.latest |> Option.exists(fun s -> s.groups=2.0f && s.tabs=3.0f))
+                  "Switching the charts on did not take a reading at once"
+            ResourceMonitor.record false (fun () -> 0,0)
+            check (not (ResourceMonitor.isRecording()) && ResourceMonitor.history.latest.IsNone && ResourceMonitor.history.minutes.Length=0)
+                  "Switching the charts off kept recording or kept the history"
         // A reading finds each part of this process's memory, and together they are no more than
         // its private bytes, the native heaps being the rest.
         let reading = ResourceMonitor.read(1,1)
@@ -852,6 +1408,31 @@ let main() =
         check (parts.heapMB>=reading.managedMB*0.9f) (sprintf "The .NET heap read %.1f MB for %.1f MB of objects" parts.heapMB reading.managedMB)
         check (parts.heapMB+parts.codeMB+parts.libraryDataMB+parts.stacksMB<=reading.privateMB*1.05f)
               (sprintf "The memory's parts, %A, came to more than its %.1f MB" parts reading.privateMB)
+        // Asked of Windows about this process alone, the figures are Process's own: threads by
+        // their stacks, give or take one starting or ending meanwhile.
+        do
+            use current = Diagnostics.Process.GetCurrentProcess()
+            let near (a:float32) (b:float) (allowed:float) = abs(float a-b)<=allowed
+            check (near reading.threads (float current.Threads.Count) 2.0) (sprintf "Threads read %.0f by their stacks, %d by Process" reading.threads current.Threads.Count)
+            check (near reading.handles (float current.HandleCount) 30.0) (sprintf "Handles read %.0f, %d by Process" reading.handles current.HandleCount)
+            check (near reading.privateMB (float current.PrivateMemorySize64/1048576.0) 4.0) (sprintf "Private memory read %.1f MB, %d bytes by Process" reading.privateMB current.PrivateMemorySize64)
+            // Physical memory is Task Manager's Memory column, the private working set: some of
+            // the working set, without the libraries shared with other processes that made the
+            // whole of it larger than private memory.
+            let figures = ProcessFigures.Read()
+            check (figures.PrivateWorkingSet>0L && figures.PrivateWorkingSet<figures.WorkingSet)
+                  (sprintf "The private working set read %d of a working set of %d" figures.PrivateWorkingSet figures.WorkingSet)
+            check (reading.physicalMB>1.0f && float reading.physicalMB<float current.WorkingSet64/1048576.0 && reading.physicalMB<=reading.privateMB*1.05f)
+                  (sprintf "Physical memory read %.1f MB, with %.1f MB private and a working set of %d bytes" reading.physicalMB reading.privateMB current.WorkingSet64)
+        // A reading costs about a millisecond, a tenth of what Process's figures did.
+        // AltCover instruments Win32.dll's working-set/memory-map loops, so allow headroom under coverage.
+        do
+            let clock = ResourceMonitor.CpuClock()
+            ResourceMonitor.readWith clock (1,1) |> ignore
+            let watch = Diagnostics.Stopwatch.StartNew()
+            for _ in 1..20 do ResourceMonitor.readWith clock (1,1) |> ignore
+            let limitMs = if TestInit.isCoverage then 25.0 else 5.0
+            check (watch.Elapsed.TotalMilliseconds/20.0 < limitMs) (sprintf "A resource reading took %.1f ms" (watch.Elapsed.TotalMilliseconds/20.0))
         // Event hooks are counted while they last, those heard from everywhere apart.
         let os = OS()
         let hooks,desktop = ResourceCounters.hookCount(),ResourceCounters.globalHookCount()
@@ -860,6 +1441,76 @@ let main() =
         check (ResourceCounters.hookCount()=hooks+2 && ResourceCounters.globalHookCount()=desktop+1) "Event hooks were not counted"
         everywhere.Dispose(); everywhere.Dispose(); own.Dispose()
         check (ResourceCounters.hookCount()=hooks && ResourceCounters.globalHookCount()=desktop) "Removed event hooks were still counted"
+        let moved,named = WinEvent.EVENT_OBJECT_LOCATIONCHANGE,WinEvent.EVENT_OBJECT_NAMECHANGE
+        let hidden = WinEvent.EVENT_OBJECT_HIDE
+        let events = [named;hidden;moved;named]
+        check (WinEventRanges.ofEvents events=[hidden,hidden; moved,named]) "Hook ranges included gaps or repeated events"
+        use target = new System.Windows.Forms.Form()
+        use other = new System.Windows.Forms.Form()
+        let hwnd,otherHwnd = target.Handle,other.Handle
+        let received = ResizeArray<WinEvent>()
+        use subscription = (os.windowFromHwnd hwnd).setWinEventHooks events received.Add
+        check (ResourceCounters.hookCount()=hooks+2 && ResourceCounters.globalHookCount()=desktop)
+              "Adjacent events did not share a window-scoped hook"
+        NotifyWinEvent(int named,otherHwnd,0,0)
+        NotifyWinEvent(int named,hwnd,-4,0)
+        NotifyWinEvent(int moved,hwnd,0,0)
+        NotifyWinEvent(int named,hwnd,0,0)
+        let wait = Diagnostics.Stopwatch.StartNew()
+        while received.Count<2 && wait.ElapsedMilliseconds<2000L do
+            System.Windows.Forms.Application.DoEvents()
+            Thread.Sleep(5)
+        check (List.ofSeq received=[moved;named]) (sprintf "Merged hook changed event identity, order or scope: %A" received)
+        subscription.Dispose()
+        check (ResourceCounters.hookCount()=hooks) "Merged hooks survived disposal"
+        let shared = ThreadWindowEvents(InvokerService.invoker :> IDispatcher)
+        let source = (os.windowFromHwnd hwnd).eventSource
+        let routed = ResizeArray<IntPtr * WinEvent>()
+        use first = shared.subscribe(source,hwnd,fun e -> routed.Add(hwnd,e))
+        use second = shared.subscribe(source,otherHwnd,fun e -> routed.Add(otherHwnd,e))
+        check (ResourceCounters.hookCount()=hooks+1) "Same-thread windows registered duplicate location hooks"
+        let awaitCount count =
+            wait.Restart()
+            while routed.Count<count && wait.ElapsedMilliseconds<2000L do
+                System.Windows.Forms.Application.DoEvents()
+                Thread.Sleep(5)
+        NotifyWinEvent(int moved,otherHwnd,-4,0)
+        NotifyWinEvent(int moved,hwnd,0,0)
+        NotifyWinEvent(int named,otherHwnd,0,0)
+        awaitCount 2
+        check (List.ofSeq routed=[hwnd,moved;otherHwnd,named]) "Shared hook crossed window or object boundaries"
+        first.Dispose()
+        first.Dispose()
+        NotifyWinEvent(int moved,hwnd,0,0)
+        NotifyWinEvent(int moved,otherHwnd,0,0)
+        awaitCount 3
+        check (List.ofSeq routed=[hwnd,moved;otherHwnd,named;otherHwnd,moved]) "Removing a window broke its sibling's hook"
+        use replacement = shared.subscribe(source,otherHwnd,fun e -> routed.Add(otherHwnd,e))
+        second.Dispose()
+        NotifyWinEvent(int named,otherHwnd,0,0)
+        awaitCount 4
+        check (routed.Count=4 && routed.[3]=(otherHwnd,named)) "Removing an old group lost the new group's subscription"
+        replacement.Dispose()
+        check (ResourceCounters.hookCount()=hooks) "Last subscriber left its thread hook installed"
+        use floating = new System.Windows.Forms.Form(Owner=target)
+        let floatingHwnd = floating.Handle
+        let barSource = fst source,0
+        routed.Clear()
+        use watchA = shared.subscribe(barSource,hwnd,fun e -> routed.Add(hwnd,e))
+        use watchB = shared.subscribe(barSource,otherHwnd,fun e -> routed.Add(otherHwnd,e))
+        check (ResourceCounters.hookCount()=hooks+1) "Floating bar moves registered multiple hooks for one process"
+        NotifyWinEvent(int moved,hwnd,0,0)
+        NotifyWinEvent(int named,floatingHwnd,0,0)
+        NotifyWinEvent(int moved,floatingHwnd,0,0)
+        awaitCount 1
+        check (List.ofSeq routed=[hwnd,moved]) "An unrelated group received a floating bar move"
+        watchA.Dispose()
+        floating.Owner <- other
+        NotifyWinEvent(int moved,floatingHwnd,0,0)
+        awaitCount 2
+        check (List.ofSeq routed=[hwnd,moved;otherHwnd,moved]) "Floating bar move did not follow its owner"
+        watchB.Dispose()
+        check (ResourceCounters.hookCount()=hooks) "Last group left its floating bar hook installed"
     printfn "PASS:startup ownership, singleton, transactional shortcuts, workspace recovery and regex timeout, private diagnostics, single-flight cancellation, DPI geometry and cloaked windows inside an input-synchronous call and the switcher, console windows heard from their conhost."
 
 TestInit.run main

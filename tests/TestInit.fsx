@@ -20,6 +20,9 @@ Application.EnableVisualStyles()
 // touched from a thread not its own.
 if Environment.GetEnvironmentVariable("WINDOWTABS_CHECK_THREADS")="1" then Control.CheckForIllegalCrossThreadCalls <- true
 
+/// True while Run-Tests.ps1 runs the suites under AltCover instrumentation.
+let isCoverage = Environment.GetEnvironmentVariable("WINDOWTABS_COVERAGE")="1"
+
 /// Run-Tests.ps1 kills a suite that runs past its time with nothing to say where it was: a
 /// little before then, the main thread's stack is written out.
 let private watchForHang () =
@@ -42,6 +45,9 @@ let private watchForHang () =
 /// can survive cleanup and call a managed delegate during CLR shutdown.
 /// Run each script inside the same Application.Run lifetime as the application.
 let run (action:unit -> unit) =
+    let culture = Environment.GetEnvironmentVariable "WINDOWTABS_TEST_UI_CULTURE"
+    if not (String.IsNullOrWhiteSpace culture) then
+        Globalization.CultureInfo.DefaultThreadCurrentUICulture <- Globalization.CultureInfo.GetCultureInfo culture
     watchForHang()
     use context = new ApplicationContext()
     let mutable failure : ExceptionDispatchInfo option = None

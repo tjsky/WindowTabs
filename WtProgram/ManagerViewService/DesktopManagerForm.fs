@@ -67,10 +67,13 @@ type DesktopManagerForm(?views:ISettingsView list, ?viewFactories:(SettingsViewT
         let choice = SettingsUi.choice (SettingsBindings.labels "language")
         choice.Name <- "language"
         choice.AccessibleName <- tr Strings.Settings.language.caption
-        choice.Size <- Size(Dpi.scale 56,Dpi.scale 28)
-        choice.CompactLabel <- fun () ->
+        let compactLabel() =
             let current = Localization.current()
             Localization.languages |> Array.pick (fun (code,_,label) -> if code=current then Some label else None)
+        choice.CompactLabel <- compactLabel
+        let textWidth = TextRenderer.MeasureText(compactLabel(),choice.Font,Size.Empty,TextFormatFlags.NoPrefix).Width
+        let textLeft = Dpi.scale 8 + Dpi.scale 14 + Dpi.scale 5
+        choice.Size <- Size(max (Dpi.scale 56) (textLeft + textWidth),Dpi.scale 28)
         choice.SelectedIndex <- languages |> Array.tryFindIndex ((=) (Services.settings.getValue("language") :?> string)) |> Option.defaultValue 0
         choice.SelectedIndexChanged.Add(fun _ ->
             if choice.SelectedIndex >= 0 then Services.settings.setValue("language",box languages.[choice.SelectedIndex]))
@@ -164,16 +167,16 @@ type DesktopManagerForm(?views:ISettingsView list, ?viewFactories:(SettingsViewT
                 suppressSearch <- false
                 select page.key)
         let footer = new Panel(Dock=DockStyle.Bottom,Height=Dpi.scale 72,
-                               Padding=Padding(Dpi.scale 12,Dpi.scale 12,Dpi.scale 8,Dpi.scale 8))
+                               Padding=Padding(Dpi.scale 4,Dpi.scale 12,0,Dpi.scale 8))
         let brand = new Label(Text="WindowTabs",Font=SettingsUi.sectionFont(),AutoSize=false,
                               Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false)
         // WinForms leaves a font set on the label at the old scale; it takes the new one's.
         form.Rescaled.Add(fun _ -> brand.Font <- SettingsUi.sectionFont())
-        let releasesUrl = AssemblyInfo.repository + "/releases"
+
         let mutable versionHovered = false
         let version =
             { new Button(Text=sprintf "v%s" AssemblyInfo.informationalVersion,AutoSize=false,
-                         Dock=DockStyle.Fill,Tag="muted",UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft,
+                         Dock=DockStyle.Left,Tag="muted",UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft,
                          Name="version-link",Cursor=languageChoice.Cursor,AccessibleRole=AccessibleRole.PushButton,
                          FlatStyle=FlatStyle.Flat,AccessibleDescription=tr Strings.Diagnostics.releases) with
                 override this.OnMouseEnter(e) = base.OnMouseEnter(e); versionHovered <- true; this.Invalidate()
@@ -190,20 +193,56 @@ type DesktopManagerForm(?views:ISettingsView list, ?viewFactories:(SettingsViewT
                         use shape = SettingsShapes.rounded (SettingsShapes.outlineRect this.Width this.Height) (SettingsShapes.controlRadius())
                         use fill = new SolidBrush(palette.selection)
                         graphics.FillPath(fill,shape)
-                    TextRenderer.DrawText(graphics,this.Text,this.Font,this.ClientRectangle,
-                        (if versionHovered && this.Enabled then palette.text else palette.muted),
-                        TextFormatFlags.NoPrefix ||| TextFormatFlags.VerticalCenter ||| TextFormatFlags.EndEllipsis) }
+                    let flags = TextFormatFlags.NoPrefix ||| TextFormatFlags.VerticalCenter ||| TextFormatFlags.EndEllipsis
+                    let size = min (Dpi.scale 16) this.Height
+                    let room = if UpdateDialog.available() then size + Dpi.scale 4 else 0
+                    let bounds = Rectangle(0,0,max 0 (this.Width-room),this.Height)
+                    TextRenderer.DrawText(graphics,this.Text,this.Font,bounds,
+                        (if versionHovered && this.Enabled then palette.text else palette.muted),flags)
+                    if UpdateDialog.available() then
+                        let x = min bounds.Width (TextRenderer.MeasureText(graphics,this.Text,this.Font).Width) + Dpi.scale 2
+                        let badge = Rectangle(x,(this.Height-size)/2,size,size)
+                        use fill = new SolidBrush(palette.accent)
+                        graphics.FillEllipse(fill,badge)
+                        let unit = float32 size / 20.f
+                        let point x y = PointF(float32 badge.X + x*unit,float32 badge.Y + y*unit)
+                        use stroke = new Pen(palette.onAccent,1.6f*unit,
+                                             StartCap=Drawing2D.LineCap.Round,EndCap=Drawing2D.LineCap.Round,
+                                             LineJoin=Drawing2D.LineJoin.Round)
+                        graphics.DrawLine(stroke,point 10.f 4.5f,point 10.f 11.f)
+                        graphics.DrawLines(stroke,[|point 7.5f 8.5f;point 10.f 11.f;point 12.5f 8.5f|])
+                        graphics.DrawLines(stroke,[|point 5.f 11.f;point 5.f 13.5f;point 6.f 14.5f
+                                                    point 14.f 14.5f;point 15.f 13.5f;point 15.f 11.f|]) }
         version.FlatAppearance.BorderSize <- 0
-        version.Click.Add(fun _ ->
-            try Diagnostics.Process.Start(releasesUrl) |> ignore
-            with _ -> ())
-        SettingsHover(version,tr Strings.Diagnostics.releasesHint) |> ignore
+        let updateHint = SettingsHover(version,tr Strings.Updates.available,enabled=false)
+        let normalHint = SettingsHover(version,tr Strings.Updates.title)
+        let versionRow = new Panel(Dock=DockStyle.Fill)
+        let sizeVersion() =
+            let badge = if UpdateDialog.available() then Dpi.scale 20 else 0
+            let text = TextRenderer.MeasureText(version.Text,version.Font).Width
+            version.Width <- min versionRow.ClientSize.Width (text+badge+Dpi.scale 5)
+        versionRow.SizeChanged.Add(fun _ -> sizeVersion())
+        version.TextChanged.Add(fun _ -> sizeVersion())
+        version.FontChanged.Add(fun _ -> sizeVersion())
+        form.Rescaled.Add(fun _ -> sizeVersion())
+        let updateVersion() =
+            sizeVersion()
+            updateHint.Enabled <- UpdateDialog.available()
+            normalHint.Enabled <- not (UpdateDialog.available())
+            version.Invalidate()
+            version.AccessibleDescription <- tr (if UpdateDialog.available() then Strings.Updates.available else Strings.Updates.title)
+        updateVersion()
+        let updateSubscription = UpdateDialog.changed.Publish.Subscribe(fun () -> updateVersion())
+        version.Disposed.Add(fun _ -> updateSubscription.Dispose())
+        version.Click.Add(fun _ -> UpdateDialog.show form)
+
         // Leave the full sidebar width for versions with a preview suffix.
         languageChoice.Dock <- DockStyle.Right
         let brandRow = new Panel(Dock=DockStyle.Top,Height=Dpi.scale 28)
         brandRow.Controls.Add(brand)
         brandRow.Controls.Add(languageChoice)
-        footer.Controls.Add(version)
+        versionRow.Controls.Add(version)
+        footer.Controls.Add(versionRow)
         footer.Controls.Add(brandRow)
         navigation.Controls.Add(links)
         navigation.Controls.Add(footer)
@@ -218,10 +257,10 @@ type DesktopManagerForm(?views:ISettingsView list, ?viewFactories:(SettingsViewT
         form.Controls.Add(searchResults)
 
         // What has a row here: a setting the palette alone offers is not listed.
-        let entries =
+        let findSettings =
             SettingsCatalog.all
             |> List.filter(fun item -> SettingsCatalog.inSettingsWindow item && pages |> List.exists(fun page -> page.key=item.page))
-            |> List.toArray
+            |> SettingsCatalog.createSearch
         let mutable matches : SettingDefinition array = [||]
         searchResults.Controls.Add(resultsFrame)
         searchResults.Controls.Add(emptyResults)
@@ -294,9 +333,7 @@ type DesktopManagerForm(?views:ISettingsView list, ?viewFactories:(SettingsViewT
             if query = "" then
                 searchResults.Hide()
             else
-                // Caption matches first; a match only in a description comes last. Ties keep page order.
-                matches <- entries |> Array.filter(SettingsCatalog.matches query) |> List.ofArray
-                           |> List.sortByDescending(SettingsCatalog.searchRank query) |> Array.ofList
+                matches <- findSettings query
                 results.BeginUpdate()
                 try
                     results.Items.Clear()

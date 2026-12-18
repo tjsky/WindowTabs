@@ -13,19 +13,24 @@ type GeneralView() =
         let position = SettingsBindings.choiceRow behaviour "tab-position"
         let alignment = SettingsBindings.choiceRow behaviour "tab-alignment"
         let updateAlignmentLabels() =
-            SettingsCatalog.alignmentLabels (position.SelectedIndex > 0) |> List.iteri(fun index label -> alignment.SetItemText(index,tr label))
+            let column =
+                match (SettingsCatalog.find "tab-position").binding with
+                | Choice(_,values,_) -> List.tryItem position.SelectedIndex values |> Option.exists SettingsCatalog.tabPositionIsColumn
+                | _ -> false
+            SettingsCatalog.alignmentLabels column |> List.iteri(fun index label -> alignment.SetItemText(index,tr label))
             alignment.FitToItems()
         updateAlignmentLabels()
         position.SelectedIndexChanged.Add(fun _ -> updateAlignmentLabels())
         let autoHide = SettingsBindings.choiceRow behaviour "auto-hide-tabs"
+        let hideStyle = SettingsBindings.choiceRow behaviour "auto-hide-style"
         let showOnSwitch = SettingsUi.settingRowControl behaviour "show-tabs-on-switch" (SettingsBindings.settingToggle "showTabsOnSwitch")
-        SettingsUi.indentDependentRow showOnSwitch
-        // Index 0 is Never: nothing is hidden, so there is nothing to show.
-        let updateShowOnSwitch() = showOnSwitch.Collapsed <- autoHide.SelectedIndex = 0
-        updateShowOnSwitch()
-        autoHide.SelectedIndexChanged.Add(fun _ -> updateShowOnSwitch())
+        let hideOptions = [hideStyle.Parent :?> SettingsRow;showOnSwitch]
+        hideOptions |> List.iter SettingsUi.indentDependentRow
+        let updateHideOptions() = for row in hideOptions do row.Collapsed <- autoHide.SelectedIndex = 0
+        updateHideOptions()
+        autoHide.SelectedIndexChanged.Add(fun _ -> updateHideOptions())
+        SettingsBindings.choiceRow behaviour "hide-single-tab" |> ignore
         // After auto-hide, as the tab menu lists them.
-        SettingsBindings.toggleRow behaviour "icons-only"
         SettingsBindings.choiceRow behaviour "title-bar-drop" |> ignore
         let taskbar = SettingsUi.sectionCard table (tr Strings.General.taskbar)
         SettingsBindings.toggleRow taskbar "combine-taskbar-icons"
@@ -36,8 +41,9 @@ type GeneralView() =
         SettingsUi.settingRow switcher "use-windowtabs-for-alt-tab" enabled
         let style = SettingsBindings.choiceRow switcher "switcher-style"
         let groupedRow = SettingsUi.settingRowControl switcher "group-windows-in-the-switcher" grouped
-        // Both only matter while WindowTabs handles Alt+Tab.
-        let dependents = [style.Parent :?> SettingsRow;groupedRow]
+        let shortcuts = SettingsUi.settingRowControl switcher "switcher-shortcuts" (SettingsBindings.settingToggle "switcherShortcuts")
+        // These only matter while WindowTabs handles Alt+Tab.
+        let dependents = [style.Parent :?> SettingsRow;groupedRow;shortcuts]
         dependents |> List.iter SettingsUi.indentDependentRow
         let update() = for row in dependents do row.Collapsed <- not enabled.Checked
         update()

@@ -126,8 +126,6 @@ type TabStripDecorator(group:WindowGroup) as this =
     /// A window is being carried by its own title bar: hidden tabs come out, as for a tab drag,
     /// so the user sees where it can go.
     let titleBarDragCell = Cell.create(false)
-    /// This group's window is carried by its title bar over another row, which shows its tabs.
-    let mutable shownElsewhere = false
     let dragInfoCell = Cell.create(None)
     /// A tab from another group was dragged in and is still here: dropped, it makes this group one made by hand.
     let mutable joinedByDrag = false
@@ -141,17 +139,21 @@ type TabStripDecorator(group:WindowGroup) as this =
     let mutable layoutDrop : LayoutDrop option = None
     /// The tab on top when a drag began here, its tab and where in the strip it sat.
     let mutable dragPartner = IntPtr.Zero
-    /// Whether the press that began the drag parked the panes, in a group in front: shown before
-    /// it, they come back as the tab leaves; parked earlier, the tab shown before comes back instead.
-    let mutable dragParked = false
+    /// Only a press on a free tab can cover a split that should return on drag-out.
+    let mutable dragParked : SplitLayout option = None
+    let selection = TabSelection(explicitMarks=true)
     let mutable dragSource : IntPtr option = None
     let mutable dragStartIndex : int option = None
+    let mutable dragStartFrame : (IntPtr * OSWindowPlacement * Pt) option = None
+
+    let mutable dragWorkAreas : List2<Rect> option = None
 
     do this.init()
 
     member this.ts = _ts
     member private this.mouse = mouseEvent.Publish
     member private this.init() =
+        Services.registerLocal(this)
         Services.registerLocal(_ts)
         group.init(this.ts)
 
@@ -177,6 +179,7 @@ type TabStripDecorator(group:WindowGroup) as this =
             | CloseTabsAfter hwnd -> this.onCloseWindowsAfter hwnd
             | CloseAppTabs hwnd -> this.onCloseAllExeWindows (os.windowFromHwnd(hwnd).pid.exeName)
             | CloseAllTabs -> this.onCloseAllWindows()
+            | AddExistingWindow -> this.pickExistingWindow()
             | SortTabs -> this.sortTabs()
             | _ -> ())
         group.emptyPaneChanged.Add(fun (previous,current) ->
@@ -197,31 +200,29 @@ type TabStripDecorator(group:WindowGroup) as this =
         this.mouse.Add <| fun(hwnd, btn, action, pt) ->
             match action, btn with
             | MouseDblClick, MouseLeft ->
-                group.isIconOnly <- false
-                this.beginRename(hwnd)
+                let keys = Control.ModifierKeys
+                if selection.canDoubleClickRename(keys.HasFlag Keys.Shift,keys.HasFlag Keys.Control) then
+                    group.isIconOnly <- false
+                    this.beginRename(hwnd)
             | MouseUp, MouseRight ->
-                let ptScreen = os.windowFromHwnd(group.hwnd).ptToScreen(pt)
+                let ptScreen = this.ts.toScreen(pt)
                 group.bb.write("contextMenuVisible", true)
-                let images = ResizeArray<Img>()
                 try
-                    try
-                        contextMenu |> Option.iter(fun menu -> menu.Dispose())
-                        // Back over the tabs when the menu goes, the pointer has not moved, so the strip
-                        // looks again before auto-hide decides; it collapsed under the pointer otherwise.
-                        let menuClosed () =
-                            this.ts.refreshHover()
-                            group.bb.write("contextMenuVisible", false)
-                        // Built again for a colour chosen, which keeps the menu up to remember it.
-                        let menu = new ThemedContextMenu(this.contextMenu(hwnd,images),menuClosed,group.windows.contains,
-                                                         rebuild=(fun fresh -> this.contextMenu(hwnd,fresh)))
-                        contextMenu <- Some menu
-                        menu.Show(this.ts.hwnd,ptScreen.x,ptScreen.y,os.windowFromHwnd(this.ts.hwnd).bounds.Rectangle)
-                    with _ ->
-                        contextMenu |> Option.iter(fun menu -> menu.Dispose())
+                    contextMenu |> Option.iter(fun menu -> menu.Dispose())
+                    // Back over the tabs when the menu goes, the pointer has not moved, so the strip
+                    // looks again before auto-hide decides; it collapsed under the pointer otherwise.
+                    let menuClosed () =
+                        this.ts.refreshHover()
                         group.bb.write("contextMenuVisible", false)
-                        reraise()
-                finally
-                    for image in images do image.bitmap.Dispose()
+                    // Choices that keep the menu open refresh their checks immediately.
+                    let menu = new ThemedContextMenu(this.contextMenu(hwnd),menuClosed,group.windows.contains,
+                                                     rebuild=(fun _ -> this.contextMenu(hwnd)))
+                    contextMenu <- Some menu
+                    menu.Show(this.ts.hwnd,ptScreen.x,ptScreen.y,os.windowFromHwnd(this.ts.hwnd).bounds.Rectangle)
+                with _ ->
+                    contextMenu |> Option.iter(fun menu -> menu.Dispose())
+                    group.bb.write("contextMenuVisible", false)
+                    reraise()
             | MouseDown, _ ->
                 capturedHwnd := Some(hwnd)
             | MouseUp, MouseMiddle when (Services.settings.getValue("enableMiddleClickClose") :?> bool) ->
@@ -232,6 +233,11 @@ type TabStripDecorator(group:WindowGroup) as this =
         
         this.ts.dockChanged.Add(fun () -> this.updateTsPlacement())
 
+        group.isMoving.changed.Add(fun () ->
+            // A release can leave the frame at exactly its last drag position.
+            if not group.isMoving.value then
+                dragWorkAreas <- None
+                this.updateTsPlacement())
         group.bounds.changed.Add <| fun() ->
             this.updateTsPlacement()
 
@@ -242,7 +248,7 @@ type TabStripDecorator(group:WindowGroup) as this =
             group.invokeAsync(fun () -> if not disposed then this.ts.setDefaultAlignment(alignment)))
 
         let positionSubscription = Services.settings.notifyValue "tabPosition" (fun value ->
-            let dock = match value.cast<string>() with "Left" -> TabDockLeft | "Right" -> TabDockRight | _ -> TabDockTop
+            let dock = match value.cast<string>() with "Left" -> TabDockLeft | "Right" -> TabDockRight | "Bottom" -> TabDockBottom | _ -> TabDockTop
             group.invokeAsync(fun () -> if not disposed then this.ts.dock <- dock))
         let widthSubscription = Services.settings.notifyValue "tabColumnWidth" (fun value ->
             let width = value.cast<int>()
@@ -280,14 +286,15 @@ type TabStripDecorator(group:WindowGroup) as this =
         this.ts.slide <- this.tabSlide
 
     member private this.updateTsPlacement() =
-        if group.bounds.value.IsNone then
+        match group.bounds.value with
+        | None ->
             this.ts.visible <- false
-        else
-            let placement,span = this.placementAndSpan
+        | Some frame ->
+            let placement,span = this.shownPlacement(frame,group.isMaximized.value)
             // A column dragged along the side needs its room to know where it is let go.
             span |> Option.iter(fun span -> this.ts.columnSpan <- span)
-            this.ts.setPlacement(placement)
-            this.ts.visible <- not shownElsewhere
+            this.ts.setPlacement(placement, ?owner=(group.zorder.value.tryHead |> Option.map Tab), frame=frame, moving=group.isMoving.value)
+            this.ts.visible <- true
         // An empty pane keeps clear of tabs shown inside the title bars, wherever they now are.
         group.refreshSplitChrome()
 
@@ -299,24 +306,98 @@ type TabStripDecorator(group:WindowGroup) as this =
     /// Where the strip goes and, for a column, the room it has along the side. A column being
     /// dragged sits where the pointer holds it; otherwise where it was dragged to, else aligned.
     member private this.placementAndSpan =
+        this.shownPlacement(group.bounds.value.def(Rect()),group.isMaximized.value)
+
+    member private this.shownPlacement(frame:Rect,maximized:bool) =
+        this.placementWith(frame,maximized,group.isMoving.value && this.ts.isShownInside.value)
+
+    /// Where the strip would stand in its saved layout, for a window not yet there.
+    member private this.placementFor(frame:Rect,maximized:bool) =
+        this.placementWith(frame,maximized,false)
+
+    member private this.placementWith(frame:Rect,maximized:bool,keepInside:bool) =
+        let readAreas() = Mon.all.map(fun m -> m.workRect)
+        let areas =
+            if not group.isMoving.value then readAreas()
+            else
+                match dragWorkAreas with
+                | Some areas -> areas
+                | None ->
+                    let areas = readAreas()
+                    dragWorkAreas <- Some areas
+                    areas
         let decorator =  {
-            windowBounds = group.bounds.value.def(Rect())
-            monitorBounds = Mon.all.map(fun m -> m.workRect)
+            windowBounds = frame
+            monitorBounds = areas
             decoratorHeight = group.tabAppearance.tabHeight
             decoratorHeightOffset = group.tabAppearance.tabHeightOffset
             decoratorIndentFlipped = group.tabAppearance.tabIndentFlipped
             decoratorIndentNormal = group.tabAppearance.tabIndentNormal
         }
         if this.ts.isVertical then
-            let width = Dpi.scale (if this.ts.isIconOnly then 48 else this.ts.columnWidth)
+            let width = Dpi.scale (if this.ts.isIconOnly then fst SettingsCatalog.columnWidthRange else this.ts.columnWidth)
             let position = match this.ts.columnSlide with Some fraction -> Some fraction | None -> this.ts.position
             let placed = decorator.sidePlacement(this.ts.dock,width,contentHeight=this.ts.columnContentHeight,
-                                                 alignment=this.ts.getAlignment TabUp,maximized=group.isMaximized.value,?position=position)
+                                                 alignment=this.ts.getAlignment TabUp,maximized=maximized,?position=position)
             let span = decorator.sideSpan(this.ts.dock,width,contentHeight=this.ts.columnContentHeight,
-                                          alignment=this.ts.getAlignment TabUp,maximized=group.isMaximized.value,?position=position)
+                                          alignment=this.ts.getAlignment TabUp,maximized=maximized,?position=position)
             placed,Some span
         else
-            { showInside=decorator.shouldShowInside; bounds=decorator.bounds },None
+            let placement =
+                if this.ts.dock = TabDockBottom then decorator.bottomPlacement(this.ts.rowContentWidth,keepInside)
+                else decorator.topPlacement(this.ts.rowContentWidth,keepInside)
+            placement,None
+
+    member private this.tabLanding(drag:TabDragInfo, pointer:Pt, window:Window) =
+        let frame = Rect(group.layoutFrame.location,window.visibleBounds.size)
+        if this.ts.isVertical then frame.location
+        else
+            let placement,_ = this.placementFor(frame,false)
+            let offset = this.ts.dropOffset(drag,placement)
+            let x = pointer.x - (placement.bounds.x-frame.x) - offset.x
+            let area = Screen.FromPoint(pointer.Point).WorkingArea
+            Pt(between (area.Left,max area.Left (area.Right-frame.width)) x,frame.y)
+
+    /// Place the new group using its own final tab order, width and dock.
+    member this.landBatch(drag:TabDragInfo, pointer:Pt, ?split:SplitLayout, ?splitFrame:Rect) =
+        if this.ts.tabs.contains drag.tab && group.windows.contains group.topWindow then
+            DragOutPlacement.monitorAt pointer |> Option.iter(fun monitor ->
+                let window = os.windowFromHwnd group.topWindow
+                let bounds,visible = window.bounds,window.visibleBounds
+                let work = monitor.workRect
+                let splitLayout =
+                    split |> Option.bind(fun layout ->
+                        match SplitView.prune group.windows.contains (Split layout) with
+                        | Split pruned -> Some pruned
+                        | _ -> None)
+                let rawSize =
+                    match splitLayout,splitFrame with
+                    | Some _,Some full when not full.isEmpty -> full.size
+                    | Some _,_ when not group.layoutFrame.isEmpty -> group.layoutFrame.size
+                    | _ -> visible.size
+                let size = DragOutPlacement.size rawSize work
+                let align (frame:Rect) =
+                    let strip,_ = this.placementFor(frame,false)
+                    let grip = strip.bounds.location.add(this.ts.dropOffset(drag,strip))
+                    DragOutPlacement.fit work (Rect(frame.location.add(pointer.sub(grip)),size))
+                let frame = Rect(pointer,size) |> align |> align
+                match splitLayout with
+                | Some layout ->
+                    group.landSplit(layout,frame)
+                    let focus = SplitView.focusedWindow layout |> Option.filter group.windows.contains |> Option.defaultValue group.topWindow
+                    let target = os.windowFromHwnd focus
+                    target.raise()
+                    group.tabActivate(Tab focus,true)
+                | None ->
+                    let border,extra =
+                        if window.isMaximized || window.isMinimized then Pt(),Sz()
+                        else visible.location.sub(bounds.location),Sz(bounds.width-visible.width,bounds.height-visible.height)
+                    let origin = frame.location.sub(border).sub(work.location.sub(monitor.displayRect.location))
+                    window.setPlacement({ window.placement with showCmd=ShowWindowCommands.SW_SHOWNOACTIVATE
+                                                                rcNormalPosition=Rect(origin,Sz(frame.width+extra.width,frame.height+extra.height)) })
+                    // Placement preserves z-order. Raise the landed group even if Windows refuses focus.
+                    window.raise()
+                    group.tabActivate(Tab window.hwnd,true))
 
     member this.beginRename(hwnd) =
         let tab = Tab(hwnd)
@@ -330,7 +411,7 @@ type TabStripDecorator(group:WindowGroup) as this =
         let fill = if highContrast then SystemColors.Window else sprite.fillColor
         let ink = if highContrast then SystemColors.WindowText else sprite.textColor
         // The outline of a focused field, in the colour the selected name is drawn with.
-        let accent = SystemColors.Highlight
+        let accent = SettingsColors.current().accent
         // The field starts this far left of the name, so the name stays where the tab drew it.
         let padding = Dpi.scale 4
         let height = min text.size.height (max (font.Height + Dpi.scale 2) (min (text.size.height - Dpi.scale 4) (font.Height + Dpi.scale 6)))
@@ -345,8 +426,11 @@ type TabStripDecorator(group:WindowGroup) as this =
             let measured = TextRenderer.MeasureText(value + " ", font, Size.Empty, TextFormatFlags.NoPadding ||| TextFormatFlags.NoPrefix).Width
             min strip.size.width (List.max [text.size.width + padding; Dpi.scale 120; measured + 2 * padding])
         let form = new FloatingTextBox()
+        form.Text <- tr Strings.Commands.renameTab.caption
         form.BackColor <- fill
         let box = form.textBox
+        box.AccessibleName <- form.Text
+        box.AccessibleDescription <- tr Strings.Commands.renameTab.description
         box.BorderStyle <- BorderStyle.None
         box.Font <- font
         box.BackColor <- fill
@@ -419,14 +503,26 @@ type TabStripDecorator(group:WindowGroup) as this =
     member private this.onCloseAllWindows() =
         this.closeTogether group.windows.items
 
+    /// Use the title and pin state already displayed by the strip when checking menu availability.
+    member private this.sortKey hwnd =
+        let info = this.ts.tabInfo(Tab hwnd)
+        not info.isPinned,os.windowFromHwnd(hwnd).pid.exeName,info.text
+
+    member private this.compareKeys((afterPinned,app,title),(otherAfterPinned,otherApp,otherTitle)) =
+        let byPin = compare afterPinned otherAfterPinned
+        if byPin<>0 then byPin else
+        let comparer = StringComparer.CurrentCultureIgnoreCase
+        let byApp = comparer.Compare(app,otherApp)
+        if byApp<>0 then byApp else comparer.Compare(title,otherTitle)
+
     member private this.sortedTabs() =
-        // Each program name once per tab, not once per comparison.
         group.lorder.list
-        |> List.map(fun hwnd -> hwnd,os.windowFromHwnd(hwnd).pid.exeName,group.tabName hwnd)
-        |> TabOrder.byAppThenTitle (fun (_,app,_) -> app) (fun (_,_,title) -> title)
-        |> List.map(fun (hwnd,_,_) -> hwnd)
-        // The pinned tabs sorted among themselves, still first.
-        |> PinnedTabs.ordered PinnedTabs.contains
+        |> List.map(fun hwnd -> hwnd,this.sortKey hwnd)
+        |> List.sortWith(fun (_,a) (_,b) -> this.compareKeys(a,b))
+        |> List.map fst
+
+    member private this.tabsInOrder() =
+        group.lorder.list |> Seq.map this.sortKey |> Seq.pairwise |> Seq.forall(fun pair -> this.compareKeys(pair)<=0)
 
     /// One move per tab out of place, each announced as a dragged tab's is.
     member private this.sortTabs() =
@@ -440,33 +536,54 @@ type TabStripDecorator(group:WindowGroup) as this =
     member private this.pickBeside(beside:IntPtr, entries, axis:SplitAxis, side:Side) =
         match Services.tryGet<ISplitPanePicker>() with
         | Some picker when not(List.isEmpty entries) ->
-            picker.showWithin(group.layoutFrame.Rectangle,entries,fun chosen -> group.placeBeside(beside,chosen,axis,side))
+            picker.showWithin(group.layoutFrame.Rectangle,tr Strings.TabMenu.splitSearch,entries,fun chosen -> group.placeBeside(beside,chosen,axis,side))
         | Some _ -> Notice.show (tr Strings.TabMenu.split) (tr Strings.TabMenu.splitNoWindows)
         | None -> ()
 
+    member private this.pickExistingWindow() =
+        let prompt = String.Format(tr Strings.TabMenu.addToWindowGroup,group.tabName group.topWindow)
+        let entries = Services.program.windowCandidates (Some this.ts.hwnd)
+        match Services.tryGet<ISplitPanePicker>() with
+        | Some picker when not entries.IsEmpty ->
+            let target = this.ts.hwnd
+            picker.showForMerge(target,prompt,tr Strings.TabMenu.addSelectedCount,entries,fun hwnd -> Services.desktop.addExistingWindow(target,hwnd))
+        | Some _ -> Notice.show prompt (tr Strings.TabMenu.splitNoWindows)
+        | None -> ()
+
     member private this.showSplitMenu(ptScreen:Pt, button:IntPtr option) =
-        let execute command = group.execute command
+        let target = button |> Option.map group.layoutFor |> Option.defaultValue group.layout
+        let execute command =
+            match button with
+            | Some hwnd -> group.executeForPane(hwnd,command)
+            | None -> group.execute command
         let items =
             let parting =
                 button |> Option.bind(fun owner ->
-                    SplitView.layoutOf group.layout |> Option.bind(fun layout ->
+                    SplitView.layoutOf target |> Option.bind(fun layout ->
                         let panes = group.lorder.list |> List.filter(fun hwnd -> SplitView.contains hwnd layout)
                         List.tryFindIndex ((=) owner) panes |> Option.filter(fun index -> index>0)
                         |> Option.bind(fun index -> SplitView.commonSplit panes.[index-1] owner layout)))
             match parting with
-            | Some(path,axis) -> SplitMenu.ofSplit axis (match group.layout with Parked _ -> true | _ -> false) (Some path) execute
-            | None -> SplitMenu.items group.layout execute
+            | Some(path,axis) -> SplitMenu.ofSplit axis (match target with Parked _ -> true | _ -> false) (Some path) execute
+            | None -> SplitMenu.items target execute
         if items.count>0 then
             contextMenu |> Option.iter(fun menu -> menu.Dispose())
             group.bb.write("contextMenuVisible", true)
             let menuClosed () =
                 this.ts.refreshHover()
                 group.bb.write("contextMenuVisible", false)
-            let menu = new ThemedContextMenu(items,menuClosed,group.windows.contains)
-            contextMenu <- Some menu
-            menu.Show(this.ts.hwnd,ptScreen.x,ptScreen.y,os.windowFromHwnd(this.ts.hwnd).bounds.Rectangle)
+            try
+                let menu = new ThemedContextMenu(items,menuClosed,group.windows.contains)
+                contextMenu <- Some menu
+                menu.Show(this.ts.hwnd,ptScreen.x,ptScreen.y,os.windowFromHwnd(this.ts.hwnd).bounds.Rectangle)
+            with _ ->
+                // A menu that never showed must not keep auto-hide off.
+                contextMenu |> Option.iter(fun menu -> menu.Dispose())
+                contextMenu <- None
+                group.bb.write("contextMenuVisible", false)
+                reraise()
 
-    member private this.contextMenu(hwnd,images:ResizeArray<Img>) =
+    member private this.contextMenu(hwnd) =
         let checkedFlag(isChecked) = if isChecked then List2([MenuFlags.MF_CHECKED]) else List2()
         let grayed(isGrayed) = if isGrayed then List2([MenuFlags.MF_GRAYED]) else List2()
         // Ticked while on, as the menu's other switches are, under one name: the one the
@@ -481,13 +598,50 @@ type TabStripDecorator(group:WindowGroup) as this =
         let pid = window.pid
         let exeName = pid.exeName
         let processPath = pid.processPath
+        let state = Services.program.tabMenuState processPath
+
+        let pinned = PinnedTabs.contains hwnd
+        let pinTabItem =
+            CmiRegular({
+                text = tr (if pinned then Strings.Commands.unpinTab.caption else Strings.Commands.pinTab.caption)
+                image = None
+                click = fun() -> group.setTabPinned(hwnd, not pinned)
+                flags = List2()
+            })
+
+        let windowBehaviorMenu =
+            let item label enabled command =
+                CmiRegular({ text=tr label; image=None; click=(fun () -> group.run command)
+                             flags=if group.canChangeWindowBehavior then (checkedFlag enabled).append(MenuItemFlags.staysOpen) else grayed true })
+            CmiPopUp({
+                text=tr Strings.TabMenu.windowBehavior
+                image=None
+                items=List2([
+                    item Strings.TabMenu.keepWindowSizes group.keepWindowSizes ToggleKeepWindowSizes
+                    item Strings.TabMenu.transparentMode group.transparentMode ToggleInactiveOffScreen
+                    CmiNote(tr Strings.TabMenu.transparentModeNote)
+                ])
+            })
+
+        let borderMenu =
+            CmiRegular({text=tr Strings.TabMenu.borderEdit; image=None; flags=List2()
+                        click=fun () -> BorderEditor.show group (Win32Helper.GetVisibleWindowRectangle hwnd)})
 
         let positionItem =
             let item (text,dock) = CmiRegular({
                 text=tr text; image=None; flags=checkedFlag(this.ts.dock=dock)
                 click=fun () -> this.ts.dock <- dock })
+            // Under a line, as the alignments' is: how to drag, dimmed as a line that is not a choice.
+            let hint = CmiRegular({ text=tr Strings.TabMenu.dragToChangePosition; image=None; flags=grayed true; click=ignore })
             CmiPopUp({ text=tr Strings.Settings.tabPosition.caption; image=None
-                       items=List2([Strings.TabMenu.top,TabDockTop; Strings.Common.left,TabDockLeft; Strings.Common.right,TabDockRight]).map(item) })
+                       items=List2([
+                           item (Strings.TabMenu.top,TabDockTop)
+                           item (Strings.TabMenu.bottom,TabDockBottom)
+                           item (Strings.Common.left,TabDockLeft)
+                           item (Strings.Common.right,TabDockRight)
+                           CmiSeparator
+                           hint
+                       ]) })
 
         let alignmentItem =
             let direction = if this.ts.isVertical then TabUp else this.ts.direction
@@ -540,11 +694,14 @@ type TabStripDecorator(group:WindowGroup) as this =
                 ]).map(autoHideMenuItem)
             })
 
+        // Read on each opening so changes made in the command palette appear immediately.
+        let withShortcut key label =
+            let shortcut = SettingsShortcut.text key
+            tr label + (if shortcut = "" then "" else "\t" + shortcut)
+
         let newTabItem =
-            // The menu shows the shortcut right-aligned after a tab character.
-            let shortcut = SettingsShortcut.text (Services.program.getHotKey "newTab")
             CmiRegular({
-                text = tr Strings.TabMenu.newTab + (if shortcut = "" then "" else "\t" + shortcut)
+                text = withShortcut state.newTabKey Strings.TabMenu.newTab
                 flags = List2()
                 image = None
                 click = fun() -> Services.program.newTab hwnd
@@ -555,10 +712,9 @@ type TabStripDecorator(group:WindowGroup) as this =
                 text = tr Strings.TabMenu.sortTabs
                 image = None
                 click = fun() -> this.sortTabs()
-                flags = grayed(this.sortedTabs() = group.lorder.list)
+                flags = grayed(this.tabsInOrder())
             })
 
-        let top = group.topWindow
         // A window is chosen first and goes straight beside the clicked tab, so no empty pane
         // waits for one: the list opens over the group, and Esc leaves things as they were.
         let candidates = lazy(group.splitCandidates hwnd)
@@ -566,17 +722,38 @@ type TabStripDecorator(group:WindowGroup) as this =
             CmiRegular({text=tr text;image=None;flags=List2();click=fun () -> this.pickBeside(hwnd,candidates.Force(),axis,side)})
         // In a split, the same commands as a divider's menu, the direction switched by one item
         // as there; with none, they would all be greyed out, so they are left out.
-        let splitItems = SplitMenu.items group.layout (fun command -> group.execute(command,current=top))
+        let splitItems = SplitMenu.items (group.layoutFor hwnd) (fun command -> group.executeForPane(hwnd,command))
         // The clicked tab with the one after it, as the command does for the tab in front, so it
         // takes no choosing; greyed with no other tab to take.
         let splitWithNextItem =
-            let shortcut = SettingsShortcut.text (Services.program.getHotKey "splitWithNext")
             CmiRegular({
-                text = tr Strings.Commands.splitWithNext.caption + (if shortcut = "" then "" else "\t" + shortcut)
+                text = withShortcut state.splitNextKey Strings.Commands.splitWithNext.caption
                 image = None
                 flags = grayed((group.splitPartner hwnd).IsNone)
                 click = fun () -> group.splitWithNextOf hwnd
             })
+        let moveCaption = tr Strings.Commands.moveTabToGroup.caption
+        let targets images =
+            Services.program.moveTabTargets hwnd |> List.map(fun (label,apps,move) ->
+                let icons = ResizeArray<System.Drawing.Image>()
+                try
+                    for app in apps do
+                        try
+                            use icon = os.windowFromHwnd(app).copyIcon IconTypeCodes.ICON_SMALL
+                            icons.Add(icon.ToBitmap())
+                        with _ -> ()
+                    let text =
+                        if label.Length>70 then
+                            let cut = if Char.IsHighSurrogate(label.[68]) then 68 else 69
+                            label.Substring(0,cut)+"…"
+                        else label
+                    CmiRegular {text=text;image=MenuImages.groupStrip images (List.ofSeq icons);flags=List2();click=move}
+                finally
+                    for icon in icons do icon.Dispose())
+        let moveMenu = CmiDeferred(moveCaption,fun sources ->
+            match targets sources with
+            | [] -> [CmiRegular {text=tr Strings.TabSearch.noGroups;image=None;flags=grayed true;click=ignore}]
+            | rows -> rows)
         let splitMenu = CmiPopUp({text=tr Strings.TabMenu.split;image=None;items=List2([
             yield splitWithNextItem
             yield pickItem Strings.TabMenu.splitPickRight SideBySide Second
@@ -608,82 +785,65 @@ type TabStripDecorator(group:WindowGroup) as this =
                     CmiNote(tr text))
 
         // Only a group with combined icons has a taskbar button of its own to change.
-        let customIcon = if group.isSuperBarEnabled then Services.program.groupIcon hwnd else None
-        let changeIconItem =
-            CmiRegular({
-                text = tr Strings.TabMenu.changeTaskbarIcon
-                image = None
-                flags = List2()
-                click = fun() ->
-                    use dialog = new OpenFileDialog(Title=tr Strings.TabMenu.changeTaskbarIcon,Filter=Localization.plain Strings.TabMenu.taskbarIconFiles,CheckFileExists=true)
-                    let owner = {new IWin32Window with member _.Handle=group.hwnd}
-                    if dialog.ShowDialog(owner)=DialogResult.OK then Services.program.setGroupIcon(hwnd,Some dialog.FileName)
-            })
-        let restoreIconItem =
-            CmiRegular({
-                text = tr Strings.TabMenu.restoreTaskbarIcon
-                image = None
-                flags = List2()
-                click = fun() -> Services.program.setGroupIcon(hwnd,None)
-            })
         let renameTabItem =
             CmiRegular({
-                text = tr Strings.TabMenu.renameTab
+                text = withShortcut state.renameTabKey Strings.TabMenu.renameTab
                 image = None
                 flags = List2()
                 click = fun() ->
                     this.beginRename(hwnd)
             })
-        let remembered = AppTabColors.remembered processPath
-        let currentColor = group.tabColor hwnd
-        let dark = Theme.darkBar group.tabAppearance.tabNormalBgColor
-        let saveAppColor color = AppTabColors.save processPath color
-        // The group's own colour, while it keeps one: a colour chosen goes to the group too.
-        let groupColor = Services.program.getGroupColor hwnd
-        let keepsGroupColor = Services.program.canKeepGroupColor hwnd
-        let choose color =
-            group.setTabColor(hwnd,Some color)
-            AppTabColors.chosen processPath color
-            if groupColor.IsSome then Services.program.setGroupColor(hwnd,Some color)
-        // A colour chosen keeps the menu up, its swatch ticked, so the colour can be remembered
-        // for the app or the group right after; so does either of those, so both can be.
-        let staysOpen = List2([MenuItemFlags.staysOpen])
-        let colorItems =
-            let palette = Theme.tabPalette dark
-            Theme.tabColorOrder |> List.map(fun index ->
-                let color = palette.[index]
-                let chosen = currentColor=Some(PaletteColor index)
-                // As wide as the menu's gutter, which every themed menu keeps.
-                let size = ThemeMenuRenderer.gutterSize()
-                let image = Img(if chosen then MenuImages.colorTabChosen size.Width size.Height color
-                                else MenuImages.colorTab size.Width size.Height color (tr Strings.Settings.tabColorSample))
-                images.Add(image)
-                CmiRegular({text=tr Strings.Settings.tabColorNames.[index];image=Some image
-                            flags=(checkedFlag chosen).appendList staysOpen
-                            click=fun() -> choose (PaletteColor index)}))
-            // The colours tabs are given automatically, then the ones only picked by hand.
-            |> List.splitAt Theme.automaticColorCount |> fun (main,more) -> main @ [CmiSeparator] @ more
-        let colorMenu = CmiPopUp({text=tr Strings.Settings.tabColors;image=None;items=List2(colorItems @ [
-            CmiSeparator
-            CmiRegular({text=tr Strings.Settings.customTabColor;image=None;flags=List2();click=fun() ->
-                let initial = currentColor |> Option.map(Theme.tabColor dark) |> Option.defaultValue Color.SteelBlue
-                // The tab takes each colour as it is picked; Cancel or Esc gives it back the one it had.
-                let previous = Services.program.getTabColorOverride hwnd
-                let mutable last = initial
-                ColorPicker.show (Win32Helper.GetVisibleWindowRectangle hwnd) initial
-                    (fun color -> last <- color; group.setTabColor(hwnd,Some(CustomColor color)))
-                    (fun kept -> if kept && last<>initial then choose (CustomColor last) else group.setTabColor(hwnd,previous))})
-            CmiRegular({text=tr Strings.Settings.rememberTabColor;image=None
-                        flags=(checkedFlag remembered).appendList staysOpen |> fun flags -> if not remembered && currentColor.IsNone then flags.append(MenuFlags.MF_GRAYED) else flags
-                        click=fun() -> saveAppColor (if remembered then None else currentColor)})
-            // For a group across apps or one made by dragging; greyed with nothing to keep.
-            CmiRegular({text=tr Strings.Settings.rememberGroupColor;image=None
-                        flags=(checkedFlag groupColor.IsSome).appendList staysOpen |> fun flags -> if not keepsGroupColor || (groupColor.IsNone && currentColor.IsNone) then flags.append(MenuFlags.MF_GRAYED) else flags
-                        click=fun() -> Services.program.setGroupColor(hwnd,(if groupColor.IsSome then None else currentColor))})
-            CmiRegular({text=tr Strings.Settings.clearTabColor;image=None;flags=List2();click=fun() ->
-                saveAppColor None
-                Services.program.setGroupColor(hwnd,None)
-                group.setTabColor(hwnd,None)})])})
+        let colorMenu = CmiDeferred(tr Strings.Settings.tabColors,fun images ->
+            let remembered = AppTabColors.remembered processPath
+            let currentColor = group.tabColor hwnd
+            let dark = Theme.darkBar group.tabAppearance.tabNormalBgColor
+            let saveAppColor color = AppTabColors.save processPath color
+            // The group's own colour, while it keeps one: a colour chosen goes to the group too.
+            let groupColor = Services.program.getGroupColor hwnd
+            let keepsGroupColor = Services.program.canKeepGroupColor hwnd
+            let choose color =
+                group.setTabColor(hwnd,Some color)
+                AppTabColors.chosen processPath color
+                if groupColor.IsSome then Services.program.setGroupColor(hwnd,Some color)
+            // A colour chosen keeps the menu up, its swatch ticked, so the colour can be remembered
+            // for the app or the group right after; so does either of those, so both can be.
+            let staysOpen = List2([MenuItemFlags.staysOpen])
+            let colorItems =
+                let palette = Theme.tabPalette dark
+                Theme.tabColorOrder |> List.map(fun index ->
+                    let color = palette.[index]
+                    let chosen = currentColor=Some(PaletteColor index)
+                    // As wide as the menu's gutter, which every themed menu keeps.
+                    let size = ThemeMenuRenderer.gutterSize()
+                    let image = Img(if chosen then MenuImages.colorTabChosen size.Width size.Height color
+                                    else MenuImages.colorTab size.Width size.Height color (tr Strings.Settings.tabColorSample))
+                    images.Add(image)
+                    CmiRegular({text=tr Strings.Settings.tabColorNames.[index];image=Some image
+                                flags=(checkedFlag chosen).appendList staysOpen
+                                click=fun() -> choose (PaletteColor index)}))
+                // The colours tabs are given automatically, then the ones only picked by hand.
+                |> List.splitAt Theme.automaticColorCount |> fun (main,more) -> main @ [CmiSeparator] @ more
+            colorItems @ [
+                CmiSeparator
+                CmiRegular({text=tr Strings.Settings.customTabColor;image=None;flags=List2();click=fun() ->
+                    let initial = currentColor |> Option.map(Theme.tabColor dark) |> Option.defaultValue Color.SteelBlue
+                    // The tab takes each colour as it is picked; Cancel or Esc gives it back the one it had.
+                    let previous = Services.program.getTabColorOverride hwnd
+                    let mutable last = initial
+                    ColorPicker.show (Win32Helper.GetVisibleWindowRectangle hwnd) initial
+                        (fun color -> last <- color; group.setTabColor(hwnd,Some(CustomColor color)))
+                        (fun kept -> if kept && last<>initial then choose (CustomColor last) else group.setTabColor(hwnd,previous))})
+                CmiRegular({text=tr Strings.Settings.rememberTabColor;image=None
+                            flags=(checkedFlag remembered).appendList staysOpen |> fun flags -> if not remembered && currentColor.IsNone then flags.append(MenuFlags.MF_GRAYED) else flags
+                            click=fun() -> saveAppColor (if remembered then None else currentColor)})
+                // For a group across apps or one made by dragging; greyed with nothing to keep.
+                CmiRegular({text=tr Strings.Settings.rememberGroupColor;image=None
+                            flags=(checkedFlag groupColor.IsSome).appendList staysOpen |> fun flags -> if not keepsGroupColor || (groupColor.IsNone && currentColor.IsNone) then flags.append(MenuFlags.MF_GRAYED) else flags
+                            click=fun() -> Services.program.setGroupColor(hwnd,(if groupColor.IsSome then None else currentColor))})
+                CmiRegular({text=tr Strings.Settings.clearTabColor;image=None;flags=List2();click=fun() ->
+                    saveAppColor None
+                    Services.program.setGroupColor(hwnd,None)
+                    group.setTabColor(hwnd,None)})])
         let restoreTabNameItem =
             CmiRegular({
                 text = tr Strings.TabMenu.restoreTabName
@@ -691,21 +851,12 @@ type TabStripDecorator(group:WindowGroup) as this =
                 click = fun() -> group.setTabName(hwnd, None)
                 flags = List2()
             })
-        let pinned = PinnedTabs.contains hwnd
-        let pinTabItem =
-            CmiRegular({
-                text = tr (if pinned then Strings.TabMenu.unpinTab else Strings.TabMenu.pinTab)
-                image = None
-                click = fun() -> group.setTabPinned(hwnd, not pinned)
-                flags = List2()
-            })
-
-        let isTabbingEnabled = Services.filter.getIsTabbingEnabledForProcess processPath
+        let isTabbingEnabled = state.tabsEnabled
         let enableTabsItem =
             CmiRegular({
                 text = tr Strings.TabMenu.enableTabs
                 image = None
-                click = fun() -> Services.filter.setIsTabbingEnabledForProcess processPath isTabbingEnabled.not
+                click = fun() -> AppTabbing.setEnabled [processPath] isTabbingEnabled.not
                 flags = checkedFlag(isTabbingEnabled)
             })
 
@@ -715,23 +866,24 @@ type TabStripDecorator(group:WindowGroup) as this =
         let numberEnabled = NumberShortcutRules.enabled processPath
         let numberItem = CmiRegular({ text=tr Strings.TabMenu.numberShortcut; image=None; flags=checkedFlag numberEnabled
                                       click=fun() -> NumberShortcutRules.setEnabled processPath (not numberEnabled) })
-        let isGrouped = Services.program.getAutoGroupingEnabled processPath
+        let grouping = state.autoGroup
         let groupTabsItem =
             CmiRegular({
                 text = tr Strings.TabMenu.autoGroupWindows
                 image = None
-                click = fun() -> Services.program.setAutoGroupingEnabled processPath isGrouped.not
-                flags = checkedFlag(isGrouped)
+                click = fun() -> Services.program.setAutoGroupingEnabled processPath (not grouping.selected)
+                flags = (checkedFlag grouping.selected).appendList(grayed (not grouping.editable))
             })
                  
         let closeTabItem = 
-            let shortcut = SettingsShortcut.text (Services.program.getHotKey "closeTab")
+            let targets = selection.contextTargets(group.lorder.list,hwnd)
+            let multiple = targets.Length>1
             CmiRegular({
                 // Under Close, so named in full as the shortcut's setting is.
-                text = tr Strings.Settings.closeTab.caption + (if shortcut = "" then "" else "\t" + shortcut)
+                text = if multiple then tr Strings.TabMenu.closeSelected else withShortcut state.closeTabKey Strings.Settings.closeTab.caption
                 image = None
-                click = fun() -> this.onCloseWindow hwnd
-                flags = List2()
+                click = fun() -> if multiple then this.closeTogether(List2(targets |> List.filter group.windows.contains)) else this.onCloseWindow hwnd
+                flags = if multiple && List.forall PinnedTabs.contains targets then List2([MenuFlags.MF_GRAYED]) else List2()
             })
 
         let closeOtherTabsItem =
@@ -773,7 +925,7 @@ type TabStripDecorator(group:WindowGroup) as this =
         // the app's (in a group of several apps) and all.
         let closeMenu =
             CmiPopUp({text=tr Strings.TabMenu.close;image=None
-                      items=List2([ Some closeTabItem; Some closeOtherTabsItem; Some closeTabsAfterItem
+                      items=List2([ Some closeOtherTabsItem; Some closeTabsAfterItem
                                     (if mixesApps then Some closeAllExeTabsItem else None); Some closeAllTabsItem ] |> List.choose id)})
 
         let managerItem =
@@ -784,12 +936,65 @@ type TabStripDecorator(group:WindowGroup) as this =
                 flags = List2()
             })
 
+        let makeIconMenu title restore getCurrentIcon apply applyEmoji tabs =
+            let staysOpen = List2([MenuItemFlags.staysOpen])
+            CmiDeferred(tr title,fun _ ->
+                let currentIcon = getCurrentIcon()
+                let iconItem (sources:ResizeArray<Img>) (path,label) =
+                    let image = GroupIconFile.load path |> Option.map(fun icon ->
+                        use icon = icon
+                        let image = Img(GroupIconFile.menuBitmapOn (Dpi.scale 16) icon path (SettingsColors.current().surface))
+                        sources.Add(image)
+                        image)
+                    let flags = if currentIcon=Some path then staysOpen.append(MenuFlags.MF_DEFAULT) else staysOpen
+                    CmiRegular({text=label;image=image;flags=flags
+                                click=fun() -> apply (Some path)})
+                let iconSection label choices =
+                    Some(CmiDeferred(tr label,fun sources ->
+                        match choices() with
+                        | [] -> [CmiRegular {text=tr Strings.TabMenu.noIconChoices;image=None;flags=grayed true;click=ignore}]
+                        | available -> List.map (iconItem sources) available))
+                [
+                    iconSection Strings.TabMenu.systemTabIcons (fun () -> TabIconChoices.windows |> List.map(fun (path,label) -> path,tr label))
+                    iconSection Strings.TabMenu.appTabIcons TabIconChoices.applications
+                    iconSection Strings.TabMenu.recentTabIcons (fun () -> TabIconChoices.recent Services.settings.root |> List.filter IO.File.Exists |> List.map(fun path -> path,IO.Path.GetFileName path))
+                    Some CmiSeparator
+                    Some(CmiRegular {text=tr Strings.TabMenu.chooseEmoji;image=None;flags=List2();click=fun () ->
+                        TabIconPicker.chooseEmoji {new IWin32Window with member _.Handle=group.hwnd}
+                            applyEmoji tabs})
+                    Some(CmiRegular({text=tr Strings.TabMenu.chooseTabIconFile;image=None;flags=staysOpen;click=fun() ->
+                        TabIconPicker.chooseFor title {new IWin32Window with member _.Handle=group.hwnd} apply}))
+                    Some(CmiRegular({text=tr restore;image=None;flags=staysOpen;click=fun() -> apply None}))
+                    ] |> List.choose id)
+
+        let iconMenu =
+            let mutable switched = false
+            let order = group.zorder
+            let targetTabs =
+                { new ICellOutput<List2<IntPtr>> with
+                    member _.value =
+                        if switched || not(group.windows.contains hwnd) then order.value
+                        else List2(hwnd :: (order.value.list |> List.filter ((<>) hwnd)))
+                    member _.changed =
+                        { new IEvent<Handler<unit>,unit> with
+                            member _.AddHandler h = order.changed.AddHandler h
+                            member _.RemoveHandler h = order.changed.RemoveHandler h
+                            member _.Subscribe obs =
+                                switched <- false
+                                order.changed.Subscribe({ new IObserver<unit> with
+                                    member _.OnNext(_:unit) = switched <- true; obs.OnNext()
+                                    member _.OnError err = obs.OnError err
+                                    member _.OnCompleted() = obs.OnCompleted() }) } }
+            makeIconMenu Strings.TabMenu.tabIcon Strings.TabMenu.restoreTabIcon
+                (fun () -> Services.program.getTabIcon hwnd) (fun path -> group.setTabIcon(hwnd,path))
+                (fun path -> group.run(if switched then SetActiveTabIcon path else SetTabIcon(hwnd,path))) (Some targetTabs)
+
         List2([
             Some(newTabItem)
             Some(renameTabItem)
             (if group.isRenamed(hwnd) then Some(restoreTabNameItem) else None)
-            Some(pinTabItem)
             Some(colorMenu)
+            Some(iconMenu)
             Some(splitMenu)
             Some(CmiSeparator)
             Some(positionItem)
@@ -797,12 +1002,24 @@ type TabStripDecorator(group:WindowGroup) as this =
             Some(autoHideItem)
             Some(iconOnlyItem)
             Some(CmiSeparator)
+            Some(moveMenu)
+            Some(CmiRegular {text=tr Strings.GroupTemplates.saveFromGroup;image=None;flags=List2()
+                             click=fun () -> Services.program.saveGroupTemplate hwnd})
+            Some(pinTabItem)
+            Some(CmiRegular({ text=tr Strings.TabMenu.groupTopmost; image=None; flags=checkedFlag group.alwaysOnTop
+                              click=fun () -> group.run ToggleGroupTopmost }))
+            Some(borderMenu)
+            Some(windowBehaviorMenu)
+            Some(CmiSeparator)
             Some(sortTabsItem)
             Some(combineIconsInTaskbar)
             combineBlockedItem
-            (if group.isSuperBarEnabled then Some(changeIconItem) else None)
-            (if customIcon.IsSome then Some(restoreIconItem) else None)
+            (if group.isSuperBarEnabled then
+                Some(makeIconMenu Strings.TabMenu.taskbarIcon Strings.TabMenu.restoreTaskbarIcon (fun () -> Services.program.groupIcon hwnd)
+                        (fun path -> Services.program.setGroupIcon(hwnd,path))
+                        (fun path -> if group.windows.contains hwnd then Services.program.setGroupIcon(hwnd,path)) None) else None)
             Some(CmiSeparator)
+            Some(closeTabItem)
             Some(closeMenu)
             // Named after the program itself, since these choices apply to all its windows.
             Some(CmiSection(pid.appName))
@@ -817,8 +1034,6 @@ type TabStripDecorator(group:WindowGroup) as this =
     member private this.initAutoHide() =
         let callbackRef = ref None
         let isMaximized = Cell.import(group.isMaximized)
-        // Moved by its title bar with grouping by title bar on, the window shows its tabs in
-        // full, as a tab drag does.
         let isMoving = Cell.import(group.isMoving)
         let isShownInside = Cell.import(this.ts.isShownInside)
         let isMouseOver = Cell.import(group.isMouseOver)
@@ -840,6 +1055,19 @@ type TabStripDecorator(group:WindowGroup) as this =
                 if not disposed then
                     autoHideDefault <- mode
                     updateAutoHide()))
+        let windowCount = Cell.create(group.windows.count)
+        let updateCount _ = windowCount.value <- group.windows.count
+        group.added.Add(updateCount)
+        group.removed.Add(updateCount)
+        let watchChoice key =
+            let cell = Cell.create(Services.settings.getValue(key).cast<string>())
+            let subscription = Services.settings.notifyValue key (fun value ->
+                group.invokeAsync(fun () -> if not disposed then cell.value <- value.cast<string>()))
+            group.exited.Add(fun _ -> subscription.Dispose())
+            cell
+        let singleMode = watchChoice "singleTabMode"
+        let hideStyle = watchChoice "autoHideStyle"
+        let titleBarHover = propCell("titleBarHover",false)
         let showOnSwitchCell = Cell.create(Services.settings.getValue("showTabsOnSwitch").cast<bool>())
         let showOnSwitchSubscription = Services.settings.notifyValue "showTabsOnSwitch" (fun value ->
             let enabled = value.cast<bool>()
@@ -851,7 +1079,7 @@ type TabStripDecorator(group:WindowGroup) as this =
             callbackRef.Value.iter(fun (pending:IDisposable) -> pending.Dispose())
             callbackRef := None)
         let contextMenuVisibleCell = propCell("contextMenuVisible", false)
-        let numberBadgeKeysCell = propCell("numberBadgeKeys", SettingsCatalog.textDefault "numberLeaderKeys")
+        let numberBadgeKeysCell = propCell("numberBadgeKeys", (SettingsCatalog.textDefault "numberLeaderKeys",""))
         Cell.listen(fun() -> this.ts.numberBadgeKeys <- numberBadgeKeysCell.value)
         let numberBadgesCell = propCell("numberBadges", false)
         Cell.listen(fun() -> this.ts.numberBadges <- numberBadgesCell.value)
@@ -875,35 +1103,67 @@ type TabStripDecorator(group:WindowGroup) as this =
                     cbRef := Some(ThreadHelper.cancelablePostBack 1000 <| fun() -> cell.value <- false)
             cell
         Cell.listen <| fun() ->
+            // Start collapsed before the first window paints, so a new tab never flashes up.
+            let hideAlone = singleMode.value<>"Follow" && windowCount.value<=1
+            let autoHide =
+                hideAlone || autoHideCell.value = "Always" ||
+                ((isMaximized.value || isShownInside.value) && autoHideCell.value = "Maximized")
+            let full = autoHide && (if hideAlone then singleMode.value else hideStyle.value)="Full"
+            this.ts.hideCollapsedBar <- full
+            let revealOnTitle = full && windowCount.value>1 && titleBarHover.value
             let shrink =
-                (autoHideCell.value = "Always" ||
-                 ((isMaximized.value || isShownInside.value) && autoHideCell.value = "Maximized")) &&
+                autoHide && not revealOnTitle &&
                 isMouseOver.value.not &&
                 isDraggingCell.value.not &&
                 titleBarDragCell.value.not &&
-                // Read as the move begins: with grouping by title bar off, a moved window's tabs
-                // stay as auto-hide keeps them.
-                (isMoving.value.not || (Services.settings.getValue("titleBarDrop") :?> string)="Off") &&
+                (isMoving.value.not || (not full && (Services.settings.getValue("titleBarDrop") :?> string)="Off")) &&
                 contextMenuVisibleCell.value.not &&
                 numberBadgesCell.value.not &&
                 renamingTabCell.value.not &&
                 (showOnSwitchCell.value.not || isRecentlySwitchedCell.value.not)
             callbackRef.Value.iter <| fun(d:IDisposable) -> d.Dispose()
             callbackRef := None
-            if shrink then
-                callbackRef := Some(ThreadHelper.cancelablePostBack 100 <| fun() ->
+            if shrink && windowCount.value=0 then
+                this.ts.isShrunk <- true
+            elif shrink then
+                // Give the pointer time to reach the tab without restarting the grace period on leave.
+                let delay =
+                    match group.timeSinceMove with
+                    | Some ms when full && ms<500L -> max 100 (500-int ms)
+                    | _ when full -> 200
+                    | _ -> 100
+                callbackRef := Some(ThreadHelper.cancelablePostBack delay <| fun() ->
                     if not disposed then this.ts.isShrunk <- true
                 )
             else
                 this.ts.isShrunk <- false
 
     interface ITabStripMonitor with
-        member x.tabClick((btn, tab, part, action, pt)) =
+        member x.tabClick((btn, tab, part, action, pt, keys)) =
             let (Tab(hwnd)) = tab
-            let ptScreen = os.windowFromHwnd(this.ts.hwnd).ptToScreen(pt)
-            // The button between a split's tabs is not its tab: no activation, drag, rename or tab menu.
-            if part=TabSplit then
-                if action=MouseDown && (btn=MouseLeft || btn=MouseRight) then this.showSplitMenu(ptScreen,Some hwnd)
+            let ptScreen = this.ts.toScreen(pt)
+            // A seam carries the whole split without activating either pane.
+            if part.isAddButton then
+                if action=MouseUp then
+                    match btn with
+                    | MouseLeft -> Services.program.newTab hwnd
+                    | MouseRight -> this.pickExistingWindow()
+                    | _ -> ()
+            elif part=TabSplit then
+                if action=MouseDown then
+                    let layout = group.layoutFor hwnd
+                    let members = SplitView.paneOrder layout
+                    let menu() = this.showSplitMenu(ptScreen,Some hwnd)
+                    if btn=MouseRight then menu()
+                    elif btn=MouseLeft && members.Length>1 then
+                        let grip = pt.sub(this.ts.tabLocation tab)
+                        let _,sprite = this.ts.tabSprites.pick(fun (location,sprite) -> if sprite.id=tab then Some(location,sprite) else None)
+                        let info = { sourceInFront=group.windows.contains(os.foreground.hwnd); tab=tab; tabOffset=grip; tabSize=sprite.size
+                                     tabInfo=this.ts.tabInfo(tab); tabShift=0; tabAlignment=this.ts.dragAlignment; column=this.ts.dragColumn tab; below=(this.ts.dock=TabDockBottom) }
+                        let batch = {source=this.ts.hwnd; members=members; grabbed=info; split=SplitView.layoutOf layout; frame=Some group.layoutFrame
+                                     infos=members |> List.map(fun h -> Tab h,this.ts.tabInfo(Tab h))}
+                        let offset,draw = this.ts.dragTabs(List.map Tab members,tab)
+                        Services.dragDrop.beginDrag(this.ts.hwnd,draw,grip.add(offset),ptScreen,box batch,fun () -> this.invokeAsync menu)
             else
             mouseEvent.Trigger(hwnd, btn, action, pt)
             match action with
@@ -913,35 +1173,37 @@ type TabStripDecorator(group:WindowGroup) as this =
                 | MouseRight ->
                     os.windowFromHwnd(group.topWindow).setForeground(false)
                 | MouseLeft ->
+                    let modified = keys.HasFlag Keys.Shift || keys.HasFlag Keys.Control
+                    let completeClick = selection.beginPress(group.lorder.list,hwnd,keys.HasFlag Keys.Shift,keys.HasFlag Keys.Control,group.topWindow)
+                    let members = selection.items group.lorder.list
+                    this.ts.markTabs(List.map Tab members)
                     dragPartner <- group.topWindow
                     dragSource <- Some hwnd
                     dragStartIndex <- group.lorder.list |> List.tryFindIndex ((=) hwnd)
-                    // In a group in front the tab is chosen as it goes down, as a browser's is: the
-                    // group covers nothing it did not already. Behind, only once the press turns
-                    // out a click: a tab pressed to be dragged to another group brought its own
-                    // group up over the one it was taken to.
+                    // A press in a covered group must not raise it over the destination.
                     let inFront = group.windows.contains(os.foreground.hwnd)
-                    dragParked <- inFront && (match group.layout with Split _ -> true | _ -> false)
-                    if part = TabClose || inFront then group.tabActivate(tab, false)
-                    if part <> TabClose then
+                    dragParked <-
+                        match group.layoutFor hwnd,group.layout with
+                        | GroupLayout.Single,Split panes when inFront && not modified -> Some panes
+                        | _ -> None
+                    if part = TabClose || (inFront && not modified) then group.tabActivate(tab, false)
+                    if part <> TabClose && (not modified || selection.contains hwnd) then
+                        let members = if members.IsEmpty then [hwnd] else members
                         let dragOffset = pt.sub(this.ts.tabLocation tab)
                         let _,sprite = this.ts.tabSprites.pick(fun (location,sprite) -> if sprite.id=tab then Some(location,sprite) else None)
-                        // The image shows the window at the size it lands at on this monitor, and the
-                        // tab where the strip will put it over that width.
-                        let window = os.windowFromHwnd(hwnd)
-                        let landing =
-                            DragOutPlacement.monitorAt ptScreen
-                            |> Option.map(fun mon -> DragOutPlacement.size window.visibleBounds.size mon.workRect)
-                            |> Option.defaultValue window.visibleBounds.size
-                        let info = { tab = tab; tabOffset = dragOffset; tabSize=sprite.size; tabInfo = this.ts.tabInfo(tab); tabShift = 0
-                                     tabAlignment = this.ts.dragAlignment; column = this.ts.dragColumn tab }
-                        let shift = info.shiftFor landing.width
-                        // The tab at full size by its window shown small: the pointer keeps the
-                        // point of the tab it pressed.
-                        let dragImage = fun later -> this.ts.dragImage(tab,landing,later)
-                        let dragInfo = box({ info with tabShift = shift })
-                        let clicked() = if not inFront then this.invokeAsync(fun () -> if group.windows.contains hwnd then group.tabActivate(tab, false))
-                        Services.dragDrop.beginDrag(this.ts.hwnd, dragImage, dragOffset.add(this.ts.dragTabAt(tab,landing)), ptScreen, dragInfo, clicked)
+                        let info = { sourceInFront=inFront; tab=tab; tabOffset=dragOffset; tabSize=sprite.size; tabInfo=this.ts.tabInfo(tab); tabShift=0
+                                     tabAlignment=this.ts.dragAlignment; column=this.ts.dragColumn tab; below=(this.ts.dock=TabDockBottom) }
+                        let dragInfo = if members.Length>1 then box {split=None; frame=None; source=this.ts.hwnd; members=members; grabbed=info; infos=members |> List.map(fun h -> Tab h,this.ts.tabInfo(Tab h))} else box info
+                        let offset,draw = this.ts.dragTabs(List.map Tab members,tab)
+                        let clicked() =
+                            if modified then this.invokeSync(fun () ->
+                                completeClick()
+                                this.ts.markTabs(selection.items group.lorder.list |> List.map Tab))
+                            else this.invokeSync(fun () ->
+                                selection.single hwnd
+                                this.ts.markTabs []
+                                if not inFront && group.windows.contains hwnd then group.tabActivate(tab,false))
+                        Services.dragDrop.beginDrag(this.ts.hwnd, draw, dragOffset.add(offset), ptScreen, dragInfo, clicked)
                 | MouseMiddle ->
                     group.tabActivate(tab, false)
             | _ -> ()
@@ -1007,7 +1269,18 @@ type TabStripDecorator(group:WindowGroup) as this =
         // the strip.)
         let edge() =
             group.bounds.value |> Option.bind(fun bounds ->
-                SplitGeometry.dropAt pt (Dpi.scale SplitMetrics.edgeZone) (Dpi.scale SplitMetrics.outerZone) gap bounds group.splitLayout
+                // Windows can hit the invisible resize border just beyond the DWM frame.
+                let point =
+                    if bounds.containsPoint pt || bounds.isEmpty then pt
+                    else
+                        let panes =
+                            match group.splitLayout with
+                            | Some s -> SplitView.windows s
+                            | None -> [group.topWindow]
+                        if panes |> List.exists(fun pane -> (os.windowFromHwnd pane).bounds.containsPoint pt) then
+                            Pt(max bounds.left (min (bounds.right-1) pt.x),max bounds.top (min (bounds.bottom-1) pt.y))
+                        else pt
+                SplitGeometry.dropAt point (Dpi.scale SplitMetrics.edgeZone) (Dpi.scale SplitMetrics.outerZone) gap bounds group.splitLayout
                 |> Option.map(fun ((path,axis,side),rect) -> SplitAt(path,axis,side),rect))
         if not(WinUserApi.IsWindow hwnd) then None
         else
@@ -1040,11 +1313,11 @@ type TabStripDecorator(group:WindowGroup) as this =
     /// width, or a column's whole height, the strip took in a tab carried anywhere over the
     /// window's title bar or along its side. The rest of the window's edge offers a split, once
     /// the pointer rests there.
-    member private this.nearTabs(pt:Pt) =
-        let sprites = this.ts.tabSprites.list
-        if not sprites.IsEmpty && this.ts.visible && WinUserApi.IsWindowVisible this.ts.hwnd then
-            let strip = os.windowFromHwnd(this.ts.hwnd)
-            let rects = sprites |> List.map(fun (location:Pt,sprite) -> Rect(strip.ptToScreen(location),sprite.size))
+    member private this.screenTabBounds() =
+        this.ts.tabSprites.list |> List.map(fun (point,sprite) -> sprite.id,Rect(this.ts.toScreen point,sprite.size)) |> Map.ofList
+
+    member private this.nearBounds(pt:Pt,rects:Rect list) =
+        if not rects.IsEmpty && this.ts.visible && WinUserApi.IsWindowVisible this.ts.hwnd then
             let margin,reach = Dpi.scale DragRouting.stripMargin,Dpi.scale DragRouting.stripReach
             // Along a row only: down a column, past its last tab is where a tab is dragged out.
             let dx,dy = if this.ts.isVertical then margin,margin else reach,margin
@@ -1052,6 +1325,91 @@ type TabStripDecorator(group:WindowGroup) as this =
             let top,bottom = (rects |> List.map(fun r -> r.top) |> List.min)-dy,(rects |> List.map(fun r -> r.bottom) |> List.max)+dy
             if pt.x>=left && pt.x<right && pt.y>=top && pt.y<bottom then Some this.ts.hwnd else None
         else None
+
+    member private this.nearTabs(pt:Pt) =
+        this.nearBounds(pt,this.ts.rowTabs)
+
+    interface IBatchSlot with
+        member this.endBatch() =
+            if WinUserApi.IsWindow this.ts.hwnd then this.invokeSync(fun () ->
+                this.ts.maskBatch([],false)
+                selection.clear()
+                this.ts.markTabs [])
+        member this.mask(hidden,covered) =
+            if WinUserApi.IsWindow this.ts.hwnd then this.invokeSync(fun () -> this.ts.maskBatch(hidden,covered))
+        member this.slot(pt,members,preview) =
+            if not(WinUserApi.IsWindow this.ts.hwnd) then None
+            else this.invokeSync(fun () ->
+                let bounds = preview |> Option.map(fun frame -> frame.painted) |> Option.defaultWith this.screenTabBounds
+                if this.nearBounds(pt,bounds |> Map.toList |> List.map snd).IsNone then None else
+                let rest = group.lorder.list |> List.filter(fun h -> not(List.contains h members))
+                let vertical = this.ts.isVertical
+                let midpoint (r:Rect) = if vertical then r.top+r.height/2 else r.left+r.width/2
+                let insert (rest:IntPtr list) (members:IntPtr list) =
+                  if members.IsEmpty then rest else
+                  let index =
+                    match preview with
+                    | Some frame when List.filter(fun h -> List.contains h rest) frame.order=rest &&
+                                      rest |> List.forall(fun h -> bounds.ContainsKey(Tab h) && frame.next.ContainsKey(Tab h)) ->
+                        let before = frame.order |> List.takeWhile(fun h -> not(List.contains h members)) |> List.filter(fun h -> List.contains h rest) |> List.length
+                        let motion = if vertical then frame.motion.y else frame.motion.x
+                        let carried = members |> List.choose(fun h -> frame.next.TryFind(Tab h))
+                        // Wait for the sliding neighbour's settled midpoint on a reversal.
+                        if carried.IsEmpty then before
+                        elif motion>0 then
+                            let edge = carried |> List.map(fun r -> if vertical then r.bottom else r.right) |> List.max
+                            let crossed = rest |> List.skip before |> List.takeWhile(fun h ->
+                                edge >= max (midpoint bounds.[Tab h]) (midpoint frame.next.[Tab h]))
+                            before+crossed.Length
+                        elif motion<0 then
+                            let edge = carried |> List.map(fun r -> if vertical then r.top else r.left) |> List.min
+                            let crossed = rest |> List.take before |> List.rev |> List.takeWhile(fun h ->
+                                edge <= min (midpoint bounds.[Tab h]) (midpoint frame.next.[Tab h]))
+                            before-crossed.Length
+                        else before
+                    | _ ->
+                        let pointer = if vertical then pt.y else pt.x
+                        rest |> List.takeWhile(fun h -> bounds.TryFind(Tab h) |> Option.forall(fun r -> pointer>=midpoint r)) |> List.length
+                  // A neighbouring split moves past the pointer as a single block.
+                  let index =
+                    if index=0 || index=rest.Length then index else
+                    let panes = group.layoutFor rest.[index] |> SplitView.paneOrder
+                    if not(List.contains rest.[index-1] panes) then index else
+                    let inside h = List.contains h panes
+                    let left = rest |> List.take index |> List.rev |> List.takeWhile inside |> List.length
+                    let right = rest |> List.skip index |> List.takeWhile inside |> List.length
+                    match bounds.TryFind(Tab rest.[index-1]),bounds.TryFind(Tab rest.[index]) with
+                    | Some prevRect,Some nextRect ->
+                        let pointer = if vertical then pt.y else pt.x
+                        let boundary = (midpoint prevRect + midpoint nextRect)/2
+                        if left<right || (left=right && pointer<boundary) then index-left else index+right
+                    | _ -> index
+                  List.take index rest @ members @ List.skip index rest
+                let pinned,ordinary = List.partition PinnedTabs.contains rest
+                let pinnedBatch,ordinaryBatch = List.partition PinnedTabs.contains members
+                Some(this.ts.hwnd,insert pinned pinnedBatch @ insert ordinary ordinaryBatch))
+
+        member this.picture(batch,order) = this.invokeSync(fun () ->
+            let sprite = this.ts.carriedRowSprite(batch.infos,List.map Tab order,batch.grabbed.tab,true)
+            let origin = this.ts.toScreen Pt.empty
+            let vertical = sprite.isVertical
+            let axis (p:Pt) = if vertical then p.y else p.x
+            let members = batch.members |> List.map Tab |> Set.ofList
+            let positions = sprite.lorder.list |> List.map(fun tab -> tab,sprite.tabLocation tab) |> Map.ofList
+            let sizes = positions |> Map.map(fun tab _ -> (sprite.tabBounds tab).Size.Sz)
+            let grabbed = sprite.tabBounds batch.grabbed.tab
+            let grip = grabbed.Location.Pt.add(batch.grabbed.offsetIn grabbed.Size.Sz)
+            let bounds = members |> Seq.map sprite.tabBounds |> Seq.reduce(fun a b -> Rectangle.Union(a,b))
+            let first,last,extent =
+                if vertical then bounds.Top,bounds.Bottom,sprite.tabAreaHeight
+                else bounds.Left,bounds.Right,sprite.tabAreaWidth
+            { location=origin.add(sprite.renderBounds.Location.Pt)
+              screenBounds=Map.map(fun tab point -> Rect(origin.add point,sizes.[tab]))
+              positions=fun pointer ->
+                let delta = between (-first,max (-first) (extent-last)) (axis (pointer.sub origin)-axis grip)
+                let offset = if vertical then Pt(0,delta) else Pt(delta,0)
+                positions |> Map.map(fun tab point -> if members.Contains tab then point.add offset else point)
+              draw=fun points -> this.invokeSync(fun () -> sprite.renderAt(fun tab pt -> points |> Map.tryFind tab |> Option.defaultValue pt)) })
 
     interface ITitleBarDropTarget with
         member this.titleBarDrag(starting,report) =
@@ -1070,28 +1428,31 @@ type TabStripDecorator(group:WindowGroup) as this =
         member this.rowImage(brought,index,front,report) =
             this.invokeAsync <| fun() ->
                 if WinUserApi.IsWindow this.ts.hwnd then
-                    let img,at = this.ts.rowImageWith(brought,index,Tab front)
-                    report(img,at,this.ts.rowTabs)
+                    report(this.ts.rowImageWith(brought,index,Tab front))
+
+        member this.coverRow(covered,ready) =
+            this.invokeAsync <| fun() ->
+                if WinUserApi.IsWindow this.ts.hwnd then this.ts.coverRow covered
+                ready()
 
         member this.tabInfos(whole,hwnd,report) =
             this.invokeAsync <| fun() ->
                 if WinUserApi.IsWindow this.ts.hwnd && group.windows.contains hwnd then
                     let windows = if whole then group.lorder.list else [hwnd]
                     let infos = [for window in windows -> Tab window,this.ts.tabInfo(Tab window)]
-                    // The middle of the window's tab from the frame's top left, as its row stands.
+                    // The middle of the window's tab from its anchored edge, as its row stands.
                     let middle =
                         match group.bounds.value,List.tryFindIndex ((=) (Tab hwnd)) this.ts.lorder.list with
-                        | Some frame,Some index ->
-                            this.ts.rowTabs |> List.tryItem index |> Option.map(fun r ->
-                                Pt(r.left+r.width/2-frame.left,r.top+r.height/2-frame.top))
+                        | Some frame,Some _ ->
+                            let r = this.ts.rowTab(Tab hwnd)
+                            let fromBottom = this.ts.dock=TabDockBottom
+                            Some(Pt(r.left+r.width/2-frame.left,r.top+r.height/2-(if fromBottom then frame.bottom else frame.top)),fromBottom)
                         | _ -> None
                     report(infos,middle)
 
         member this.shownElsewhere(shown) =
             this.invokeAsync <| fun() ->
-                if shown<>shownElsewhere then
-                    shownElsewhere <- shown
-                    if WinUserApi.IsWindow this.ts.hwnd then this.ts.visible <- (not shown) && group.bounds.value.IsSome
+                if WinUserApi.IsWindow this.ts.hwnd then group.setMergePreview shown
 
     interface ILayoutDropTarget with
         member this.probe(data,pt,rest) =
@@ -1156,8 +1517,6 @@ type TabStripDecorator(group:WindowGroup) as this =
                         // can outlive the source group's membership and cache.
                         if not(group.windows.contains hwnd) then
                             group.holdForDrag hwnd
-                            // Shown in front while held, as letting it go puts it.
-                            this.ts.carriedIn <- Some dragInfo.tab
                         group.addWindow(hwnd, false)
                         joinedByDrag <- true
                         true
@@ -1177,7 +1536,6 @@ type TabStripDecorator(group:WindowGroup) as this =
         member this.dragExit() =
             this.invokeSync <| fun() ->
                 this.ts.dragScrollPoint <- None
-                this.ts.carriedIn <- None
                 match dragInfoCell.value with
                 | Some(dragInfo) ->
                     let tab = dragInfo.tab
@@ -1186,21 +1544,32 @@ type TabStripDecorator(group:WindowGroup) as this =
                         dragInfoCell.set(None)       
                         let (Tab(hwnd)) = tab
                         let window = os.windowFromHwnd(hwnd)
+                        if dragStartFrame.IsNone && group.keepWindowSizes && group.layout=GroupLayout.Single && not (group.isHeldByDrag hwnd) then
+                            dragStartFrame <- Some(hwnd,window.placement,IndependentWindowParking.locationBeforeDrag window)
                         group.releaseDrag(hwnd,false)
                         // The tab behind shows where it is, in the group's place in the order: chosen,
                         // it brought the group up over the one the tab was carried to.
+                        let wasTop = group.topWindow=hwnd
+                        let wasPane = group.layoutFor hwnd<>GroupLayout.Single
                         group.removeDraggedWindow(hwnd)
                         window.hideOffScreen(None)
-                        // Out on its drag, the tab is no longer the one shown. Panes its press
-                        // parked come back, so a drop can aim at them; panes parked before it, by
-                        // another tab chosen over them, stay parked, and the tab shown before this
-                        // one comes back: brought back, their focused pane took the place of the
-                        // tab the user had left for this one.
-                        (match group.layout with
-                         | Parked _ when dragParked -> group.execute FocusOther
-                         | Parked _ -> group.showTabBefore hwnd
-                         | _ -> ())
-                        dragParked <- false
+                        // Losing a pane already chose its neighbour. A different parked split
+                        // can now be first in the list and must stay parked.
+                        if not wasPane && dragSource=Some hwnd && dragInfo.sourceInFront then
+                            match group.layout,dragParked with
+                            | Parked s,Some previous when s.tree=previous.tree -> group.execute FocusOther
+                            | Parked _,None when wasTop ->
+                                if dragPartner<>IntPtr.Zero && dragPartner<>hwnd && group.windows.contains dragPartner && group.layoutFor dragPartner=GroupLayout.Single then
+                                    group.tabActivate(Tab dragPartner,false)
+                                else
+                                    group.showTabBefore hwnd
+                                    // Without a recorded predecessor, stacking can expose any pane.
+                                    // Return to the most recently parked split instead of showing one pane alone.
+                                    match group.layout,group.layoutFor group.topWindow with
+                                    | Parked _,Parked _ -> group.execute FocusOther
+                                    | _ -> ()
+                            | _ -> ()
+                        dragParked <- None
                         joinedByDrag <- false
                 | None -> ()
                 this.updateTsSlide()
@@ -1212,9 +1581,15 @@ type TabStripDecorator(group:WindowGroup) as this =
                 let (Tab hwnd) = drag.tab
                 dragInfoCell.set(None)
                 this.ts.dragScrollPoint <- None
-                this.ts.carriedIn <- None
                 group.releaseDrag(hwnd,true)
                 if WinUserApi.IsWindow hwnd then
+                    // Dragging out temporarily moves even an independent window to a screen corner.
+                    match dragStartFrame with
+                    | Some(source,placement,point) when source=hwnd ->
+                        let window = os.windowFromHwnd hwnd
+                        window.setPlacement placement
+                        IndependentWindowParking.restoreAt hwnd point
+                    | _ -> ()
                     if not(group.windows.contains hwnd) then group.addWindow(hwnd,false)
                     dragStartIndex |> Option.iter(fun index -> this.ts.moveTab(drag.tab,index))
                     group.tabActivate(drag.tab,false)
@@ -1225,9 +1600,10 @@ type TabStripDecorator(group:WindowGroup) as this =
             this.invokeAsync <| fun() ->
                 group.transitionsPaused <- false
                 dragSource <- None
+                dragParked <- None
                 dragStartIndex <- None
+                dragStartFrame <- None
                 this.ts.dragScrollPoint <- None
-                this.ts.carriedIn <- None
                 isDraggingCell.value <- false
                 this.ts.transparent <- true
                 match this.ts.movedTab with
@@ -1238,7 +1614,10 @@ type TabStripDecorator(group:WindowGroup) as this =
                 | None -> ()
                 if joinedByDrag && dragInfoCell.value.IsSome then group.joinedByHand()
                 // Let go in this strip: the window it carried in comes into place, in front.
-                dragInfoCell.value |> Option.iter(fun drag -> let (Tab hwnd) = drag.tab in group.releaseDrag(hwnd,true))
+                dragInfoCell.value |> Option.iter(fun drag ->
+                    let (Tab hwnd) = drag.tab
+                    let pointer = this.ts.toScreen(dragPtCell.value)
+                    group.releaseDrag(hwnd,true,landing=(fun window -> this.tabLanding(drag,pointer,window))))
                 joinedByDrag <- false
                 dragInfoCell.set(None)
                 this.updateTsSlide()

@@ -12,17 +12,20 @@ module private ProgramItems =
     let exe (path:string) (first:Window option) =
         let icon = ApplicationNames.appIcon path first
         let tabs = Services.filter.getIsTabbingEnabledForProcess path
-        // Auto grouping only decides which group a tabbed window joins.
         TreeListItem(ApplicationNames.label path,Icon=Option.toObj icon,Glyph=WindowGlyph,Tag=path,
-                     Checks=[|None;Some tabs;Some(Services.program.getAutoGroupingEnabled path)|])
+                     Checks=[|None;Some tabs;None|])
+    let applyGrouping (item:TreeListItem) =
+        let grouping = Services.program.autoGroupingForApp (item.Tag :?> string)
+        item.Checks.[groupingColumn] <- Some grouping.selected
+        if not grouping.editable then
+            item.Dimmed <- true
+            if item.Suffix="" then item.Suffix <- tr Strings.AppRules.groupingRules
+            item.CheckEnabled <- [|true;false;false|]
     let window (window:Window) =
         TreeListItem(window.text,Icon=Option.toObj (ImgHelper.windowIcon window),Glyph=WindowGlyph)
 type ProgramView() as this=
     let invoker = InvokerService.invoker
-    let list =
-        new SettingsTreeList([TreeListColumn(tr Strings.Common.name,0,TextColumn)
-                              TreeListColumn(tr Strings.AppRules.tabs,130,CheckColumn)
-                              TreeListColumn(tr Strings.AppRules.autoGroup,130,CheckColumn)])
+    let list = new SettingsTreeList(ProgramView.columns())
     let apps() = list.Roots |> List.ofSeq
     let path (item:TreeListItem) = item.Tag :?> string
     /// The colour each app's tabs take, as a dot after its name. On this thread: the settings are read here.
@@ -57,10 +60,15 @@ type ProgramView() as this=
             let expanded = apps() |> List.filter(fun item -> item.Expanded) |> List.map(path >> AppIdentity.key) |> Set.ofList
             ImgHelper.disposeItems list.Roots
             list.Roots.Clear()
-            for item in items do item.Expanded <- expanded.Contains(AppIdentity.key (path item))
+            for item in items do
+                item.Expanded <- expanded.Contains(AppIdentity.key (path item))
+                ProgramItems.applyGrouping item
             showColors items
             list.Roots.AddRange(items)
             list.Rebuild()
+            panel.Description <-
+                if items |> List.exists(fun item -> item.WarningTip<>"") then tr Strings.AppRules.permissionGuide
+                else ""
             panel.Status <- ""),
         ImgHelper.disposeItems,
         (fun error -> panel.Status <- tr (Strings.AppRules.scanFailed error.Message)))
@@ -70,7 +78,7 @@ type ProgramView() as this=
         list.CheckChanged.Add(fun (item,column,value) ->
             let changed = [item] |> List.filter(fun app -> app.checkEnabled column)
             if column=ProgramItems.tabsColumn then
-                Services.filter.setIsTabbingEnabledForProcesses (changed |> List.map path) value
+                AppTabbing.setEnabled (changed |> List.map path) value
                 for app in changed do
                     app.Checks.[column] <- Some value
                     // Auto grouping needs tabs, so it goes off with them; each change saves settings.
@@ -127,12 +135,22 @@ type ProgramView() as this=
             appWindowsEvent.RemoveHandler(appWindowsHandler)
             ImgHelper.disposeItems list.Roots)
 
+    /// Give a long Auto-group heading spare room from Tabs before taking space from app names.
+    static member columns() =
+        let needed text =
+            let size = TextRenderer.MeasureText(tr text,SettingsUi.bodyFont(),Size.Empty,TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine)
+            int (ceil (float size.Width / Dpi.currentFactor())) + 12
+        let grouping = max 130 (needed Strings.AppRules.autoGroup)
+        let tabs = max (needed Strings.AppRules.tabs) (260-grouping)
+        [TreeListColumn(tr Strings.Common.name,0,TextColumn)
+         TreeListColumn(tr Strings.AppRules.tabs,tabs,CheckColumn)
+         TreeListColumn(tr Strings.AppRules.autoGroup,grouping,CheckColumn)]
+
     member private this.populateNodes() =
         // Only the first scan says so: later ones replace the list in place.
         if list.Roots.Count=0 then panel.Status <- tr Strings.AppRules.scanning
         // Only running apps: an app is set while it is open, and a saved rule for one that is not
         // (an installer run once, say) still applies when it runs again.
-        let customRules = Services.settings.getValue("appGroupingRules") :?> AppGroupingRule list
         // A grouped window in full screen has no caption buttons, so it does not look like an app
         // window; its group still lists it, as Remote Desktop's. Read here: groups belong to this thread.
         let grouped = try Set.ofSeq (Services.desktop.groups.list |> Seq.collect(fun group -> group.windows.list)) with _ -> Set.empty
@@ -157,16 +175,16 @@ type ProgramView() as this=
                                         items.Add(item)
                                         item
                                 cancellation.ThrowIfCancellationRequested()
-                                if window.isWindow then exe.Add(ProgramItems.window window) |> ignore
+                                if window.isWindow then
+                                    if exe.Suffix="" && ApplicationNames.differentPermissions window then
+                                        exe.Suffix <- tr Strings.AppRules.differentPermissions
+                                        exe.WarningTip <- tr Strings.AppRules.permissionHint
+                                    exe.Add(ProgramItems.window window) |> ignore
                     with
                     | :? OperationCanceledException -> reraise()
                     | _ -> () // A window/process can disappear while scanning.
                 cancellation.ThrowIfCancellationRequested()
-                // An app in a group across apps is set there: its tabs are on and the group decides
-                // where its windows go, so a row here could only contradict it.
-                let grouped,items = items |> List.ofSeq |> List.partition(fun item -> AppGroupingRules.hasEnabled customRules (item.Tag :?> string))
-                ImgHelper.disposeItems grouped
-                items |> List.sortBy(fun item -> item.Text.ToUpperInvariant())
+                items |> Seq.sortBy(fun item -> item.Text.ToUpperInvariant()) |> List.ofSeq
             with error ->
                 ImgHelper.disposeItems items
                 raise error)

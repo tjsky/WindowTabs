@@ -153,7 +153,7 @@ let main() =
     check (dropRect (Pt(second.left+5,frame.y+300)) (Some half)=Some(Rect(second.location,Sz((second.width-gap)/2,second.height)))) "A pane's preview is not its own half"
     check (drop (Pt(cRect.x+cRect.width/2,cRect.bottom-50)) (Some nested)=Some([Second;Second],Stacked,Second)) "A nested pane did not split at its own edge"
 
-    // Where a window carried by its own title bar goes: the tabs' bar across the group's width
+    // Where a window carried by its own title bar goes: the visible tabs' bar
     // with the title bar under it, and the gaps among the tabs. Never a split: at an edge, a
     // window lined up beside another is only moved.
     let metrics = TitleBarDrop.metrics id 24
@@ -162,21 +162,31 @@ let main() =
         { strip=strip; tabs=[Rect(Pt(450,18),Sz(150,32));Rect(Pt(600,18),Sz(150,32))]; dock=TabDockTop; pinned=0
           frame=frame; shown=shown; windows=[shown] }
     let screen = Rect(Pt(0,0),Sz(1920,1080))
-    let aimAt (hit:TitleBarTarget option) pt = TitleBarDrop.aim metrics hit screen pt pt
+    let mutable scans = 0
+    let aim (hit:TitleBarTarget option) pt tab =
+        TitleBarDrop.aim metrics screen pt tab (TitleBarDrop.onBar metrics target) (fun _ -> scans <- scans+1; hit)
+    let aimAt hit pt = aim hit pt pt
     // The gap follows the window's own tab, carried on it, not the pointer on its title bar.
-    check (TitleBarDrop.aim metrics (Some target) screen (Pt(150,frame.y+20)) (Pt(1000,30))=OnBar(strip,2))
+    check (aim (Some target) (Pt(150,frame.y+20)) (Pt(740,30))=OnBar(strip,2))
         "The gap followed the pointer, not the window's tab it carries"
-    check (TitleBarDrop.onBar metrics target (Pt(150,30))) "The bar did not reach across the group's width, past its tabs"
-    check (TitleBarDrop.onBar metrics target (Pt(150,frame.y+28))) "The title bar under the tabs was not taken with them"
-    check (not(TitleBarDrop.onBar metrics target (Pt(150,frame.y+40)))) "The bar reached below the title bar"
+    check (aim (Some target) (Pt(500,30)) (Pt(1000,30))=OffTarget)
+        "The pointer offered a merge while the carried tab was far away"
+    check (not(TitleBarDrop.onBar metrics target (Pt(150,30)))) "The bar reached far beyond the visible tabs"
+    check (aimAt (Some target) (Pt(150,frame.y+20))=OffTarget) "A distant title bar point offered a merge"
+    check (not(TitleBarDrop.onBar metrics target (Pt(390,30)))) "The merge margin exceeded its bounded reach"
+    check ((TitleBarDrop.metrics ((*) 2) 24).margin=96) "The title bar merge reach did not scale with DPI"
+    check (TitleBarDrop.onBar metrics target (Pt(410,30))) "The small margin beside the tabs was lost"
+    check (TitleBarDrop.onBar metrics target (Pt(500,frame.y+28))) "The title bar under the tabs was not taken with them"
+    check (not(TitleBarDrop.onBar metrics target (Pt(500,max (frame.y+40) 100)))) "The bar reached below the title bar"
     check (TitleBarDrop.insertion target (Pt(500,30))=0 && TitleBarDrop.insertion target (Pt(650,30))=1 && TitleBarDrop.insertion target (Pt(1000,30))=2)
         "The gap aimed at was not the one nearest the pointer"
     check (TitleBarDrop.insertion { target with pinned=1 } (Pt(500,30))=1) "A window carried by its title bar went ahead of a pinned tab"
-    check (aimAt (Some target) (Pt(150,frame.y+20))=OnBar(strip,0)) "Over the target's title bar the window did not join its tabs"
+    check (aimAt (Some target) (Pt(500,frame.y+20))=OnBar(strip,0)) "Over the target's title bar the window did not join its tabs"
     check (aimAt (Some target) (Pt(4,frame.y+20))=OffTarget) "In the band along the screen's edge the drop was not left to the system"
     check (aimAt (Some target) (Pt(frame.x+20,frame.y+300))=OffTarget && aimAt (Some target) (Pt(frame.x+500,frame.bottom-5))=OffTarget)
         "A window carried to another one's edge was aimed at a split"
     check (aimAt None (Pt(600,frame.y+20))=OffTarget) "Over another window covering the target, the window joined it"
+    check (scans=3) "A title bar drag scanned the desktop outside a drop target or skipped the occlusion check inside it"
     // Windows 11's snap bar host lies, click-through, over the top of the screen as a window moves.
     use solid = new System.Windows.Forms.Form()
     use clickThrough =
@@ -296,6 +306,14 @@ let main() =
     check (SplitView.emptyToClose half=None) "Esc found an empty pane where there is none"
 
     // What the windows remember of a split, and the layout they rebuild together.
+    let layouts = [Split nested;Parked(pair (Occupied (IntPtr 501)) (Occupied (IntPtr 502)) Stacked First)]
+    let snapshot = SplitPersistence.entriesFor layouts
+    check (SplitPersistence.rebuildAll (List.rev snapshot)=layouts) "Independent splits merged after a restart"
+    check (SplitPersistence.rebuildAll (List.tail (List.rev snapshot))=[Split nested]) "A missing pane damaged the other split"
+    let workspace : SavedSplit =
+        {parked=false;frame=Rect(Pt(30,40),Sz(1000,700));panes=snapshot |> List.map(fun (h,p) -> h.ToInt32(),p)}
+    let restored = WorkspaceData.writeSplit workspace |> WorkspaceData.split
+    check (restored=workspace) "Workspace serialization lost a split or its order"
     let remembered = SplitPersistence.entries (Split nested)
     check ((remembered |> List.map fst)=[a;b;c]) "Not every pane window remembers its place"
     let placeOf hwnd = remembered |> List.find(fun (h,_) -> h=hwnd) |> snd
@@ -341,17 +359,20 @@ let main() =
         tabNormalBgColor=Color.FromArgb(204,204,204); tabActiveBgColor=Color.White
         tabHighlightBgColor=Color.FromArgb(228,228,228); tabBorderColor=Color.FromArgb(168,168,168) }
     use font = new Font("Segoe UI",9.0f)
-    let strip sides : TabStripSprite<int> =
+    let makeStrip owner sides : TabStripSprite<int> =
         { tabs=Map2(List2([1..3] |> List.map(fun id -> id, {
               tint=None; colorStyle="Stripe"; numberBadge=None; bgColor=None; text=sprintf "Window %d" id; icon=SystemIcons.Application
-              textFont=font; textBrush=Brushes.Black; splitTrail=Map.tryFind id sides; isPinned=false; closeButton="ActiveAndHover" })))
+              textFont=font; textBrush=Brushes.Black; splitOwner=owner id; splitTrail=Map.tryFind id sides; isPinned=false; activeIndicator="Off"; closeButton="ActiveAndHover" })))
           lorder=List2([1;2;3]); zorder=List2([1;2;3]); size=Sz(630,Dpi.scale 28)
           slide=None; direction=TabUp; alignment=TabLeft; onlyIcons=false
-          transparent=true; held=None; position=None; rowSlide=None; centerShift=0.0; blocked=[]; dock=TabDockTop; scrollOffset=0; appearance=appearance; hover=None; captured=None }
+          transparent=true; held=None; position=None; rowSlide=None; showAddButton=false; reserveAddButton=false; buttonScreen=None; windowRight=None; visibleSpan=None; centerShift=0.0; blocked=[]; dock=TabDockTop; scrollOffset=0; scrollExpansion=0.0f; appearance=appearance; hover=None; captured=None }
+    let strip = makeStrip (fun _ -> IntPtr.Zero)
     let paired = strip (Map.ofList [1,[SideBySide,First];2,[SideBySide,Second]])
     let seam = paired.tabLocation 2
     // Near the bottom edge, where the button sits clear of the icons; the middle of the seam stays the tabs'.
     let low = Pt(seam.x,Dpi.scale 28-Dpi.scale 5)
+    let separate = makeStrip (fun id -> IntPtr(int id)) (Map.ofList [1,[SideBySide,Second];2,[SideBySide,First]])
+    check (separate.tryHit low |> Option.forall(fun (_,part) -> part<>TabSplit)) "A seam joined two independent splits"
     let middle = Pt(seam.x,Dpi.scale 28/2-Dpi.scale 4)
     check (paired.tryHit low=Some(2,TabSplit)) "The seam between a split's tabs is not its button"
     check (paired.tryHit middle |> Option.forall(fun (_,part) -> part<>TabSplit)) "The split button covers the middle of the tabs"

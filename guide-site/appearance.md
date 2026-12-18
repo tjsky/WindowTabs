@@ -1,0 +1,46 @@
+---
+description: Choose any of the four window edges for the tab bar and adjust its style and visibility.
+---
+
+# Adjust the tab bar
+
+## Position tabs {#position}
+
+Right-click a WindowTabs tab and open **Position tabs**. Choose **Top** or **Bottom** for a row of tabs, or **Left** or **Right** for a column. Set the default under **Settings → General → Position tabs**.
+
+You can also hold down the right mouse button on a tab and drag toward the middle of any window edge. When the bar moves to that edge, slide it along the edge to fine-tune its position, then release.
+
+<GuideDiagram kind="position" caption="The same two tabs on each of the four edges of a window." />
+
+## Show icons only {#icons}
+
+Right-click a tab in the group and select **Show icons only**. Select it again to show titles.
+
+<GuideDiagram kind="icons" caption="With titles hidden, the folder and note still have their own tabs." />
+
+## Style, color and auto-hide {#style}
+
+Choose a tab style in **Settings → Appearance**.
+
+Right-click a tab and choose a color under **Tab color**. To reuse it, select **Remember color for this app**. The **Remember color for this group** option is available for groups you create manually or with a cross-app rule.
+
+<GuideDiagram kind="colors" caption="The same two tab colors shown as fills and as stripes." />
+
+Under **Settings → General → Auto-hide tabs**, choose when to hide the bar. The default is **Maximized**. For a window on its own, also check **Single-window hide style**.
+
+To change this for just one group, right-click a WindowTabs tab in that group and choose **Auto-hide tabs**.
+
+<GuideDiagram kind="reveal" caption="With auto-hide enabled, move the pointer to the window edge where the bar normally sits to reveal it." />
+
+## Can’t see the tab bar? {#troubleshooting}
+
+1. Move the pointer to the edge where the tabs usually appear. If the bar appears, check the auto-hide setting under **General**.
+2. If the edge stays empty, open **Settings → App rules** from the tray and check that the app is allowed to show tabs.
+3. Test a normal window of the same app. Dialog boxes do not get tabs.
+
+## What’s next {#next}
+
+<div class="guide-next">
+<a href="./tabs.html"><strong>Switch, reorder and pin tabs</strong><span>Drag tabs into order and pin the ones you use most.</span></a>
+<a href="./palette.html"><strong>Use the command palette</strong><span>Find settings and edit groups without opening each window’s menu.</span></a>
+</div>

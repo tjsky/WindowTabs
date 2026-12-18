@@ -11,6 +11,7 @@ type private PlacementEntry<'a>(hwnd:IntPtr) =
     member val version = 0L with get,set
     member val pending : 'a option = None with get,set
     member val current : 'a option = None with get,set
+    member val currentVersion = 0L with get,set
     member val running = false with get,set
     member val node : LinkedListNode<PlacementEntry<'a>> option = None with get,set
     member this.queued = this.node.IsSome
@@ -46,6 +47,7 @@ type WindowPlacementQueue<'a>(apply:IntPtr -> 'a -> (unit -> bool) -> unit, ?wor
                     entry.pending <- None
                     entry.running <- true
                     entry.current <- Some value
+                    entry.currentVersion <- entry.version
                     job <- Some(entry,value,entry.version)
                 | _ -> if entry.owner.IsNone then entries.Remove(entry.hwnd) |> ignore
             if job.IsNone then workers <- workers-1
@@ -92,6 +94,22 @@ type WindowPlacementQueue<'a>(apply:IntPtr -> 'a -> (unit -> bool) -> unit, ?wor
             enqueue entry
             start()
         | _ -> ())
+    /// Retarget queued or running work without dropping its requested geometry.
+    member _.mapPending(owner,hwnd,change:'a -> 'a option) = lock gate (fun () ->
+        match entries.TryGetValue(hwnd) with
+        | true,entry when owns owner entry ->
+            let latest =
+                if entry.pending.IsSome then entry.pending
+                elif entry.currentVersion=entry.version then entry.current
+                else None
+            match latest |> Option.bind change with
+            | Some value ->
+                entry.version <- entry.version+1L
+                entry.pending <- Some value
+                enqueue entry
+                start()
+            | None -> ()
+        | _ -> ())
     member _.cancel(owner,hwnd,?whenValue:'a -> bool) =
       let completed = lock gate (fun () ->
         let wasIdle = ownerIsIdle owner
@@ -119,6 +137,10 @@ type WindowPlacementQueue<'a>(apply:IntPtr -> 'a -> (unit -> bool) -> unit, ?wor
         if not wasIdle && ownerIsIdle owner then Some owner else None)
       notifyIdle completed
     member _.isIdle(owner) = lock gate (fun () -> ownerIsIdle owner)
+    member _.ownsWindow(owner,hwnd) = lock gate (fun () ->
+        match entries.TryGetValue(hwnd) with
+        | true,entry -> owns owner entry
+        | _ -> false)
     member _.isWindowIdle(owner,hwnd) = lock gate (fun () ->
         match entries.TryGetValue(hwnd) with
         | true,entry when owns owner entry -> not entry.running && entry.pending.IsNone
@@ -147,6 +169,29 @@ module FollowerPlacement =
         let tid = WinUserApi.GetWindowThreadProcessId(hwnd,&pid)
         pid,tid
 
+    /// A superseded placement can leave a follower at the correct size but above its source.
+    let private isAbove hwnd source =
+        let mutable above = false
+        WinUserApi.EnumWindows(WNDENUMPROC(fun window _ ->
+            above <- window=hwnd
+            not above && window<>source),IntPtr.Zero) |> ignore
+        above
+
+    /// A follower can briefly rise over the source during a native maximize or restore.
+    /// Keep it out of the source's occlusion calculation until its stacking is restored.
+    let private excludeFromOcclusion (window:Window) expected =
+        let index = WindowLongFieldOffset.GWL_EXSTYLE
+        let flag = int64 WindowsExtendedStyles.WS_EX_TRANSPARENT
+        let style = window.styleEx.ToInt64()
+        if style &&& flag<>0L then null else
+        WinUserApi.SetWindowLong(window.hwnd,index,IntPtr(style ||| flag)) |> ignore
+        { new IDisposable with
+            member _.Dispose() =
+                if identity window.hwnd=expected then
+                    let current = window.styleEx.ToInt64()
+                    if current &&& flag<>0L then
+                        WinUserApi.SetWindowLong(window.hwnd,index,IntPtr(current &&& ~~~flag)) |> ignore }
+
     let private apply hwnd (expected,request) current =
         let valid() = current() && identity hwnd=expected && WinUserApi.IsWindow(hwnd)
         if valid() then
@@ -164,7 +209,18 @@ module FollowerPlacement =
                     below |> Option.iter(fun top -> if valid() && WinUserApi.IsWindow(top) then window.insertAfter(top))
             | AlignWindow(bounds,wp,below,visible) ->
                 let actual = window.placement
+                let fixedSize = IndependentWindowParking.fixedSize window
+                let wp =
+                    if not fixedSize then wp else
+                    { wp with showCmd=ShowWindowCommands.SW_SHOWNORMAL
+                              rcNormalPosition=Rect(wp.rcNormalPosition.location,actual.rcNormalPosition.size) }
                 let previous = defaultArg below window.prevZorder.hwnd
+                use occlusion =
+                    match actual.showCmd,wp.showCmd with
+                    | ShowWindowCommands.SW_SHOWNORMAL,ShowWindowCommands.SW_SHOWMAXIMIZED
+                    | ShowWindowCommands.SW_SHOWMAXIMIZED,ShowWindowCommands.SW_SHOWNORMAL
+                        when below.IsSome && window.parent.pid.isCurrentProcess && valid() -> excludeFromOcclusion window expected
+                    | _ -> null
                 let mutable positioned = false
                 // Apps draw invisible resize borders of different widths (new Outlook 10px, most
                 // 7px at 125%). Matching window bounds left the visible frames a few pixels apart,
@@ -179,14 +235,17 @@ module FollowerPlacement =
                             let left,top = seen.x-own.x,seen.y-own.y
                             Rect(Pt(frame.x-left,frame.y-top),Sz(frame.width+own.width-seen.width,frame.height+own.height-seen.height))
                     | _ -> bounds
-                let move() = if valid() then positioned <- true;window.move(target())
+                let targetBounds() =
+                    let rect = target()
+                    if fixedSize then Rect(rect.location,actual.rcNormalPosition.size) else rect
+                let move() = if valid() then positioned <- true;window.move(targetBounds())
                 let place value =
                     if valid() then
                         positioned <- true
                         window.setPlacement(value)
                 // MoveWindow preserves the visible bounds of an Aero snapped window.
                 if wp.showCmd=ShowWindowCommands.SW_SHOWNORMAL && actual.showCmd=ShowWindowCommands.SW_SHOWNORMAL then
-                    if window.bounds<>target() then move()
+                    if window.bounds<>targetBounds() then move()
                 elif actual.showCmd=ShowWindowCommands.SW_SHOWMINIMIZED then
                     let minimized = {wp with showCmd=ShowWindowCommands.SW_SHOWMINIMIZED}
                     if actual<>minimized then place minimized
@@ -200,12 +259,19 @@ module FollowerPlacement =
                     // frame follows. Its rect, past the screen by its invisible frame, never matched the
                     // work area it was given, so every placement asked the app twice, to move and to
                     // maximize, for a window that stays where Windows keeps it.
-                    if Screen.FromHandle(hwnd).DeviceName=Screen.FromRectangle(bounds.Rectangle).DeviceName then
+                    if window.mon.IsSome && Screen.FromHandle(hwnd).DeviceName=Screen.FromRectangle(bounds.Rectangle).DeviceName then
                         if actual.rcNormalPosition<>wp.rcNormalPosition then place wp
                     // Cross-monitor maximization requires moving before restoring placement.
-                    elif actual<>wp || window.bounds<>target() then
+                    elif actual<>wp || window.bounds<>targetBounds() then
                         move()
                         place wp
+                elif wp.showCmd=ShowWindowCommands.SW_SHOWMAXIMIZED && actual.showCmd=ShowWindowCommands.SW_SHOWNORMAL &&
+                     Screen.FromHandle(hwnd).DeviceName=Screen.FromRectangle(bounds.Rectangle).DeviceName then
+                    // A window joining a maximized group: given the group's restore frame with the
+                    // maximize, it was first shown that large, then maximized. Maximized where it is,
+                    // it changes once; the restore frame then follows without moving it.
+                    place {wp with rcNormalPosition=actual.rcNormalPosition}
+                    place wp
                 elif actual<>wp then place wp
                 if valid() && window.needsMinimizeAnchor then positioned <- true
                 window.prepareMinimizeAnchor(valid)
@@ -213,8 +279,8 @@ module FollowerPlacement =
                 // after every native phase, using the source captured by the request. A window
                 // already there is left alone: during a split's divider drag every step would
                 // otherwise wait on the app twice, once for the size and once for the stacking.
-                if positioned && valid() && not window.isMinimized && previous<>IntPtr.Zero && WinUserApi.IsWindow(previous) &&
-                   window.prevZorder.hwnd<>previous then
+                if valid() && not window.isMinimized && previous<>IntPtr.Zero && WinUserApi.IsWindow(previous) &&
+                   window.prevZorder.hwnd<>previous && (positioned || (below.IsSome && isAbove hwnd previous)) && valid() then
                     window.insertAfter(previous)
 
     /// A group's windows usually each have a thread of their own and change state together, so a

@@ -8,6 +8,7 @@ open System.Windows.Forms
 type TreeListColumnKind =
     | TextColumn
     | CheckColumn
+    | SelectionMarkColumn
     /// Holds the RowActions buttons of the row under the pointer.
     | ActionColumn
 
@@ -19,6 +20,8 @@ type TreeListGlyph =
     | GroupGlyph
     | WorkspaceGlyph
     | AddGlyph
+    | SaveTemplateGlyph
+    | LaunchGroupGlyph
     | EditGlyph
     | DeleteGlyph
     /// Two halves pulled apart: take a group's windows apart.
@@ -49,8 +52,11 @@ type TreeListChip = { Text: string; Icon: Image; Removable: bool; Faded: bool; N
 type TreeListItem(text:string) =
     let children = ResizeArray<TreeListItem>()
     member val Text = text with get,set
+    member val HintKey = "" with get,set
     /// Drawn but not owned by the list.
     member val Icon : Image = null with get,set
+    /// Further icons after Icon, side by side, such as the other apps of a group. Not owned either.
+    member val MoreIcons : Image list = [] with get,set
     /// Drawn when Icon is null.
     member val Glyph = NoGlyph with get,set
     /// Draws a divider above the row, to set it apart from the rows before.
@@ -77,6 +83,8 @@ type TreeListItem(text:string) =
     /// Said on hover over the row's icon or glyph, for a row whose icon stands in for a name. The
     /// icon only explains; it does not light up as a button would.
     member val IconTip = "" with get,set
+    /// A warning suffix explained over the icon, name and suffix together.
+    member val WarningTip = "" with get,set
     /// Per text column, (start,length) runs of its text to mark, such as search matches.
     member val Highlights : (int * int) list[] = [||] with get,set
     member this.highlights index = if index<this.Highlights.Length then this.Highlights.[index] else []
@@ -130,7 +138,16 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
     let rowsChanged = Event<EventArgs>()
     let actionInvoked = Event<TreeListItem * int>()
     let chipInvoked = Event<TreeListItem * int>()
+    let chipMoved = Event<TreeListItem * int * TreeListItem>()
+    let mutable chipPress : (TreeListItem * int * Point) option = None
+    let mutable chipDragging = false
+    let mutable chipPointer = Point.Empty
+    let mutable chipOrigin = Rectangle.Empty
+    let mutable chipTarget : TreeListItem = null
+    let mutable chipSlot = Rectangle.Empty
     let mutable rows : (TreeListItem * int)[] = [||]
+    /// The most icons a row shown has, which the names of all rows start after.
+    let mutable iconSlots = 1
     let mutable offset = 0
     let mutable selected : TreeListItem = null
     let mutable hovered : TreeListItem = null
@@ -180,6 +197,13 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
     /// Said in the muted colour while the list has no rows: what would be listed, and how.
     member val EmptyText = "" with get,set
     member val IconSize = 16 with get,set
+    member val ActionIconSize : int option = None with get,set
+    /// Reserve space after the first column's text for the row's icons.
+    member val IconsAfterName = false with get,set
+    member private this.iconGap = Dpi.scale 4
+    member private this.iconStripWidth = iconSlots * Dpi.scale this.IconSize + (iconSlots-1)*this.iconGap
+    /// Optical adjustment for large icons without moving the text baseline.
+    member val IconOffsetY = 0 with get,set
     /// Leaves the scroll bar's room empty when there is nothing to scroll, so the columns stay
     /// where they are as the bar comes and goes: a thin strip, the bar standing in it like the
     /// system's overlay bars rather than pushing the rows aside.
@@ -189,9 +213,11 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
         with get() = scroll.Width
         and set value = scroll.Width <- value; this.PerformLayout(); this.Invalidate()
     member val ShowHeader = true with get,set
+    member val ShowTruncatedNameTip = true with get,set
     member val ShowExpanders = true with get,set
     /// When false, double-clicking a row raises ItemActivated instead of expanding it; the
     /// arrow and the Left/Right keys still expand.
+    member val RowSelection : (TreeListItem -> bool) option = None with get,set
     member val ExpandOnDoubleClick = true with get,set
     /// Raised on Enter, and on double-click when ExpandOnDoubleClick is false.
     member _.ItemActivated = itemActivated.Publish
@@ -208,6 +234,8 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
     member _.ChipAddInvoked = chipAddInvoked.Publish
     /// A chip's menu arrow was pressed: the row and the chip's index.
     member _.ChipInvoked = chipInvoked.Publish
+    member _.ChipMoved = chipMoved.Publish
+    member val AllowChipMove = false with get,set
     /// Rows were added, removed, expanded or collapsed: a list sized to its rows grows or shrinks.
     member _.RowsChanged = rowsChanged.Publish
     /// Buttons drawn in the action column on the row under the pointer, as their glyphs.
@@ -250,7 +278,9 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
             this.rowHeight+(this.chipHeightOf item-this.chipHeight)+(lines-1)*this.chipPitchOf item
     member private this.chipHeight = this.rowHeight-Dpi.scale 12
     member private this.detailFont = SettingsUi.font (SettingsUi.smallFamily()) 8.5f FontStyle.Regular
-    member private this.chipHeightOf(item:TreeListItem) = this.chipHeight+(if item.ChipDetails then this.detailFont.Height else 0)
+    member private this.chipHeightOf(item:TreeListItem) =
+        let height = this.chipHeight+(if item.ChipDetails then this.detailFont.Height else 0)
+        if chipDragging && obj.ReferenceEquals(item,chipTarget) then max height chipOrigin.Height else height
     member private this.chipPitchOf(item:TreeListItem) = this.chipHeightOf item+Dpi.scale 6
 
     /// Recomputes the visible rows after items, expansion or roots change.
@@ -261,6 +291,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
             if item.Expanded then for child in item.Children do add (level+1) child
         for root in roots do add 0 root
         rows <- visible.ToArray()
+        iconSlots <- rows |> Array.fold(fun most (item,_) -> if isNull item.Icon then most else max most (1+item.MoreIcons.Length)) 1
         if not (isNull selected) && not (rows |> Array.exists(fun (item,_) -> Object.ReferenceEquals(item,selected))) then
             selected <- null
             selectionChanged.Trigger(EventArgs.Empty)
@@ -327,6 +358,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
     member private this.columnBounds : Rectangle[] =
         let overlay (column:TreeListColumn) = column.Kind=ActionColumn && column.Overlay
         let widths = columns |> Array.map(fun column -> if overlay column then 0 else Dpi.scale column.Width)
+        if this.IconsAfterName then widths.[0] <- widths.[0] + this.iconStripWidth + Dpi.scale 8
         let fixedWidth = widths |> Array.sum
         let fill = max (Dpi.scale 80) (this.contentWidth-fixedWidth)
         let widths = Array.map2 (fun (column:TreeListColumn) width -> if width=0 && not(overlay column) then fill else width) columns widths
@@ -397,9 +429,26 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
         let cell = this.columnBounds.[0]
         let size = Dpi.scale this.IconSize
         let left = cell.X+this.textLeft level
-        let iconBox = Rectangle(left,top+(this.rowHeight-size)/2,size,size)
-        let x = if not (isNull item.Icon) || item.Glyph<>NoGlyph || item.Swatch.IsSome then left+size+Dpi.scale 8 else left
-        iconBox,Rectangle(x,top,max 1 (cell.Right-Dpi.scale (this.CellGap/2)-x),this.rowHeight)
+        let right = cell.Right-Dpi.scale (this.CellGap/2)
+        let iconLeft = if this.IconsAfterName then right-this.iconStripWidth else left
+        let iconBox = Rectangle(iconLeft,top+(this.rowHeight-size)/2+Dpi.scale this.IconOffsetY,size,size)
+        // Names line up with the widest strip of icons in the visible rows.
+        let hasIcon = not (isNull item.Icon) || item.Glyph<>NoGlyph || item.Swatch.IsSome
+        let x = if hasIcon && not this.IconsAfterName then left+this.iconStripWidth+Dpi.scale 8 else left
+        let edge = if this.IconsAfterName then iconLeft-Dpi.scale 8 else right
+        iconBox,Rectangle(x,top,max 1 (edge-x),this.rowHeight)
+
+    member private this.suffixLayout(item:TreeListItem, bounds:Rectangle) =
+        let flags = TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine
+        let measure (font:Font) (value:string) = TextRenderer.MeasureText(value,font,Size(Int32.MaxValue,this.rowHeight),flags).Width
+        let font = SettingsUi.font (SettingsUi.smallTextFamily this.Font.FontFamily.Name) (this.Font.SizeInPoints*0.86f) FontStyle.Regular
+        let gap = Dpi.scale 6
+        let width = measure font item.Suffix
+        let nameWidth = min (measure this.Font item.Text+Dpi.scale 2) (max 0 (bounds.Width-width-gap))
+        let left = bounds.X+nameWidth+gap
+        let name = Rectangle(bounds.X,bounds.Y,max 1 nameWidth,bounds.Height)
+        let suffix = Rectangle(left,bounds.Y,max 1 (min width (bounds.Right-left)),bounds.Height)
+        name,suffix,font
 
     /// Where a row's name ends and its chips go: the name keeps at most a quarter of the cell, and
     /// no more than a short name needs, when the row has chips. The chips, each with its x box when removable, then the "+" box; they
@@ -434,6 +483,8 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                 let box = place (widthOf chip)
                 let closeBox = if chip.Removable then Some(Rectangle(box.Right-Dpi.scale 2-close-Dpi.scale 2,box.Y+(height-close)/2,close,close)) else None
                 index,box,closeBox)
+        if chipDragging && obj.ReferenceEquals(item,chipTarget) then
+            chipSlot <- place (min (right-left) chipOrigin.Width)
         let add = if item.ChipAdd then Some(place height) else None
         Rectangle(bounds.X,bounds.Y,nameWidth,bounds.Height),laid,add,line+1
 
@@ -531,6 +582,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
         let code =
             match glyph with
             | AddGlyph -> Some 0xE710 | EditGlyph -> Some 0xE70F | DeleteGlyph -> Some 0xE74D | WindowGlyph -> Some 0xE737
+            | SaveTemplateGlyph -> Some 0xE74E | LaunchGroupGlyph -> Some 0xE768
             | GroupGlyph -> Some 0xE8B7 | WorkspaceGlyph -> Some 0xE7C4 | TabsGlyph -> Some 0xE736 | UngroupGlyph | NoGlyph -> None
         if not (code |> Option.exists(fun code -> UiFace.glyph g code (RectangleF.op_Implicit box) color)) then
             let state = g.Save()
@@ -539,6 +591,12 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
             g.ScaleTransform(float32 box.Width/16.0f,float32 box.Height/16.0f)
             use pen = new Pen(color,(if UiFace.icons.Force().IsSome then 1.0f else 1.2f))
             match glyph with
+            | SaveTemplateGlyph ->
+                g.DrawPolygon(pen,[|PointF(2.f,2.f);PointF(11.f,2.f);PointF(14.f,5.f);PointF(14.f,14.f);PointF(2.f,14.f)|])
+                g.DrawRectangle(pen,5.f,2.f,5.f,4.f)
+                g.DrawRectangle(pen,5.f,9.f,6.f,5.f)
+            | LaunchGroupGlyph ->
+                g.DrawPolygon(pen,[|PointF(4.f,2.f);PointF(14.f,8.f);PointF(4.f,14.f)|])
             | AddGlyph ->
                 g.DrawLine(pen,3.0f,8.0f,13.0f,8.0f)
                 g.DrawLine(pen,8.0f,3.0f,8.0f,13.0f)
@@ -584,7 +642,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
 
     /// A text with its matching runs in the accent colour, as the settings search shows them,
     /// the colour changing mid-word; cut with an ellipsis where it does not fit.
-    member private this.drawMarked(g:Graphics, text:string, runs:(int * int) list, bounds:Rectangle, flags:TextFormatFlags, font:Font, color:Color, p:SettingsPalette, ?dimmed:bool) =
+    static member drawMarked(g:Graphics, text:string, runs:(int * int) list, bounds:Rectangle, flags:TextFormatFlags, font:Font, color:Color, p:SettingsPalette, ?dimmed:bool) =
         if runs.IsEmpty || text="" then TextRenderer.DrawText(g,text,font,bounds,color,flags)
         else
             let pieces = flags &&& ~~~(TextFormatFlags.EndEllipsis ||| TextFormatFlags.HorizontalCenter) ||| TextFormatFlags.NoPadding
@@ -618,7 +676,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                 // The whole text in one go, as it stands with nothing matched, once in each colour
                 // through its own part of the row: drawn in pieces, the letters either side of a
                 // cut lost their kerning and moved as a match came and went.
-                let left = bounds.Left+pad
+                let left = if flags.HasFlag TextFormatFlags.HorizontalCenter then bounds.Left+(bounds.Width-width text)/2 else bounds.Left+pad
                 use lit = new Region(Rectangle.Empty)
                 let mutable start = 0
                 while start<text.Length do
@@ -671,10 +729,15 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
             let item = (this.chipAddAt e.Location).Value
             this.SelectedItem <- item
             chipAddInvoked.Trigger(item)
-        | _,_ when e.Button=MouseButtons.Left && (this.chipMenuAt e.Location).IsSome ->
+        | _,_ when (e.Button=MouseButtons.Left || e.Button=MouseButtons.Right) && (this.chipMenuAt e.Location).IsSome ->
             let item,chip = (this.chipMenuAt e.Location).Value
             this.SelectedItem <- item
-            chipInvoked.Trigger((item,chip))
+            if this.AllowChipMove && e.Button=MouseButtons.Left then
+                chipOrigin <- this.ChipMenuBounds(item,chip) |> Option.defaultValue Rectangle.Empty
+                chipPress <- Some(item,chip,e.Location)
+                chipDragging <- false
+                this.Capture <- true
+            else chipInvoked.Trigger((item,chip))
         | _,_ when e.Button=MouseButtons.Left && (this.chipAt e.Location).IsSome ->
             this.SelectedItem <- fst (this.chipAt e.Location).Value
         | _,Some(item,action) when e.Button=MouseButtons.Left ->
@@ -689,6 +752,32 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                 checkColumn |> Option.iter(fun column -> this.toggleCheck(item,column))
         | Some(_,(item,_)),_ -> this.SelectedItem <- item
         | None,_ -> ()
+
+    override this.OnMouseUp(e) =
+        base.OnMouseUp(e)
+        let destination = chipTarget
+        let pressed = chipPress
+        chipPress <- None
+        this.Capture <- false
+        match pressed with
+        | Some(source,index,_) when e.Button=MouseButtons.Left ->
+            if chipDragging then
+                match Option.ofObj destination with
+                | Some target when this.ClientRectangle.Contains e.Location && not(obj.ReferenceEquals(source,target)) ->
+                    chipMoved.Trigger(source,index,target)
+                | _ -> ()
+            elif this.chipMenuAt e.Location = Some(source,index) then chipInvoked.Trigger(source,index)
+        | _ -> ()
+        chipDragging <- false
+        this.Invalidate()
+
+    override this.OnMouseCaptureChanged(e) =
+        base.OnMouseCaptureChanged(e)
+        if not this.Capture then
+            chipPress <- None
+            chipTarget <- null
+            this.updateScroll()
+            this.Invalidate()
 
     override this.OnMouseDoubleClick(e) =
         base.OnMouseDoubleClick(e)
@@ -705,8 +794,24 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
 
     override this.OnMouseMove(e) =
         base.OnMouseMove(e)
+        chipPointer <- e.Location
+        match chipPress with
+        | Some(_,_,start) when e.Button=MouseButtons.Left ->
+            let size = SystemInformation.DragSize
+            if abs(e.X-start.X)>size.Width/2 || abs(e.Y-start.Y)>size.Height/2 then
+                let target =
+                    match this.rowAt e.Y,chipPress with
+                    | Some(_,(row,_)),Some(source,_,_) when not(obj.ReferenceEquals(row,source)) && this.ClientRectangle.Contains e.Location -> row
+                    | _ -> null
+                chipDragging <- true
+                chipTarget <- target
+                this.updateScroll()
+                tooltip.Hide()
+                this.Invalidate()
+        | _ -> ()
         let item = match this.rowAt e.Y with Some(_,(item,_)) -> item | None -> null
-        if not (Object.ReferenceEquals(item,hovered)) then
+        let rowChanged = not (Object.ReferenceEquals(item,hovered))
+        if rowChanged then
             hovered <- item
             this.Invalidate()
         let action = this.actionAt e.Location |> Option.map snd |> Option.defaultValue -1
@@ -755,11 +860,16 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                         let left = box.X+Dpi.scale 8+(if isNull chip.Icon then 0 else Dpi.scale 16+Dpi.scale 5)
                         let right = box.Right-Dpi.scale 8-Dpi.scale 14
                         TextRenderer.MeasureText(chip.Text,this.Font,Size(Int32.MaxValue,box.Height),TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine).Width > right-left)
-                (if cut then chip.Text elif chip.Note<>"" && not item.ChipDetails then chip.Note else item.ChipTip),Option.defaultValue around box
+                (if chip.Note<>"" then chip.Text+Environment.NewLine+chip.Note elif cut then chip.Text else item.ChipTip),Option.defaultValue around box
             | None,_ when not(isNull add) -> this.ChipAddTip,Option.defaultValue around (this.ChipAddBounds add)
             | None,Some(index,(item,_)) when (this.checkAt(index,item,e.Location)).IsSome ->
                 let column = (this.checkAt(index,item,e.Location)).Value
                 columns.[column].Tip,this.checkBounds(this.columnBounds.[column],this.rowTop index)
+            | None,Some(index,(item,level)) when item.WarningTip<>"" ->
+                let icon,bounds = this.nameLayout(item,level,this.rowTop index)
+                let _,suffix,_ = this.suffixLayout(item,bounds)
+                let area = Rectangle.FromLTRB(icon.Left,bounds.Top,min bounds.Right suffix.Right,bounds.Bottom)
+                (if area.Contains(e.Location) then item.WarningTip else ""),area
             | None,Some(index,(item,level)) when item.IconTip<>"" && (let icon,_ = this.nameLayout(item,level,this.rowTop index) in Rectangle.Inflate(icon,Dpi.scale 4,Dpi.scale 4).Contains(e.Location)) ->
                 let icon,_ = this.nameLayout(item,level,this.rowTop index)
                 item.IconTip,icon
@@ -781,15 +891,16 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                     | true,"" -> Some(chip.Text,box)
                     | true,note -> Some(chip.Text+Environment.NewLine+note,box)
                     | false,"" -> None
-                    // A note shown under the text is not said again on hover.
-                    | false,_ when item.ChipDetails -> None
+                    // A long condition or permission warning may only fit in the tooltip.
+                    | false,note when item.ChipDetails && TextRenderer.MeasureText(note,this.detailFont,Size(Int32.MaxValue,box.Height),flags).Width <= right-left -> None
                     | false,note -> Some(note,box))
                 |> Option.defaultValue ("",around)
-            | None,Some(index,(item,level)) when e.X < (this.columnBounds).[0].Right ->
+            | None,Some(index,(item,level)) when this.ShowTruncatedNameTip && e.X < (this.columnBounds).[0].Right ->
                 let _,bounds = this.nameLayout(item,level,this.rowTop index)
                 (if TextRenderer.MeasureText(item.Text,this.Font).Width > bounds.Width then item.Text else ""),bounds
             | _ -> "",around
-        if text<>tooltipText then
+        let text = if chipDragging && chipPress.IsSome then "" else text
+        if text<>tooltipText || (rowChanged && text<>"") then
             tooltipText <- text
             tooltip.Show(text,part)
 
@@ -856,11 +967,16 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
             let item,level = rows.[index]
             let top = this.rowTop index
             let row = Rectangle(Dpi.scale 2,top+1,this.contentWidth-Dpi.scale 4,this.rowSpan index-2)
-            let isSelected = Object.ReferenceEquals(item,selected)
+            let current = Object.ReferenceEquals(item,selected)
+            let marked = this.RowSelection |> Option.exists(fun marked -> marked item)
+            let isSelected = current || marked
             if isSelected || Object.ReferenceEquals(item,hovered) then
                 use shape = SettingsShapes.rounded (RectangleF(float32 row.X,float32 row.Y,float32 row.Width,float32 row.Height)) (SettingsShapes.controlRadius())
                 use fill = new SolidBrush(this.highlight(isSelected,p))
                 g.FillPath(fill,shape)
+                if current && this.RowSelection.IsSome then
+                    use outline = new Pen((if SystemInformation.HighContrast then SystemColors.HighlightText else p.accent),float32 (Dpi.scale 1))
+                    g.DrawPath(outline,shape)
             // After the highlight, and one crisp pixel: smoothed, it would blur into the rows around it.
             if item.SeparatorAbove && index>0 then
                 use divider = new Pen(if SystemInformation.HighContrast then SystemColors.WindowText else Color.FromArgb(110,p.muted))
@@ -875,7 +991,9 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                 else p.text
             for column in 0..columns.Length-1 do
                 let cell = bounds.[column]
-                match columns.[column].Kind with
+                let kind = columns.[column].Kind
+                let drawnKind = if kind=SelectionMarkColumn && not marked then TextColumn else kind
+                match drawnKind with
                 | TextColumn when column=0 ->
                     if this.ShowExpanders && item.Children.Count>0 then
                         let box = this.expanderBounds(level,top)
@@ -893,6 +1011,8 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                     if not hidesIcon && not (isNull item.Icon) then
                         g.InterpolationMode <- InterpolationMode.HighQualityBicubic
                         g.DrawImage(item.Icon,iconBox)
+                        item.MoreIcons |> List.iteri(fun index icon ->
+                            g.DrawImage(icon,Rectangle(iconBox.X+(index+1)*(iconBox.Width+this.iconGap),iconBox.Y,iconBox.Width,iconBox.Height)))
                     elif not hidesIcon && item.Glyph<>NoGlyph then
                         SettingsTreeList.drawGlyph(g,item.Glyph,iconBox,p.muted)
                     elif not hidesIcon && item.Swatch.IsSome then
@@ -903,15 +1023,17 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                         g.FillEllipse(fill,dot)
                         use edge = new Pen(Color.FromArgb(60,p.text))
                         g.DrawEllipse(edge,dot)
+                    if not hidesIcon && item.HintKey<>"" then
+                        NumberBadgeSprite.drawHint g iconBox item.HintKey this.BackColor
                     if not editing then
                         let nameBounds,laid,add,_ = if item.Chips.IsEmpty && not item.ChipAdd then bounds,[],None,1 else this.chipLayout(item,level,top)
-                        if item.Suffix="" && item.NameSwatch.IsNone then this.drawMarked(g,item.Text,item.highlights 0,nameBounds,flags,this.Font,text,p,item.Dimmed)
+                        if item.Suffix="" && item.NameSwatch.IsNone then SettingsTreeList.drawMarked(g,item.Text,item.highlights 0,nameBounds,flags,this.Font,text,p,item.Dimmed)
                         elif item.Suffix="" then
                             // The dot right after the name, which gives way to it when room is short.
                             let side,gap = Dpi.scale 8,Dpi.scale 6
                             let measured = TextRenderer.MeasureText(g,item.Text,this.Font,Size(Int32.MaxValue,rowHeight),flags).Width
                             let nameWidth = min (measured+Dpi.scale 2) (max 0 (nameBounds.Width-side-gap))
-                            this.drawMarked(g,item.Text,item.highlights 0,Rectangle(nameBounds.X,nameBounds.Y,max 1 nameWidth,nameBounds.Height),flags,this.Font,text,p,item.Dimmed)
+                            SettingsTreeList.drawMarked(g,item.Text,item.highlights 0,Rectangle(nameBounds.X,nameBounds.Y,max 1 nameWidth,nameBounds.Height),flags,this.Font,text,p,item.Dimmed)
                             let dot = Rectangle(nameBounds.X+nameWidth+gap,nameBounds.Y+(nameBounds.Height-side)/2,side,side)
                             let state = g.Save()
                             g.SmoothingMode <- SmoothingMode.AntiAlias
@@ -921,21 +1043,16 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                             g.DrawEllipse(edge,dot)
                             g.Restore(state)
                         else
-                            // The note right after the name, which gives way to it when room is short.
-                            // Measured as drawn, with the padding the text is drawn with.
-                            let measureIn (font:Font) (value:string) = TextRenderer.MeasureText(g,value,font,Size(Int32.MaxValue,rowHeight),flags).Width
-                            let measure = measureIn this.Font
-                            // A step smaller than the name, so the name leads.
-                            let suffixFont = SettingsUi.font (UiFace.small this.Font.FontFamily.Name) (this.Font.SizeInPoints*0.86f) FontStyle.Regular
-                            let gap = Dpi.scale 6
-                            let suffixWidth = measureIn suffixFont item.Suffix
-                            let nameWidth = min (measure item.Text+Dpi.scale 2) (max 0 (nameBounds.Width-suffixWidth-gap))
-                            this.drawMarked(g,item.Text,item.highlights 0,Rectangle(nameBounds.X,nameBounds.Y,max 1 nameWidth,nameBounds.Height),flags,this.Font,text,p,item.Dimmed)
-                            let left = nameBounds.X+nameWidth+gap
-                            // On the chosen row in the name's own colour, as the value at its right
-                            // end is: the muted grey sank into the highlight. Smaller, it still leads less.
-                            let muted = if isSelected || item.Dimmed then text else p.muted
-                            this.drawMarked(g,item.Suffix,item.SuffixHighlights,Rectangle(left,nameBounds.Y,max 1 (nameBounds.Right-left),nameBounds.Height),flags,suffixFont,muted,p,item.Dimmed)
+                            let name,suffix,suffixFont = this.suffixLayout(item,nameBounds)
+                            SettingsTreeList.drawMarked(g,item.Text,item.highlights 0,name,flags,this.Font,text,p,item.Dimmed)
+                            let color =
+                                if item.WarningTip<>"" then
+                                    if not SystemInformation.HighContrast then p.usedGesture
+                                    elif isSelected then SystemColors.HighlightText
+                                    else SystemColors.WindowText
+                                elif isSelected || item.Dimmed then text
+                                else p.muted
+                            SettingsTreeList.drawMarked(g,item.Suffix,item.SuffixHighlights,suffix,flags,suffixFont,color,p,item.Dimmed)
                         // Chips: a shade of the text over the row, so they show on any highlight.
                         let chipFill = if SystemInformation.HighContrast then SystemColors.Window else Color.FromArgb(26,p.text)
                         for chipIndex,box,closeBox in laid do
@@ -1016,9 +1133,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                                 use fill = new SolidBrush(if SystemInformation.HighContrast then SystemColors.Highlight else Color.FromArgb(46,p.text))
                                 g.FillPath(fill,shape)
                             else
-                                use edge = new Pen(if SystemInformation.HighContrast then SystemColors.WindowText else Color.FromArgb(70,p.text))
-                                edge.DashStyle <- DashStyle.Dash
-                                g.DrawPath(edge,shape)
+                                SettingsShapes.drawAddOutline g shape p
                             let side = Dpi.scale 14
                             let color = if pointed && SystemInformation.HighContrast then SystemColors.HighlightText elif pointed then text else p.muted
                             SettingsTreeList.drawGlyph(g,AddGlyph,Rectangle(box.X+(box.Width-side)/2,box.Y+(box.Height-side)/2,side,side),color))
@@ -1046,7 +1161,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                             g.FillPath(fill,shape)
                         let glyph = (this.actions item).[index]
                         let color = if pointed && highContrast then SystemColors.HighlightText elif pointed || highContrast then text else p.muted
-                        let side = Dpi.scale this.IconSize
+                        let side = Dpi.scale (defaultArg this.ActionIconSize this.IconSize)
                         SettingsTreeList.drawGlyph(g,glyph,Rectangle(button.X+(button.Width-side)/2,button.Y+(button.Height-side)/2,side,side),color))
                 | TextColumn ->
                     // The row's switch, if any, takes the right end of the last column; the text
@@ -1062,7 +1177,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                     let half = Dpi.scale (this.CellGap/2)
                     let bounds = Rectangle(cell.X+half,top,max 1 (cell.Width-2*half-reserve),rowHeight)
                     let font =
-                        if column=columns.Length-1 && item.SmallValue then SettingsUi.font (UiFace.small this.Font.FontFamily.Name) (this.Font.SizeInPoints*0.86f) FontStyle.Regular
+                        if column=columns.Length-1 && item.SmallValue then SettingsUi.font (SettingsUi.smallTextFamily this.Font.FontFamily.Name) (this.Font.SizeInPoints*0.86f) FontStyle.Regular
                         else this.Font
                     // Move text and its match highlights together, preserving ellipsis clipping. Text
                     // at the right ends where a switch does: the padding DrawText leaves after the
@@ -1076,7 +1191,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                             Rectangle(bounds.Right+trailing-width,bounds.Y,width,bounds.Height)
                         else bounds
                     let color = if isSelected then text else p.muted
-                    this.drawMarked(g,item.value column,item.highlights column,bounds,flags,font,color,p)
+                    SettingsTreeList.drawMarked(g,item.value column,item.highlights column,bounds,flags,font,color,p)
                     // The colour's dot before its code, with a faint rim, as the settings pages' colour box draws it.
                     if column=columns.Length-1 && item.ValueSwatch.IsSome then
                         let side = Dpi.scale 16
@@ -1096,10 +1211,12 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                         if not (UiFace.glyph g 0xE70D (RectangleF(cx-em/2.0f,cy-em/2.0f,em,em)) color) then
                             use pen = new Pen(color,1.5f)
                             g.DrawLines(pen,[|PointF(cx-s,cy-s/2.0f);PointF(cx,cy+s/2.0f);PointF(cx+s,cy-s/2.0f)|])
-                | CheckColumn ->
-                    match item.check column with
+                | CheckColumn | SelectionMarkColumn ->
+                    let indicator = kind=SelectionMarkColumn
+                    match (if indicator then Some true else item.check column) with
                     | Some isChecked ->
                         let box = this.checkBounds(cell,top)
+                        let box = if indicator then Rectangle(cell.Right-Dpi.scale 10-box.Width,box.Y,box.Width,box.Height) else box
                         let r = RectangleF(float32 box.X+0.5f,float32 box.Y+0.5f,float32 box.Width-1.0f,float32 box.Height-1.0f)
                         use shape = SettingsShapes.rounded r (float32(Dpi.scale 4))
                         let enabled = item.checkEnabled column
@@ -1122,7 +1239,7 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
                         else
                             use border = new Pen((if enabled then p.muted else Color.FromArgb(90,p.muted)),1.3f)
                             g.DrawPath(border,shape)
-                    | None -> ()
+                    | _ -> ()
         if rows.Length=0 && this.EmptyText<>"" then
             TextRenderer.DrawText(g,this.EmptyText,this.Font,
                                   Rectangle(Dpi.scale 14,this.headerHeight,max 1 (this.contentWidth-Dpi.scale 28),this.viewport),
@@ -1142,3 +1259,42 @@ type SettingsTreeList(columns:TreeListColumn list) as this =
         // and a box round the first row would look like something left behind.
         if this.Focused && this.ShowFocusCues && isNull selected && rows.Length>0 then
             SettingsShapes.drawFocusRing g (RectangleF(0.0f,float32 this.headerHeight,float32 this.contentWidth,float32 rowHeight)) (SettingsShapes.controlRadius()) p
+
+        // Draw the moving card last, above the rows, with its destination beside the group's cards.
+        match chipPress with
+        | Some(source,index,start) when chipDragging && index<source.Chips.Length ->
+            let chip = source.Chips.[index]
+            let cardWidth = chipOrigin.Width
+            let cardHeight = chipOrigin.Height
+            let rounded (box:Rectangle) =
+                SettingsShapes.rounded (RectangleF(float32 box.X,float32 box.Y,float32 box.Width,float32 box.Height)) (SettingsShapes.controlRadius())
+            this.ChipMenuBounds(source,index) |> Option.iter(fun box ->
+                use shape = rounded box
+                use veil = new SolidBrush(Color.FromArgb(170,this.BackColor))
+                g.FillPath(veil,shape))
+            if not(isNull chipTarget) then
+                this.indexOf chipTarget |> Option.iter(fun row ->
+                    this.chipLayout(chipTarget,snd rows.[row],this.rowTop row) |> ignore
+                    use shape = rounded chipSlot
+                    use fill = new SolidBrush(Color.FromArgb(35,p.accent))
+                    use edge = new Pen(p.accent,DashStyle=DashStyle.Dash)
+                    g.FillPath(fill,shape)
+                    g.DrawPath(edge,shape))
+            let box = Rectangle(chipPointer.X-(start.X-chipOrigin.X),
+                                chipPointer.Y-(start.Y-chipOrigin.Y),cardWidth,cardHeight)
+            use shape = rounded box
+            use fill = new SolidBrush(this.BackColor)
+            use tint = new SolidBrush(Color.FromArgb(45,p.accent))
+            use edge = new Pen(p.accent)
+            g.FillPath(fill,shape)
+            g.FillPath(tint,shape)
+            g.DrawPath(edge,shape)
+            let iconSize = Dpi.scale 16
+            let left = box.X+Dpi.scale 8
+            if not(isNull chip.Icon) then g.DrawImage(chip.Icon,Rectangle(left,box.Y+(box.Height-iconSize)/2,iconSize,iconSize))
+            let textLeft = left+iconSize+Dpi.scale 5
+            let title = Rectangle(textLeft,box.Y,box.Right-textLeft-Dpi.scale 6,(if chip.Note="" then box.Height else box.Height/2))
+            TextRenderer.DrawText(g,chip.Text,this.Font,title,p.text,flags)
+            if chip.Note<>"" then
+                TextRenderer.DrawText(g,chip.Note,this.Font,Rectangle(title.X,title.Bottom,title.Width,box.Height-title.Height),p.muted,flags)
+        | _ -> ()

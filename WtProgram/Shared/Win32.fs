@@ -6,8 +6,33 @@ open System.Runtime.InteropServices
 open System.Text
 open System.Windows.Forms
 
+/// Let Windows see a neutral key while Alt or Win is down so releasing it does not open a menu.
+module AltMenuMask =
+    let private virtualKey = 0xE8
+    /// A recorder may see this unused virtual key in a window message or in an older saved chord.
+    let isMaskKey code = (code &&& 0xFF)=virtualKey
+    let marker = 0x57544D
+    let inputs() =
+        [| for flags in [0; SendInputConstants.KEYEVENTF_KEYUP] do
+            let mutable keyboard = KEYBDINPUT()
+            keyboard.wVk <- int16 virtualKey
+            keyboard.dwFlags <- flags
+            keyboard.dwExtraInfo <- IntPtr(marker)
+            let mutable union = MOUSEKEYBDHARDWAREINPUT()
+            union.ki <- keyboard
+            let mutable input = INPUT()
+            input.``type`` <- 1
+            input.mkhi <- union
+            yield input |]
+    let send() =
+        let events = inputs()
+        WinUserApi.SendInput(events.Length, events, Marshal.SizeOf(typeof<INPUT>)) |> ignore
+
 /// What WindowTabs holds that the process's own counters do not tell apart, for the Support
 /// page's resources: event hooks, and the pictures kept for covered tabs.
+module WindowActivationTrace =
+    let reported = Event<IntPtr * IntPtr * IntPtr * bool * bool * bool * bool>()
+
 module ResourceCounters =
     let mutable private hooks = 0
     /// Hooks heard from every app on the desktop, not one process.
@@ -23,6 +48,19 @@ module ResourceCounters =
     let hookCount() = Threading.Volatile.Read(&hooks)
     let globalHookCount() = Threading.Volatile.Read(&globalHooks)
     let captureByteCount() = Threading.Interlocked.Read(&captureBytes)
+
+/// Tracks windows temporarily parked off-screen by Window.hideOffScreen so discovery
+/// does not evict them from their groups while a move or tab drag is in flight.
+module OffScreenHiding =
+    let private locations = Collections.Concurrent.ConcurrentDictionary<IntPtr, Pt>()
+    let mark hwnd (pt:Pt) = locations.[hwnd] <- pt
+    let isHidden hwnd (location:Pt) =
+        match locations.TryGetValue(hwnd) with
+        | true, saved when saved = location -> true
+        | true, _ ->
+            locations.TryRemove(hwnd) |> ignore
+            false
+        | _ -> false
 
 module FullScreenWindow =
     /// The window covers its whole monitor, as one in full screen does; by the same rule as the
@@ -58,7 +96,7 @@ type MouseButton =
 
 type MouseEvent =
     | MouseMove of Pt
-    | MouseClick of (Pt * MouseButton * MouseAction)
+    | MouseClick of (Pt * MouseButton * MouseAction * Keys)
     | MouseLeave
 
 type OSMouse = {
@@ -80,6 +118,7 @@ type WinEvent =
     | EVENT_SYSTEM_MOVESIZEEND = 0x000B
     | EVENT_SYSTEM_SWITCHSTART = 0x0014
     | EVENT_SYSTEM_SWITCHEND = 0x0015
+    | EVENT_SYSTEM_DESKTOPSWITCH = 0x0020
     | EVENT_OBJECT_CREATE = 0x8000
     | EVENT_OBJECT_DESTROY = 0x8001
     | EVENT_OBJECT_SHOW = 0x8002
@@ -91,6 +130,15 @@ type WinEvent =
     | EVENT_OBJECT_UNCLOAKED = 0x8018
     | EVENT_SYSTEM_MINIMIZESTART = 0x0016
     | EVENT_SYSTEM_MINIMIZEEND = 0x0017
+
+module WinEventRanges =
+    /// SetWinEventHook includes both endpoints. Never bridge a gap and subscribe to extra events.
+    let ofEvents (events:WinEvent list) =
+        let extend ranges event =
+            match ranges with
+            | (first,last)::rest when int event = int last + 1 -> (first,event)::rest
+            | _ -> (event,event)::ranges
+        events |> List.distinct |> List.sort |> List.fold extend [] |> List.rev
 
 type ShellEvent =
     | HSHELL_WINDOWCREATED = 1
@@ -111,8 +159,6 @@ type IWindow =
     abstract member hwnd : IntPtr
 
 type OS()= 
-    let Cell = CellScope()
-
     member this.getTaskbar() = if this.isWin7OrHigher then Some(ShellApi.GetTaskbar()) else None
     
     member this.isWin7OrHigher =
@@ -176,7 +222,8 @@ type OS()=
         }
 
 
-    member this.windowFromHwnd = Cell.cacheThis this <| fun(hwnd) -> Window(hwnd, this)
+    /// HWNDs are reused. Keep process information only for the lifetime of a lookup.
+    member this.windowFromHwnd(hwnd) = Window(hwnd, this)
 
     member this.registerShellHooks proc : IDisposable =
         let shellHookMsg = WinUserApi.RegisterWindowMessage("SHELLHOOK")
@@ -296,16 +343,6 @@ type OS()=
                     with _ -> ()
         }
 
-    member this.dosDevices = 
-        let driveLetters = List2([0..25]).map(fun i -> char(int('A') + i))
-        driveLetters.choose <| fun driveLetter ->
-            let pathLength = 512
-            let path = StringBuilder(pathLength)
-            if WinBaseApi.QueryDosDevice(driveLetter.ToString() + ":", path, pathLength) then
-                Some(path.ToString(), driveLetter)
-            else
-                None
-
     member this.setSingleWinEvent (event:WinEvent) proc =
         let proc hWinEventHook _ hwnd idObject idChild dwEventThread dwmsEventTime =
             proc(hwnd)
@@ -320,7 +357,7 @@ type OS()=
 
 and
     Window(hwnd:nativeint, os:OS) =
-    let Cell = CellScope()
+    let mutable cachedPid : Pid option = None
 
     member this.hwnd = hwnd
     
@@ -328,7 +365,13 @@ and
 
     override this.ToString() = this.hwnd.ToString()
 
-    member this.pid = Cell.cacheProp this <| fun() -> Pid(Win32Helper.GetWindowProcessId(hwnd))
+    member this.pid =
+        match cachedPid with
+        | Some value -> value
+        | None ->
+            let value = Pid(Win32Helper.GetWindowProcessId(hwnd))
+            cachedPid <- Some value
+            value
 
     member this.tid = Win32Helper.GetWindowThreadId(hwnd)
 
@@ -457,31 +500,41 @@ and
         WinUserApi.SetWindowPlacement(hwnd, ref wpStruct) |> ignore
 
     member this.setForeground(force) =
+        let before = WinUserApi.GetForegroundWindow()
+        let activate() =
+            let alt = Win32Helper.IsKeyPressed(VirtualKeyCodes.VK_MENU)
+            let tab = Win32Helper.IsKeyPressed(VirtualKeyCodes.VK_TAB)
+            let accepted = WinUserApi.SetForegroundWindow(hwnd)
+            WindowActivationTrace.reported.Trigger(hwnd,before,WinUserApi.GetForegroundWindow(),accepted,force,alt,tab)
         if force then
             let foregroundWindow = WinUserApi.GetForegroundWindow()
             let foregroundTID = Win32Helper.GetWindowThreadId(foregroundWindow)
             let targetTID = Win32Helper.GetWindowThreadId(hwnd)
             if foregroundTID = targetTID then
-                WinUserApi.SetForegroundWindow(hwnd).ignore
+                activate()
             else
                 //this is the most reliable way to ensure we can set foreground, case #729
                 //does not matter what key code we send
-                WinUserApi.keybd_event(0x3A, 0, 0, 0)              
-                WinUserApi.keybd_event(0x3A, 0, SendInputConstants.KEYEVENTF_KEYUP, 0)
-                WinUserApi.SetForegroundWindow(hwnd).ignore
+                WinUserApi.keybd_event(0x3A, 0, 0, AltMenuMask.marker)
+                WinUserApi.keybd_event(0x3A, 0, SendInputConstants.KEYEVENTF_KEYUP, AltMenuMask.marker)
+                activate()
         else
-            WinUserApi.SetForegroundWindow(hwnd).ignore
+            activate()
 
     member this.minimize() = WinUserApi.ShowWindow(hwnd, ShowWindowCommands.SW_MINIMIZE).ignore
     
-    member this.restore() = 
-        WinUserApi.ShowWindow(hwnd, ShowWindowCommands.SW_RESTORE).ignore
+    member this.restore() =
+        WinUserApi.ShowWindow(hwnd, ShowWindowCommands.SW_RESTORE) |> ignore
+        // ShowWindow reports prior visibility. An elevated window may still be minimized
+        // but accept the same Restore command as its system menu.
+        if this.isMinimized then
+            WinUserApi.PostMessage(hwnd, WindowMessages.WM_SYSCOMMAND, IntPtr(SystemMenuCommandValues.SC_RESTORE), IntPtr.Zero) |> ignore
 
     member this.close() = WinUserApi.PostMessage(hwnd, WindowMessages.WM_SYSCOMMAND, IntPtr(SystemMenuCommandValues.SC_CLOSE), IntPtr.Zero).ignore
 
     member this.setForegroundOrRestore(force) =
         if this.isMinimized then
-            WinUserApi.ShowWindow(this.hwnd, ShowWindowCommands.SW_RESTORE).ignore
+            this.restore()
         else 
             this.setForeground(force)
     
@@ -677,12 +730,23 @@ and
         if this.isConsoleWindow then ConsoleHost.ProcessId(this.pid.pid),0
         else this.pid.pid, this.tid
 
+    member internal this.setWinEventHooksFrom (pid,tid) events handler =
+        let receive _ event target _ _ _ _ =
+            if target=hwnd then handler (enum<WinEvent> event)
+        let hooks = new LifetimeScope(ignore)
+        try
+            for first,last in WinEventRanges.ofEvents events do
+                hooks.Own(os.setWinEventHook(first,last,receive,pid,tid)) |> ignore
+            hooks :> IDisposable
+        with _ ->
+            (hooks :> IDisposable).Dispose()
+            reraise()
+
+    member this.setWinEventHooks events handler =
+        this.setWinEventHooksFrom this.eventSource events handler
+
     member this.setWinEventHook (event:WinEvent) handler =
-        let winEventProc hWinEventHook event _hwnd idObject idChild dwEventThread dwmsEventTime =
-            if hwnd = _hwnd then
-                handler()
-        let pid,tid = this.eventSource
-        os.setWinEventHook(event, event, winEventProc, pid, tid)
+        this.setWinEventHooks [event] (fun _ -> handler())
 
     member this.trackMouseLeave() =
         let mutable tme = TRACKMOUSEEVENT()
@@ -691,26 +755,30 @@ and
         tme.hwndTrack <- hwnd
         WinUserApi.TrackMouseEvent(ref tme) |> ignore
 
-    member this.hideOffScreen (size:Sz option) =
-        let corners = Mon.all.map <| fun monitor -> monitor.workRect.BR.sub(monitor.workRect.location)
-        let corner = corners.fold (Pt()) <| fun maxCorner corner ->
-            if maxCorner.x < corner.x then maxCorner else corner
+    static member offScreenPoint(monitors:List<Rect>) =
+        match monitors with
+        | [] -> Pt(10000, 10000)
+        | _ ->
+            let right = monitors |> List.map(fun r -> r.right) |> List.max
+            let bottom = monitors |> List.map(fun r -> r.bottom) |> List.max
+            Pt(right + 100, bottom + 100)
 
-        let corner = corners.fold corner <| fun maxCorner corner ->
-            if  maxCorner.x = corner.x && 
-                maxCorner.y < corner.y then
-                maxCorner
-            else
-                corner
-        let corner = Pt(corner.x-1, corner.y-1)
-        this.setPlacement({
-            this.placement with
-                showCmd = ShowWindowCommands.SW_SHOWNOACTIVATE
-                rcNormalPosition = Rect(
-                    corner,
-                    if size.IsSome then size.Value else this.placement.rcNormalPosition.size
-                )
-        }) 
+    /// Moves the window outside every display with SetWindowPos; SetWindowPlacement
+    /// clamps off-screen coordinates back onto a monitor.
+    member this.hideOffScreen (size:Sz option) =
+        if this.isMinimized then
+            this.showWindow(ShowWindowCommands.SW_SHOWNOACTIVATE)
+        let corner = Window.offScreenPoint (Mon.all.list |> List.map(fun monitor -> monitor.displayRect))
+        OffScreenHiding.mark hwnd corner
+        let flags =
+            SetWindowPosFlags.SWP_NOACTIVATE ||| SetWindowPosFlags.SWP_NOZORDER ||| SetWindowPosFlags.SWP_NOOWNERZORDER
+        match size with
+        | Some sz ->
+            WinUserApi.SetWindowPos(hwnd, IntPtr.Zero, corner.x, corner.y, sz.width, sz.height, flags) |> ignore
+        | None ->
+            WinUserApi.SetWindowPos(hwnd, IntPtr.Zero, corner.x, corner.y, 0, 0, flags ||| SetWindowPosFlags.SWP_NOSIZE) |> ignore
+        if this.mon.IsNone then
+            OffScreenHiding.mark hwnd this.bounds.location
 
     override this.Equals(yobj) =
         match yobj with
@@ -731,28 +799,20 @@ and Pid(pid:int) =
     
     member this.isCurrentProcess = this.pid = os.pid
 
-    member this.canQueryProcess = Cell.cacheProp this <| fun() ->
-        let hProcess = WinBaseApi.OpenProcess(ProcessAccessRights.PROCESS_QUERY_INFORMATION, false, this.pid)
-        let result = hProcess <> IntPtr.Zero
-        WinBaseApi.CloseHandle(hProcess) |> ignore
-        result
-
-    member private this.processKernelPath = 
-        let hProcess = WinBaseApi.OpenProcess(ProcessAccessRights.PROCESS_QUERY_INFORMATION, false, this.pid)
-        let size = 1024
-        let sb = StringBuilder(size)
-        Psapi.GetProcessImageFileName(hProcess, sb, size) |> ignore
-        let processPath = sb.ToString()
-        WinBaseApi.CloseHandle(hProcess) |> ignore
-        processPath
-
+    /// Reading an elevated app's name needs less access than reading its command line.
     member this.processPath = Cell.cacheProp this <| fun() ->
-        let path = os.dosDevices.tryPick <| fun (device, drive) ->
-            if this.processKernelPath.StartsWith(device) then
-                Some(this.processKernelPath.Replace(device, drive.ToString() + ":"))
-            else
-                None
-        path.def(this.processKernelPath)
+        let handle = WinBaseApi.OpenProcess(ProcessAccessRights.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+        if handle=IntPtr.Zero then "" else
+        try
+            let read (capacity:int) =
+                let mutable size = capacity
+                let buffer = StringBuilder(size)
+                if WinBaseApi.QueryFullProcessImageName(handle,0,buffer,&size) then buffer.ToString() else ""
+            let path = read 512
+            if path="" && Marshal.GetLastWin32Error()=122 then read 32768 else path
+        finally WinBaseApi.CloseHandle(handle) |> ignore
+
+    member this.canQueryProcess = not(String.IsNullOrWhiteSpace this.processPath)
 
     member this.exeName = Path.GetFileName(this.processPath).ToLower()
 
@@ -785,3 +845,125 @@ module WindowExtensions =
         member this.loword = WinDefApi.LOWORD(this)
         member this.size = Sz(this.hiword.int32, this.loword.int32)
         member this.location = Pt(this.loword.int32, this.hiword.int32)
+
+/// The marker distinguishes our topmost windows during discovery and survives an interrupted session.
+module GroupTopmost =
+    let private key = "WindowTabs.GroupTopmost.v1"
+    let marked hwnd = WinUserApi.GetProp(hwnd,key)<>IntPtr.Zero
+    let private remember (window:Window) =
+        marked window.hwnd || WinUserApi.SetProp(window.hwnd,key,IntPtr(if window.isTopMost then 2 else 1))
+    /// Raising an owner can also raise another member before its turn.
+    let pinAll windows =
+        let remembered = List.filter remember windows
+        for window in remembered do window.makeTopMost()
+    let release (window:Window) =
+        match WinUserApi.GetProp(window.hwnd,key).ToInt32() with
+        | 1 ->
+            window.makeNotTopMost()
+            if not window.isTopMost then WinUserApi.RemoveProp(window.hwnd,key) |> ignore
+        | 2 ->
+            if not window.isTopMost then window.makeTopMost()
+            if window.isTopMost then WinUserApi.RemoveProp(window.hwnd,key) |> ignore
+        | _ -> ()
+
+/// Remember which windows the drag hid so a replacement instance can show them again.
+module BatchDragWindows =
+    let private key = "WindowTabs.HiddenForDrag.v1"
+    let isHidden hwnd = WinUserApi.GetProp(hwnd,key)<>IntPtr.Zero
+    let private visibility hwnd flag =
+        WinUserApi.SetWindowPos(hwnd,IntPtr.Zero,0,0,0,0,flag ||| SetWindowPosFlags.SWP_NOACTIVATE |||
+            SetWindowPosFlags.SWP_NOMOVE ||| SetWindowPosFlags.SWP_NOSIZE ||| SetWindowPosFlags.SWP_NOZORDER |||
+            SetWindowPosFlags.SWP_NOOWNERZORDER ||| SetWindowPosFlags.SWP_ASYNCWINDOWPOS)
+    let restore hwnd =
+        if WinUserApi.GetProp(hwnd,key)<>IntPtr.Zero && visibility hwnd SetWindowPosFlags.SWP_SHOWWINDOW then
+            WinUserApi.RemoveProp(hwnd,key) |> ignore
+    let hide hwnd =
+        if WinUserApi.IsWindowVisible hwnd && not(WinUserApi.IsIconic hwnd) && WinUserApi.SetProp(hwnd,key,IntPtr(1)) then
+            if not(visibility hwnd SetWindowPosFlags.SWP_HIDEWINDOW) then WinUserApi.RemoveProp(hwnd,key) |> ignore
+
+/// Store the return point on the foreign window so a replacement instance can recover it.
+module IndependentWindowParking =
+    let private xKey = "WindowTabs.ParkedX.v1"
+    let private yKey = "WindowTabs.ParkedY.v1"
+    let private restoredXKey = "WindowTabs.RestoredX.v1"
+    let private encode value = nativeint (value * 2 + 1)
+    let private decode (value:IntPtr) = (int value - 1) / 2
+    let parked hwnd = WinUserApi.GetProp(hwnd,xKey)<>IntPtr.Zero
+    let fixedSize (window:Window) =
+        window.hasStyle WindowsStyles.WS_MINIMIZEBOX &&
+        not (window.hasStyle WindowsStyles.WS_MAXIMIZEBOX || window.hasStyle WindowsStyles.WS_THICKFRAME)
+    let move hwnd (point:Pt) =
+        WinUserApi.SetWindowPos(hwnd,IntPtr.Zero,point.x,point.y,0,0,
+            SetWindowPosFlags.SWP_NOSIZE ||| SetWindowPosFlags.SWP_NOZORDER ||| SetWindowPosFlags.SWP_NOACTIVATE ||| SetWindowPosFlags.SWP_ASYNCWINDOWPOS)
+    let private readPoint hwnd xKey =
+        let x,y = WinUserApi.GetProp(hwnd,xKey),WinUserApi.GetProp(hwnd,yKey)
+        if x<>IntPtr.Zero && y<>IntPtr.Zero then Some(Pt(decode x,decode y)) else None
+    let private savedPoint hwnd = readPoint hwnd xKey
+    let locationBeforeDrag (window:Window) =
+        match savedPoint window.hwnd with
+        | Some point -> point
+        | None when window.mon.IsNone -> readPoint window.hwnd restoredXKey |> Option.defaultValue window.bounds.location
+        | None -> window.bounds.location
+    let private parkingX() =
+        let right = Mon.all.list |> List.maxBy(fun monitor -> monitor.displayRect.right)
+        right.displayRect.right+32
+    /// An app can leave one pixel on screen when parked. Recover that saved point too,
+    /// while leaving a deliberately overhanging window with a reachable title bar alone.
+    let private reachablePoint hwnd (point:Pt) =
+        let size = Win32Helper.GetWindowRectangle(hwnd).Size
+        let title = Rectangle(point.x,point.y,max 1 size.Width,max 1 (min size.Height (Dpi.scale 32)))
+        let area = Screen.FromRectangle(title).WorkingArea
+        let overlap = Rectangle.Intersect(area,title)
+        if overlap.Width>=min title.Width (Dpi.scale 48) && overlap.Height>=min title.Height (Dpi.scale 12) then point
+        else Pt(area.Left + max 0 ((area.Width-size.Width)/2),area.Top + max 0 ((area.Height-size.Height)/2))
+    let restoreAt hwnd point =
+        if move hwnd point then
+            // A posted move can succeed before the app has returned to the monitor.
+            // Keep its destination even after it stops counting as a parked tab.
+            if WinUserApi.SetProp(hwnd,restoredXKey,encode point.x) && WinUserApi.SetProp(hwnd,yKey,encode point.y) then
+                WinUserApi.RemoveProp(hwnd,xKey) |> ignore
+    let restore hwnd =
+        savedPoint hwnd |> Option.iter (reachablePoint hwnd >> restoreAt hwnd)
+    /// Older copies could leave a grouped window at our parking column with neither coordinate.
+    let recoverUnmarked (window:Window) =
+        if window.isVisible && not window.isMinimized && window.mon.IsNone && window.bounds.x=parkingX() then
+            let point = readPoint window.hwnd restoredXKey |> Option.defaultWith(fun () -> window.bounds.location)
+            restoreAt window.hwnd (reachablePoint window.hwnd point)
+    let returnPoint stripAbove (front:Window) (window:Window) =
+        // Restoring a parked tab posts its move to the app. Its off-screen frame must
+        // not become the return point for the next tab while that move is pending.
+        if front.mon.IsNone then
+            if parked window.hwnd || window.mon.IsNone then None else Some window.bounds.location
+        elif not front.isMaximized then Some front.bounds.location
+        elif parked window.hwnd then None
+        else
+            // A maximized frame extends past the monitor. Keep the tab at its last normal
+            // position on this monitor, with enough space for the strip above its title.
+            let area = (Screen.FromHandle(front.hwnd).WorkingArea).Rect
+            let bounds = window.bounds
+            let clamp low high value = max low (min high value)
+            let top = area.top + stripAbove - (window.visibleBounds.top - bounds.top)
+            // A tall restored window can deliberately extend below its monitor. Fitting
+            // its bottom edge as well would pull its title and tabs back to the top.
+            let bottom = if window.mon=front.mon then area.bottom - max 1 (Dpi.scale 32)
+                         else area.bottom-bounds.height
+            Some(Pt(clamp area.left (area.right-bounds.width) bounds.x,
+                    clamp top bottom bounds.y))
+    let park (window:Window) (anchor:Pt) =
+        let hwnd = window.hwnd
+        // A maximized tab must return to its own monitor, with its OS restore rectangle intact.
+        let anchor =
+            if window.isMaximized && parked hwnd then
+                Pt(decode (WinUserApi.GetProp(hwnd,xKey)),decode (WinUserApi.GetProp(hwnd,yKey)))
+            elif window.isMaximized then window.bounds.location
+            else anchor
+        if not window.isMinimized &&
+           WinUserApi.SetProp(hwnd,yKey,encode anchor.y) && WinUserApi.SetProp(hwnd,xKey,encode anchor.x) then
+            let point = Pt(parkingX(),anchor.y)
+            if window.bounds.location<>point then move hwnd point |> ignore
+
+    /// The return point belongs to this window, including while another tab is dragged.
+    let parkInPlace (window:Window) =
+        if window.mon.IsSome then
+            let point = savedPoint window.hwnd |> Option.defaultWith(fun () -> window.bounds.location)
+            park window (if window.isMaximized then point else reachablePoint window.hwnd point)

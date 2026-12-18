@@ -13,6 +13,29 @@ namespace Bemo
     /// </summary>
     public static class AppIcons
     {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct StockIconInfo
+        {
+            public uint Size;
+            public IntPtr Icon;
+            public int SystemIndex, ResourceIndex;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Path;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHGetStockIconInfo(uint id, uint flags, ref StockIconInfo info);
+
+        // The caller owns the copy; release the native shell handle immediately.
+        public static Icon GetStockIcon(uint id)
+        {
+            var info = new StockIconInfo { Size = (uint)Marshal.SizeOf(typeof(StockIconInfo)) };
+            try
+            {
+                if (SHGetStockIconInfo(id, 0x100, ref info) < 0 || info.Icon == IntPtr.Zero) return null;
+                return (Icon)Icon.FromHandle(info.Icon).Clone();
+            }
+            finally { if (info.Icon != IntPtr.Zero) WinUserApi.DestroyIcon(info.Icon); }
+        }
+
         private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -36,6 +59,23 @@ namespace Bemo
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         private static extern void SHCreateItemFromParsingName(string path, IntPtr bindContext, ref Guid riid,
             [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory factory);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        private static extern void SHCreateItemFromParsingName(string path, IntPtr bindContext, ref Guid riid,
+            out IShellItem item);
+
+        public static string GetAppDisplayName(string appId)
+        {
+            if (string.IsNullOrWhiteSpace(appId)) return null;
+            var iid = typeof(IShellItem).GUID;
+            IShellItem item = null;
+            try
+            {
+                SHCreateItemFromParsingName(@"shell:AppsFolder\" + appId, IntPtr.Zero, ref iid, out item);
+                return item.GetDisplayName(0); // SIGDN_NORMALDISPLAY
+            }
+            catch (Exception) { return null; }
+            finally { if (item != null) Marshal.ReleaseComObject(item); }
+        }
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr handle);
         [DllImport("user32.dll")]
@@ -141,7 +181,7 @@ namespace Bemo
             return text.ToString();
         }
 
-        private static string AppIdOfWindowProcess(IntPtr hwnd)
+        public static string AppIdOfWindowProcess(IntPtr hwnd)
         {
             uint pid;
             GetWindowThreadProcessId(hwnd, out pid);
@@ -157,12 +197,7 @@ namespace Bemo
             finally { CloseHandle(process); }
         }
 
-        /// <summary>
-        /// The package app ID behind an ApplicationFrameWindow: from its CoreWindow child, or,
-        /// when the app is suspended or minimized and the CoreWindow is detached, from the
-        /// top-level CoreWindow with the same title.
-        /// </summary>
-        public static string GetHostedAppId(IntPtr frame)
+        private static IntPtr HostedCoreWindow(IntPtr frame)
         {
             IntPtr core = IntPtr.Zero;
             EnumChildWindows(frame, (hwnd, _) =>
@@ -170,6 +205,33 @@ namespace Bemo
                 if (ClassOf(hwnd) == "Windows.UI.Core.CoreWindow") { core = hwnd; return false; }
                 return true;
             }, IntPtr.Zero);
+            return core;
+        }
+
+        // A same-title window can supply an icon, but cannot prove process ownership.
+        public static int GetHostedProcessId(IntPtr frame)
+        {
+            IntPtr core = HostedCoreWindow(frame);
+            return core == IntPtr.Zero ? 0 : Win32Helper.GetWindowProcessId(core);
+        }
+
+        /// <summary>
+        /// Only the frame's own child establishes its identity for capture and launch.
+        /// </summary>
+        public static string GetHostedAppId(IntPtr frame)
+        {
+            IntPtr core = HostedCoreWindow(frame);
+            return core == IntPtr.Zero ? null : AppIdOfWindowProcess(core);
+        }
+
+        /// <summary>
+        /// The package app ID for display only: from its CoreWindow child, or,
+        /// when the app is suspended or minimized and the CoreWindow is detached, from the
+        /// top-level CoreWindow with the same title.
+        /// </summary>
+        public static string GetHostedIconAppId(IntPtr frame)
+        {
+            IntPtr core = HostedCoreWindow(frame);
             if (core == IntPtr.Zero)
             {
                 string title = TextOf(frame);
@@ -203,18 +265,25 @@ namespace Bemo
         private static Bitmap GetShellIcon(string parsingName, int size)
         {
             IntPtr handle = IntPtr.Zero;
+            IShellItemImageFactory factory = null;
             try
             {
                 var iid = typeof(IShellItemImageFactory).GUID;
-                IShellItemImageFactory factory;
                 SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out factory);
                 if (factory.GetImage(new SIZE { cx = size, cy = size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, out handle) != 0)
                     return null;
                 return FromDibSection(handle);
             }
+            // Shell maps a stale package path or removed app to a managed exception.
+            catch (System.IO.IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
             catch (COMException) { return null; }
             catch (ArgumentException) { return null; }
-            finally { if (handle != IntPtr.Zero) DeleteObject(handle); }
+            finally
+            {
+                if (handle != IntPtr.Zero) DeleteObject(handle);
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
         }
 
         private static readonly System.Collections.Generic.Dictionary<string, Icon> packagedIcons =
@@ -227,7 +296,7 @@ namespace Bemo
         /// </summary>
         public static Icon GetPackagedWindowIcon(IntPtr frame, int size)
         {
-            string appId = GetHostedAppId(frame);
+            string appId = GetHostedIconAppId(frame);
             if (string.IsNullOrEmpty(appId)) return null;
             string key = appId + "|" + size;
             lock (packagedIcons)

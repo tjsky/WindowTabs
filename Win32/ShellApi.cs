@@ -330,6 +330,51 @@ namespace Bemo
 
 	public sealed class ShellApi
 	{
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+        private static extern int AssocQueryString(uint flags, uint kind, string association, string verb, StringBuilder value, ref uint length);
+
+        public static string AssociatedExecutable(string extension)
+        {
+            uint length = 32768;
+            var path = new StringBuilder((int)length);
+            const uint ASSOCSTR_EXECUTABLE = 2;
+            return AssocQueryString(0, ASSOCSTR_EXECUTABLE, extension, null, path, ref length) == 0 ? path.ToString() : null;
+        }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellLinkW
+        {
+            [PreserveSig]
+            int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+        }
+
+        public static string ResolveShortcut(string shortcutPath)
+        {
+            if (string.IsNullOrEmpty(shortcutPath) ||
+                !shortcutPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                !System.IO.File.Exists(shortcutPath))
+                return null;
+            object link = null;
+            try
+            {
+                var type = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"));
+                link = Activator.CreateInstance(type);
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(shortcutPath, 0);
+                var target = new StringBuilder(32768);
+                int hr = ((IShellLinkW)link).GetPath(target, target.Capacity, IntPtr.Zero, 0);
+                return hr == 0 && target.Length > 0 ? target.ToString() : null;
+            }
+            catch (Exception e) when (e is COMException || e is System.IO.IOException ||
+                e is UnauthorizedAccessException || e is InvalidCastException)
+            {
+                return null;
+            }
+            finally
+            {
+                if (link != null) Marshal.ReleaseComObject(link);
+            }
+        }
+
         public const uint SHGFI_ICON = 0x100;
         public const uint SHGFI_LARGEICON = 0x0; // 'Large icon
         public const uint SHGFI_SMALLICON = 0x1; // 'Small icon
@@ -439,13 +484,13 @@ namespace Bemo
         [PreserveSig]
         void SetProgressState(IntPtr hwnd, int tbpFlags);
         [PreserveSig]
-        void RegisterTab(IntPtr hwndTab, IntPtr hwndMDI);
+        int RegisterTab(IntPtr hwndTab, IntPtr hwndMDI);
         [PreserveSig]
-        void UnregisterTab(IntPtr hwndTab);
+        int UnregisterTab(IntPtr hwndTab);
         [PreserveSig]
-        void SetTabOrder(IntPtr hwndTab, IntPtr hwndInsertBefore);
+        int SetTabOrder(IntPtr hwndTab, IntPtr hwndInsertBefore);
         [PreserveSig]
-        void SetTabActive(IntPtr hwndTab, IntPtr hwndMDI, int dwReserved);
+        int SetTabActive(IntPtr hwndTab, IntPtr hwndMDI, int dwReserved);
         [PreserveSig]
         int ThumbBarAddButtons(
             IntPtr hwnd,

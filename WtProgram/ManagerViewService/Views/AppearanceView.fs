@@ -56,14 +56,19 @@ type TabPreview() as this =
         this.ResizeRedraw <- true
     member val Position = TabDockTop with get,set
     member val ColumnWidth = 220 with get,set
+    member val ReserveAddButton = false with get,set
+    /// Tabs in a row over or under the window, not in a column beside it.
+    member this.IsRow = this.Position=TabDockTop || this.Position=TabDockBottom
     member this.TabBounds(tabHeight:int) =
         let inset = Dpi.scale 16
         let width = max 1 (this.ClientSize.Width-inset*2)
-        if this.Position=TabDockTop then Rectangle(inset,Dpi.scale 14,width,tabHeight+2)
-        else
+        match this.Position with
+        | TabDockTop -> Rectangle(inset,Dpi.scale 14,width,tabHeight+2)
+        | TabDockBottom -> Rectangle(inset,this.ClientSize.Height-Dpi.scale 14-(tabHeight+2),width,tabHeight+2)
+        | TabDockLeft | TabDockRight ->
             let column = min (Dpi.scale this.ColumnWidth) (max 1 (width-Dpi.scale 64))
             let x = if this.Position=TabDockLeft then inset else inset+width-column
-            Rectangle(x,Dpi.scale 14,column,3*(max (Dpi.scale 32) tabHeight+Dpi.scale 4)+Dpi.scale 4)
+            Rectangle(x,Dpi.scale 14,column,TabMetrics.columnHeight (if this.ReserveAddButton then 4 else 3) tabHeight)
 
 type AppearanceView(?settings:ISettings) =
     let settings = defaultArg settings Services.settings
@@ -80,28 +85,33 @@ type AppearanceView(?settings:ISettings) =
     // The light or dark look being edited, by the same rules the command palette edits colours.
     let customForProfile s = PaletteEditing.customForProfile editingDark s
     let activePalette s = PaletteEditing.activePalette editingDark s
-    let setActive palette s = PaletteEditing.setActive editingDark palette s
-    let values p = PaletteEditing.values p
-    let original index = PaletteEditing.original editingDark index
-    let editKey index = PaletteEditing.editKey editingDark index
     let presetPalette s index = PaletteEditing.presetPalette editingDark s index
-    let setPreset key s = PaletteEditing.setPreset editingDark key s
     let selection s = PaletteEditing.selection editingDark s
     let editPalette change = update(PaletteEditing.edit editingDark change)
-    let choosePreset index = update(fun s -> s |> setActive (presetPalette s index) |> setPreset ThemePresets.keys.[index])
-    let chooseCustom() = update(fun s -> s |> setActive (customForProfile s) |> setPreset ThemePresets.customKey)
-    /// The chosen preset's own colours again; from Custom, the Default preset.
-    let resetColors() =
-        update(fun s ->
-            let index = selection s |> Option.defaultValue 0
-            {(setActive (original index) s) with presetEdits=PaletteEditing.withoutEdit editingDark index s.presetEdits} |> setPreset ThemePresets.keys.[index])
+    let choosePreset index = update(PaletteEditing.choosePreset editingDark index)
+    let chooseCustom() = update(PaletteEditing.chooseCustom editingDark)
+    let resetColors() = update(PaletteEditing.resetColors editingDark)
     let preview = new TabPreview(Name="tab-preview",Height=Dpi.scale 145,Margin=Padding(0,Dpi.scale 4,0,0),
                                  AccessibleName=tr Strings.Appearance.explorerPreview)
     /// Where the preview draws its tabs: all that a colour edit changes.
+    let mutable previewHovered = false
+    let mutable previewButton = Rectangle.Empty
     let previewTabs() =
         preview.TabBounds(ThemeService.currentAppearance().scaled.tabHeight)
     /// What the rest of the preview is drawn from besides its size, so it is redrawn only when one changes.
     let mutable previewFrame = None
+    let mutable showGroupBorders = false
+    let mutable borderStyle = GroupBorderStyle.Default
+    let mutable borderRow : SettingsRow option = None
+    let borderSummary (style:GroupBorderStyle) =
+        let color =
+            match style.color with
+            | None -> tr Strings.TabMenu.borderAuto
+            | Some(PaletteColor i) -> tr Strings.Settings.tabColorNames.[i]
+            | Some c -> Theme.formatTabColor c
+        let radius = if style.radius<0 then tr Strings.TabMenu.borderAutoRadius else tr (Strings.TabMenu.borderRadiusSummary style.radius)
+        if style.width=0 then tr Strings.TabMenu.borderOff
+        else String.concat " · " [sprintf "%s %d" (tr Strings.TabMenu.borderThickness) style.width;tr (Strings.TabMenu.borderPercent style.opacity);radius;color]
     // The palette alone offers some, such as the colour of a tab asking for attention.
     let colors =
         PaletteEditing.colorFields
@@ -158,15 +168,24 @@ type AppearanceView(?settings:ISettings) =
         refreshing <- true
         try
             editingDark <- ThemeService.currentIsDark()
-            preview.Position <- match settings.getValue("tabPosition") :?> string with "Left" -> TabDockLeft | "Right" -> TabDockRight | _ -> TabDockTop
+            preview.Position <- match settings.getValue("tabPosition") :?> string with "Left" -> TabDockLeft | "Right" -> TabDockRight | "Bottom" -> TabDockBottom | _ -> TabDockTop
+            showGroupBorders <- settings.getValue("showGroupBorders") :?> bool
+            borderStyle <- settings.getValue "groupBorderStyle" :?> GroupBorderStyle
+            borderRow |> Option.iter(fun row ->
+                row.Collapsed <- not showGroupBorders
+                let labels = row.GetControlFromPosition(0,0) :?> TableLayoutPanel
+                let summary = borderSummary borderStyle
+                labels.GetControlFromPosition(0,1).Text <- summary
+                row.GetControlFromPosition(1,0).AccessibleDescription <- summary)
             preview.ColumnWidth <- settings.getValue("tabColumnWidth") :?> int
+            let buttonMode = settings.getValue("tabAddButton") :?> string
+            preview.ReserveAddButton <- (buttonMode="Always")
             columnWidth.Value <- decimal preview.ColumnWidth
             let settings = settings.appearance
             let palette = activePalette settings
             // A preset with changed colours says so, in the list and when chosen.
-            ThemePresets.names |> Array.iteri(fun index name ->
-                let label = if settings.presetEdits.ContainsKey(editKey index) then tr (Strings.Appearance.editedPreset (tr name)) else tr name
-                preset.SetItemText(index,label))
+            ThemePresets.names |> Array.iteri(fun index _ ->
+                preset.SetItemText(index,PaletteEditing.presetLabel editingDark settings index))
             preset.ItemColors <- Array.append (Array.init ThemePresets.names.Length (fun index -> (presetPalette settings index).tabNormalBgColor))
                                               [|(customForProfile settings).tabNormalBgColor|]
                                  |> Array.map(ThemePresets.previewColor editingDark)
@@ -182,18 +201,17 @@ type AppearanceView(?settings:ISettings) =
                 editor.Minimum <- min editor.Minimum value
                 editor.Maximum <- max editor.Maximum value
                 editor.Value <- value
-            // One height for any usual tab height: the window below the tabs gives up the room.
+            // One height for any usual tab height: the window next to the tabs gives up the room.
             // Only tabs too tall to leave its toolbar visible make the panel grow.
             let tabHeight = ThemeService.currentAppearance().scaled.tabHeight
-            preview.Height <- if preview.Position=TabDockTop then max (Dpi.scale 145) (tabHeight+Dpi.scale 56+2)
-                              else max (Dpi.scale 145) ((preview.TabBounds tabHeight).Bottom+Dpi.scale 14)
+            preview.Height <- if preview.IsRow then max (Dpi.scale 145) (tabHeight+Dpi.scale 56+2)
+                              else
+                                  let hoverRoom = if buttonMode="Hover" then TabMetrics.rowStep tabHeight else 0
+                                  max (Dpi.scale 145) ((preview.TabBounds tabHeight).Bottom+hoverRoom+Dpi.scale 14)
             // A reset with nothing to undo would do nothing visible, so it is not offered.
-            resetColorsButton.Offered <-
-                match selection settings with
-                | Some index -> values palette<>values (original index)
-                | None -> true
+            resetColorsButton.Offered <- PaletteEditing.canReset editingDark settings
             resetLayoutButton.Offered <- not (Theme.isDefaultLayout geometry) || preview.ColumnWidth<>SettingsCatalog.columnWidthDefault
-            let frame = Some(SettingsColors.current(),editingDark,settings.geometry,preview.Position,preview.ColumnWidth)
+            let frame = Some(SettingsColors.current(),editingDark,settings.geometry,preview.Position,preview.ColumnWidth,showGroupBorders,borderStyle)
             if frame=previewFrame then preview.Invalidate(previewTabs())
             else
                 previewFrame <- frame
@@ -204,6 +222,12 @@ type AppearanceView(?settings:ISettings) =
         SettingsUi.section table (tr Strings.Settings.theme.caption)
         SettingsUi.add table (SettingsBindings.themeTiles())
         SettingsUi.add table preview
+        let hoverPreview hovered =
+            if previewHovered<>hovered then
+                previewHovered <- hovered
+                preview.Invalidate()
+        preview.MouseMove.Add(fun e -> hoverPreview ((previewTabs()).Contains(e.Location) || previewButton.Contains(e.Location)))
+        preview.MouseLeave.Add(fun _ -> hoverPreview false)
         preview.Paint.Add(fun e ->
             let p = SettingsColors.current()
             let dark = ThemeService.currentIsDark()
@@ -214,14 +238,17 @@ type AppearanceView(?settings:ISettings) =
             e.Graphics.FillPath(frameFill,frame)
             e.Graphics.DrawPath(border,frame)
             let appearance = ThemeService.currentAppearance().scaled
-            let appearance = if preview.Position=TabDockTop then appearance else {appearance with tabHeight=max (Dpi.scale 32) appearance.tabHeight}
+            let appearance = if preview.IsRow then appearance else {appearance with tabHeight=max (Dpi.scale 32) appearance.tabHeight}
             let tabs = previewTabs()
-            let vertical = preview.Position<>TabDockTop
+            let vertical = not preview.IsRow
             let left,top = Dpi.scale 16,Dpi.scale 14
             let width = max 1 (preview.ClientSize.Width-Dpi.scale 32)
-            let bodyTop = if vertical then top else tabs.Bottom
-            // The panel keeps one height; taller tabs leave less room for the window below them.
-            let bodyHeight = max 0 (preview.Height-bodyTop-Dpi.scale 14)
+            let bodyTop = if preview.Position=TabDockTop then tabs.Bottom else top
+            // The panel keeps one height; taller tabs leave less room for the window next to them.
+            // Over a row of tabs the window ends in the line just above it.
+            let bodyHeight =
+                if preview.Position=TabDockBottom then max 0 (tabs.Top-1-bodyTop)
+                else max 0 (preview.Height-bodyTop-Dpi.scale 14)
             let fill color (rect:Rectangle) =
                 use brush = new SolidBrush(color)
                 e.Graphics.FillRectangle(brush,rect)
@@ -257,15 +284,39 @@ type AppearanceView(?settings:ISettings) =
             let info index (caption:string) : TabDisplayInfo = {
                 textFont=(if weight="All" || (weight="Active" && index=1) then boldFont else font)
                 tint=(if settings.getValue("tabColorMode") :?> string = "Off" then None else Some((Theme.tabPalette (Theme.darkBar appearance.tabNormalBgColor)).[index])); colorStyle=settings.getValue("tabColorStyle") :?> string; numberBadge=None; bgColor=None; text=caption; icon=SystemIcons.Application
-                textBrush=SystemBrushes.MenuText; splitTrail=None; isPinned=false
+                textBrush=SystemBrushes.MenuText; splitOwner=System.IntPtr.Zero; splitTrail=None; isPinned=false
+                activeIndicator=settings.getValue("activeTabIndicator") :?> string
                 closeButton=settings.getValue("tabCloseButton") :?> string }
             let ts : TabStripSprite<int> = {
                 tabs=Map2(List2([1,info 1 (tr Strings.Settings.tabActiveBgColor.caption);2,info 2 (tr Strings.Settings.tabHighlightBgColor.caption);3,info 4 (tr Strings.Settings.tabNormalBgColor.caption)]))
                 lorder=List2([1;2;3]);zorder=List2([1;2;3]);size=Sz(tabs.Width,tabs.Height)
-                slide=None;direction=(if vertical then TabDown else TabUp);alignment=TabLeft;onlyIcons=(vertical && preview.ColumnWidth=fst SettingsCatalog.columnWidthRange);transparent=true;held=None;position=None;rowSlide=None;centerShift=0.0;blocked=[]; dock=preview.Position; scrollOffset=0
+                slide=None;direction=(if preview.Position=TabDockTop then TabUp else TabDown);alignment=TabLeft;onlyIcons=((settings.getValue("showIconsOnly") :?> bool) || (vertical && preview.ColumnWidth=fst SettingsCatalog.columnWidthRange));transparent=true;held=None;position=None;rowSlide=None;showAddButton=TabAddButton.visible (settings.getValue("tabAddButton") :?> string) previewHovered; reserveAddButton=preview.ReserveAddButton; buttonScreen=None; windowRight=None; visibleSpan=None; centerShift=0.0;blocked=[]; dock=preview.Position; scrollOffset=0; scrollExpansion=0.0f
                 appearance=appearance;hover=Some(2,TabBackground);captured=None }
             use bitmap = ts.render.bitmap
-            e.Graphics.DrawImageUnscaled(bitmap,tabs.Left,tabs.Top))
+            previewButton <-
+                match ts.buttonPlacement with
+                | Some(_,r) -> Rectangle(tabs.X+r.X,tabs.Y+r.Y,r.Width,r.Height)
+                | None -> Rectangle.Empty
+            e.Graphics.DrawImageUnscaled(bitmap,tabs.Left+ts.renderBounds.X,tabs.Top+ts.renderBounds.Y)
+            if showGroupBorders then
+                let color = GroupBorder.color dark p.accent None borderStyle.color
+                let ink = if SystemInformation.HighContrast then SystemColors.Highlight else color
+                let radius = if borderStyle.radius<0 then GroupBorder.automaticRadius SystemCorners.supported.Value false 0 else borderStyle.radius
+                let ink = Color.FromArgb(int (GroupBorder.alpha false true borderStyle.opacity),ink)
+                let body = Rectangle(left,bodyTop,width,bodyHeight+1)
+                let bar =
+                    if not borderStyle.includeTabs then Rectangle.Empty
+                    else
+                        let r = ts.outlineBounds
+                        GroupBorder.extension body (Rectangle(tabs.X+r.X,tabs.Y+r.Y,r.Width,r.Height))
+                if bar.IsEmpty then
+                    let state = e.Graphics.Save()
+                    e.Graphics.TranslateTransform(float32 left,float32 bodyTop)
+                    GroupBorder.paint e.Graphics body.Size ink borderStyle.width radius
+                    e.Graphics.Restore(state)
+                else
+                    use image = GroupBorder.renderJoined body bar ink borderStyle.width radius
+                    e.Graphics.DrawImageUnscaled(image,Rectangle.Union(body,bar).Location))
         // Beside the preview, which shows the change at once.
         let styleCard = new SettingsCard()
         SettingsUi.add table styleCard
@@ -315,21 +366,35 @@ type AppearanceView(?settings:ISettings) =
         SettingsUi.add table contrastComparison
         resetColorsButton.Click.Add(fun _ -> resetColors())
         swapColorsButton.Click.Add(fun _ ->
-            editPalette(fun palette -> {palette with tabActiveBgColor=palette.tabNormalBgColor; tabNormalBgColor=palette.tabActiveBgColor}))
+            editPalette PaletteEditing.swapActiveInactive)
         // After the colours, on a card of their own: changed less often than the style and the
         // colours. Set apart from them by the space a section heading would leave.
         let textCard = new SettingsCard(Margin=Padding(0,Dpi.scale 24,0,0))
         SettingsUi.add table textCard
+        let indicator = SettingsBindings.choiceRow textCard "active-tab-indicator"
+        indicator.SelectedIndexChanged.Add(fun _ -> preview.Invalidate())
         let textBold = SettingsBindings.choice "tab-text-bold"
         textBold.SelectedIndexChanged.Add(fun _ -> preview.Invalidate())
         SettingsUi.settingRow textCard "tab-text-bold" textBold
+        SettingsUi.sectionHeading table (tr Strings.Appearance.show) []
+        let showCard = new SettingsCard()
+        SettingsUi.add table showCard
+        SettingsBindings.toggleRow showCard "icons-only"
         let closeButton = SettingsBindings.choice "tab-close-button"
         closeButton.SelectedIndexChanged.Add(fun _ -> preview.Invalidate())
-        SettingsUi.settingRow textCard "tab-close-button" closeButton
-        // The two lists offer the same kind of choice, so they line up at one width, and the preset
-        // list in the heading above them does too.
-        let listWidth = [textBold;closeButton;preset] |> List.map(fun list -> list.Width) |> List.max
-        for list in [textBold;closeButton;preset] do list.Width <- listWidth
+        SettingsUi.settingRow showCard "tab-close-button" closeButton
+        let addButton = SettingsBindings.choiceRow showCard "tab-add-button"
+        addButton.SelectedIndexChanged.Add(fun _ -> refresh())
+        SettingsBindings.toggleRow showCard "group-borders"
+        let editBorder = SettingsUi.button (tr Strings.Common.edit)
+        let row = SettingsUi.settingRowWith showCard "group-border-style" (borderSummary borderStyle) editBorder
+        row.Padding <- Padding(Dpi.scale 24,row.Padding.Top,0,row.Padding.Bottom)
+        borderRow <- Some row
+        row.Collapsed <- not showGroupBorders
+        editBorder.Click.Add(fun _ -> BorderEditorPopup.showGlobal settings (panel.RectangleToScreen(panel.ClientRectangle)))
+        let lists = [indicator;textBold;closeButton;addButton;preset]
+        let listWidth = lists |> List.map(fun list -> list.Width) |> List.max
+        for list in lists do list.Width <- listWidth
         let opacityLow,opacityHigh = SettingsCatalog.opacityRange
         let opacity = new SettingsNumberInput(Minimum=decimal opacityLow,Maximum=decimal opacityHigh,Font=SettingsUi.bodyFont(),
                                               Value=decimal (match settings.getValue("tabOpacity") with :? int as value -> value | _ -> SettingsCatalog.opacityDefault))
@@ -363,7 +428,7 @@ type AppearanceView(?settings:ISettings) =
                     update(fun s -> {s with geometry=write (int editor.Value) s.geometry}))
         ThemeBinding.watch panel refresh
         let subscriptions =
-            ["tabPosition";"tabColumnWidth"] |> List.map(fun key ->
+            ["tabPosition";"tabColumnWidth";"showIconsOnly";"showGroupBorders";"groupBorderStyle"] |> List.map(fun key ->
                 settings.notifyValue key (fun _ ->
                     if not panel.IsDisposed && panel.IsHandleCreated then
                         try panel.BeginInvoke(Action(fun () -> if not panel.IsDisposed then refresh())) |> ignore

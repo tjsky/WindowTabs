@@ -1,12 +1,11 @@
-param([Parameter(Mandatory)][string[]]$AppDirectories, [int]$Repeat = 3,
+param([Parameter(Mandatory)][string[]]$AppDirectories, [ValidateRange(1,100)][int]$Repeat = 5,
       [ValidateSet('None','Legacy','Named')][string]$RuleMode = 'None', [switch]$TaskbarStorm)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $runner = Get-Content -LiteralPath (Join-Path $repo 'tests/Run-Tests.ps1') -Raw
 $nativeSource = [regex]::Match($runner, "Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@", [Text.RegularExpressions.RegexOptions]::Singleline).Groups[1].Value
 Add-Type -TypeDefinition $nativeSource
-$mutex = [Threading.Mutex]::new($false, 'Local\WindowTabs.NativeRegressionTests')
-if (-not $mutex.WaitOne(0)) { throw 'Another native test run is active.' }
+$mutex = & (Join-Path $repo 'tests/Enter-TestLock.ps1')
 try {
     foreach ($directory in $AppDirectories) {
         $directory = (Resolve-Path -LiteralPath $directory).Path
@@ -45,9 +44,11 @@ try {
                     if (-not $probe.WaitForExit(30000)) { $probe.Kill(); throw 'Startup probe timed out.' }
                     if ($probe.ExitCode -ne 0) { throw "Startup probe exited with $($probe.ExitCode)." }
                     $result = Get-Content -LiteralPath $stdout -Raw | ConvertFrom-Json
+                    if ($result.PSObject.Properties.Name -contains 'interactiveMs' -and ($result.interactiveMs -le 0 -or ($result.completed -and $result.readyMs -lt $result.interactiveMs))) { throw 'Invalid startup timing order.' }
+                    if ($result.completed -eq $false) { throw 'Startup did not become ready before the deadline.' }
                     if ($result.windows -ne 20) { throw 'Probe did not discover all fixture windows.' }
                     [pscustomobject]@{Build=(Split-Path $directory -Leaf);RuleMode=$RuleMode;Combine=$combine;Run=$iteration;ReadyMs=$result.readyMs;
-                        ConstructorMs=$result.constructorMs;MaxScanMs=$result.maxScanMs;Groups=$result.groups;Scans=$result.scans;
+                        InteractiveMs=$result.interactiveMs;MaxMainGapMs=$result.maxMainGapMs;ConstructorMs=$result.constructorMs;MaxScanMs=$result.maxScanMs;Groups=$result.groups;Scans=$result.scans;
                         TaskbarStormMs=$result.taskbarStormMs;TaskbarStormWindows=$result.taskbarStormWindows;VisibilityCalls=$result.visibilityCalls} |
                         ConvertTo-Json -Compress
                 } finally {

@@ -10,6 +10,11 @@ open System.Windows.Forms
 open Bemo
 
 let check condition message = if not condition then failwith message
+let toggleRow (editor:GroupEditorForm) index =
+    let r = editor.Layout.rows.[index].toggle
+    let p = Point(r.X+r.Width/2,r.Y+r.Height/2)
+    editor.MouseDown p
+    editor.MouseUp p
 let sameColor (expected:Color) (actual:Color) = expected.ToArgb()=actual.ToArgb()
 /// Checks the state it saw rather than asking again, which can catch a later change.
 let pumpUntil description predicate =
@@ -24,6 +29,12 @@ let pumpUntil description predicate =
 /// The group editor's model, its plan and the apply pipeline: the pure parts on handles that
 /// stand for windows, then the pipeline on real hidden windows through the production desktop.
 let main() =
+    check ((Strings.GroupEditor.applied 2 0 1 3).zh="移动了 2 个窗口，新建了 1 个分组，关闭了 3 个窗口")
+          "The Chinese save summary did not describe completed changes"
+    let summary = Strings.GroupEditor.applied 2 0 1 0
+    check (summary.ja="2 個のウィンドウを移動しました。1 個のグループを作成しました" &&
+           summary.ko="창 2개를 이동했습니다. 그룹 1개를 만들었습니다")
+          "The Japanese or Korean save summary lost its completed actions"
     let a,b,c,d,e,f = IntPtr 11,IntPtr 22,IntPtr 33,IntPtr 44,IntPtr 55,IntPtr 66
     let pair x y = {tree={axis=SideBySide;ratio=0.5;first=Leaf(Occupied x);second=Leaf(Occupied y)};focused=[First]}
     let occupied hwnd = Leaf(Occupied hwnd)
@@ -62,6 +73,17 @@ let main() =
     // A pane's tab moved past the other pane's carries its pane: the panes stand in their tabs'
     // order; a tab in no pane moved among them lands after them and changes nothing below.
     let g2 = GroupDraft.ofGroup (IntPtr 1) [a;b;c;d] Set.empty (Split(pair a b))
+    let multi = {g2 with others=[pair c d]}
+    check (GroupDraft.seamAfter a multi && not(GroupDraft.seamAfter b multi) && GroupDraft.seamAfter c multi) "The editor joined adjacent splits"
+    let second = GroupDraft.forWindow c multi
+    check (GroupDraft.paneWindows second=[c;d] && GroupDraft.savedOthers second=[pair a b]) "Selecting another split lost the first one"
+    let rows row = DesktopDraft.ofDesktop [row] []
+    let change = DesktopPlan.make (rows multi) (rows (GroupDraft.removeFromPane d multi))
+    check (change.groups.Head.parkedLayouts=Some [pair a b]) "Editing the second split lost the first one"
+    let withParked = {GroupDraft.ofGroup (IntPtr 1) [e;a;b;c;d] Set.empty (Split(pair c d)) with others=[pair a b]}
+    check ((GroupDraft.moveTab e 1 withParked).tabs=[a;b;e;c;d]) "Moving a tab into a parked split broke its tab contiguity"
+    let separatedParked = {GroupDraft.ofGroup (IntPtr 1) [a;c;b;d;e] Set.empty (Split(pair d e)) with others=[pair a b]}
+    check ((GroupDraft.removeFromPane d separatedParked).tabs=[a;b;c;d;e]) "Removing a pane did not restore contiguity for parked splits"
     let m = GroupDraft.moveTab a 1 g2
     check (m.tabs=[b;a;c;d] && GroupDraft.paneWindows m=[b;a] && m.focused=[Second]) (sprintf "A pane tab moved past the other did not take its pane along: %A" m)
     check ((GroupDraft.moveTab c 1 g2).tabs=[a;b;c;d] && GroupDraft.paneWindows (GroupDraft.moveTab c 1 g2)=[a;b]) (sprintf "A tab in no pane moved among the panes' tabs did not land after them, or changed the panes: %A" (GroupDraft.moveTab c 1 g2).tabs)
@@ -118,6 +140,74 @@ let main() =
     let g2 = GroupDraft.ofGroup (IntPtr 2) [d] Set.empty GroupLayout.Single
     let desk = DesktopDraft.ofDesktop [g1;g2] [e;f;a]
     check (desk.loose=[e;f] && DesktopDraft.find a desk=InGroup 0 && DesktopDraft.find e desk=Loose && DesktopDraft.find (IntPtr 99) desk=Nowhere) "The desktop draft did not place its windows"
+    let appPath h =
+        if h=a then @"C:\Tools\One.exe"
+        elif h=b || h=e then "one.EXE"
+        elif h=c || h=d then "two.exe"
+        else ""
+    let organize = DesktopDraft.groupByApp (appPath >> AppIdentity.key)
+    let organized = organize desk
+    check ((organized.groups |> List.map(fun row -> row.group,row.tabs))=[g1.group,[a;b;e];g2.group,[c;d]]
+           && organized.loose=[f] && organized.groups.Head.panes=g1.panes)
+          "Grouping by app lost a strip, a split, tab order or an unknown window"
+    check (organize organized=organized) "Grouping twice changed the draft"
+    let staged = desk |> DesktopDraft.moveToClosing e |> organize
+    check (staged.closing=[e] && staged.groups.Head.tabs=[a;b]) "Grouping reclaimed a window staged for closing"
+    let looseOnly = DesktopDraft.ofDesktop [] [a;c;e;f] |> organize
+    check ((looseOnly.groups |> List.map(fun row -> row.tabs))=[[a;e]] && looseOnly.loose=[c;f])
+          "Grouping loose windows did not leave singletons alone"
+    let reused = {organized with manual=Map.ofList [IntPtr 1,31;IntPtr 2,32]}
+    let cleared = organize reused
+    let metadata = DesktopPlan.make reused cleared
+    check (metadata.groups.IsEmpty && not(DesktopPlan.isEmpty metadata) && metadata.releaseManual=reused.manual)
+          "An unchanged app layout kept its manual groups"
+    check (DesktopPlan.isEmpty (DesktopPlan.make reused reused)) "An untouched draft cleared its manual groups"
+    check ((DesktopDraft.groupByApp (fun _ -> "") reused).manual=reused.manual) "Unknown apps lost their manual group"
+    let edited = DesktopDraft.moveToGroup f 0 None cleared |> DesktopPlan.make reused
+    check (edited.releaseManual=Map.ofList [IntPtr 2,32]) "A manual move after organizing lost its destination"
+    let byApp = DesktopPlan.make desk organized
+    check (byApp.groups.Length=2 && byApp.groups |> List.forall(fun step -> set step.joining=step.appArrivals))
+          "Save lost the origin of arrivals from other groups or loose windows"
+    let movedFirst = desk |> DesktopDraft.moveToGroup e 0 None |> organize |> DesktopPlan.make desk
+    check (movedFirst=byApp) "A manual move before Group by app still made the destination manual"
+    let splitOff = DesktopDraft.ofDesktop [g1] [] |> organize
+    check (splitOff.groups.[1].appArrivals=set [c] && looseOnly.groups.Head.appArrivals=set [a;e])
+          "A new group made by app was treated as a manual group"
+    let mixed = organized |> DesktopDraft.moveToGroup f 0 None |> DesktopPlan.make desk
+    check (mixed.groups.Head.appArrivals=set [e] && mixed.groups.Head.joining=[e;f])
+          "A later manual addition inherited the automatic grouping"
+    let selection = TabSelection()
+    let order = [a;b;c;d;e]
+    let strip = TabSelection(explicitMarks=true)
+    strip.press(order,a,false,false,a)
+    strip.single a
+    for clicked in [a;c] do
+        strip.press(order,clicked,false,true,a)
+        check (strip.items order=[clicked]) "Ctrl-click should mark only the clicked tab, including the active one"
+        strip.press(order,clicked,false,true,a)
+        check (strip.items order=[]) "A second Ctrl-click should clear the mark"
+    selection.press(order,c,false,true,a)
+    check (selection.items order=[a;c]) "Ctrl-click did not keep the active window"
+    selection.press(order,e,true,false,a)
+    check (selection.items order=[c;d;e]) "Shift-click did not extend from the anchor"
+    selection.press(order,d,false,true,a)
+    check (selection.items order=[c;e]) "Ctrl-click did not remove the clicked window"
+    check (not(selection.canDoubleClickRename(false,false))) "Releasing Ctrl before the second click allowed rename"
+    selection.press(order,c,false,false,a)
+    selection.single c
+    check (not(selection.canDoubleClickRename(false,false))) "Collapsing a multi-selection on release allowed rename"
+    selection.press(order,c,false,false,a)
+    check (selection.canDoubleClickRename(false,false) && not(selection.canDoubleClickRename(true,false)) && not(selection.canDoubleClickRename(false,true)))
+          "Only an unmodified double-click on a single tab should rename it"
+    let block = DesktopDraft.moveBlock [a;b;c;e] 1 0 desk
+    check (block.groups.Length=1 && block.groups.Head.tabs=[a;b;c;e;d] && block.loose=[f]) "A batch lost its destination when its source row emptied"
+    let pinnedDesk = DesktopDraft.ofDesktop [{g1 with pinned=Set.singleton a};g2] []
+    let movedPins = DesktopDraft.moveBlock [a;c] 1 1 pinnedDesk
+    check (movedPins.groups.[1].tabs=[a;d;c] && movedPins.groups.[1].pinned=Set.singleton a)
+          "A multi-tab move placed a pinned arrival behind unpinned tabs"
+    check ((DesktopDraft.moveToGroup a 1 None pinnedDesk).groups.[1].tabs=[a;d] &&
+           (DesktopDraft.newGroup a pinnedDesk).groups.[2].pinned=Set.singleton a)
+          "Moving a pinned tab to another strip lost its pin"
     let m = DesktopDraft.moveToGroup c 1 (Some 0) desk
     check (m.groups.[0].tabs=[a;b] && m.groups.[1].tabs=[c;d]) "A tab moved to another row did not land at its index"
     let m2 = DesktopDraft.moveToGroup d 0 None desk
@@ -144,6 +234,10 @@ let main() =
            && planClose.groups |> List.forall(fun step -> not (List.contains b step.tabs)))
           (sprintf "Save did not plan to close the bin's windows, or kept one in its group: %A" planClose)
     check (DesktopDraft.emptyCells (DesktopDraft.edit 0 (GroupDraft.cut a [First] ThreeColumns) desk)=2) "The desktop did not count its empty cells"
+    let withEmptyOther = DesktopDraft.ofDesktop [{g1 with others=[{pair a b with tree={axis=SideBySide;ratio=0.5;first=occupied a;second=Leaf Empty}}]}] [d;e;f]
+    check (DesktopDraft.emptyCells withEmptyOther=1) "The desktop did not count empty cells in parked splits"
+    let deskOthers = DesktopDraft.ofDesktop [{GroupDraft.ofGroup (IntPtr 1) [a;b;c] Set.empty GroupLayout.Single with others=[pair a b]};g2] [e;f]
+    check ((DesktopDraft.moveBlock [d;e] 0 1 deskOthers).groups.[0].tabs=[a;b;d;e;c]) "Moving a block into a parked split broke its pane tab contiguity"
 
     // The plan: only what changed, per group.
     check (DesktopPlan.isEmpty (DesktopPlan.make desk desk)) "An unchanged desktop made a plan"
@@ -179,6 +273,242 @@ let main() =
         let api = settings :> ISettings
         api.setValue("enableCtrlNumberHotKey",box false)
         api.setValue("autoHideMode",box "Never")
+        let organizer = GroupEditorForm(desk,[],[],None,appKey=appPath)
+        try
+            organizer.Show()
+            Application.DoEvents()
+            let host = Control.FromHandle(organizer.Handle)
+            let children = host.Controls |> Seq.cast<Control> |> Seq.collect(fun c -> c.Controls |> Seq.cast<Control>)
+            let button = children |> Seq.pick(function :? SettingsActionButton as b -> Some b | _ -> None)
+            let label = children |> Seq.find(fun c -> c.Text=tr Strings.GroupEditor.previews)
+            check (button.Visible && button.Text=tr Strings.GroupEditor.groupByApp && button.Left>=0 && button.Right<label.Left)
+                  "Group by app was not visible beside Show previews"
+            use header = new Bitmap(button.Parent.Width,button.Parent.Height)
+            button.Parent.DrawToBitmap(header,button.Parent.ClientRectangle)
+            header.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","group-editor-header.png"))
+            let historyButton name = children |> Seq.find(fun c -> c.AccessibleName=tr name) :?> Button
+            let undo = historyButton Strings.GroupEditor.undo
+            let redo = historyButton Strings.GroupEditor.redo
+            check (not undo.Enabled && not redo.Enabled && redo.Right<button.Left) "The history buttons started active or overlapped Group by app"
+            button.PerformClick()
+            check (organizer.Draft=organized && not organizer.IsClosed && organizer.Plan=DesktopPlan.make desk organized)
+                  "Group by app did not stage the expected changes for Save"
+            button.PerformClick()
+            check (undo.Enabled && not redo.Enabled) "The first edit did not enable Undo alone"
+            undo.PerformClick()
+            check (organizer.Draft=desk && DesktopPlan.isEmpty organizer.Plan && not undo.Enabled && redo.Enabled)
+                  "Undo did not reverse Group by app as a single edit"
+            organizer.SetPreviews(not organizer.Previews)
+            redo.PerformClick()
+            check (organizer.Draft=organized && not redo.Enabled) "A preview change consumed Redo"
+            organizer.Press(Keys.Control ||| Keys.Z)
+            organizer.Press(Keys.Control ||| Keys.Shift ||| Keys.Z)
+            check (organizer.Draft=organized) "Ctrl+Shift+Z did not redo the grouping"
+            organizer.Press(Keys.Control ||| Keys.Z)
+            organizer.TakeOut b
+            let branch = organizer.Draft
+            organizer.Press(Keys.Control ||| Keys.Y)
+            check (branch<>desk && organizer.Draft=branch && not redo.Enabled) "A new edit retained the old redo branch"
+        finally organizer.Close()
+        // Preview cards wrap without changing the draft, and clipping keeps the source scale.
+        check (GroupEditorPicture.dragOffset (Size(180,126)) (Size(60,30)) (Point(179,125))=Point(59,29)) "A corner grab lay outside the carried title"
+        check (GroupEditorPicture.dragOffset (Size(60,30)) (Size(60,30)) (Point(20,15))=Point(20,15)) "A compact tab changed its grab point"
+        let cropped = GroupEditorPreview.projection true (Size(1000,800)) (Rectangle(10,20,200,96)) (Rectangle(0,50,500,500))
+        check (cropped=Some(Rectangle(10,50,200,66),Rectangle(0,150,1000,330))) "Scrolling stretched or exposed the cropped source"
+        let fitted = GroupEditorPreview.projection false (Size(1000,800)) (Rectangle(0,0,400,200)) (Rectangle(0,0,400,200))
+        check (fitted=Some(Rectangle(75,0,250,200),Rectangle(0,0,1000,800))) "The hover preview cropped the complete window"
+        let previewHandles = [1..8] |> List.map(fun i -> IntPtr(10000+i))
+        let previewDraft = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 90) previewHandles Set.empty Single] []
+        let previewWindows = previewHandles |> List.map(fun h -> {hwnd=h;name="Window "+string h;icon=None;minimized=true})
+        let previewFrame = Rect(Pt(0,0),Sz(1200,800))
+        let previewEditor = GroupEditorForm(previewDraft,[{group=Some(IntPtr 90);frame=previewFrame;active=previewHandles.Head}],previewWindows,None)
+        try
+            previewEditor.Resize(Size(Dpi.scale 820,Dpi.scale 600))
+            previewEditor.SetPreviews true
+            let row = previewEditor.Layout.rows.Head
+            check ((row.tabs |> List.map fst)=previewHandles) "Preview wrapping changed tab order"
+            check ((row.tabs |> List.map(fun (_,r) -> r.Y) |> List.distinct).Length=2) "Eight preview cards did not wrap into two rows"
+            check (row.tabs |> List.forall(fun (_,r) -> r.Height=Dpi.scale 126 && r.Right<=row.band.Right)) "Preview cards escaped the group or changed height"
+            check (previewEditor.Draft=previewDraft && DesktopPlan.isEmpty previewEditor.Plan) "Changing preview mode edited the draft"
+            previewEditor.Resize(Size(Dpi.scale 820,Dpi.scale 320))
+            previewEditor.Show()
+            let host = Control.FromHandle(previewEditor.Handle)
+            let bar = host.Controls |> Seq.cast<Control> |> Seq.pick(fun c -> match c with :? SettingsScrollBar as bar -> Some bar | _ -> None)
+            check bar.Visible "Overflowing preview rows did not show the settings scrollbar"
+            if not SystemInformation.HighContrast then
+                let sample() =
+                    use image = new Bitmap(bar.Width,bar.Height)
+                    bar.DrawToBitmap(image,bar.ClientRectangle)
+                    image.GetPixel(Dpi.scale 6,Dpi.scale 8).ToArgb()
+                let thin = sample()
+                typeof<SettingsScrollBar>.GetMethod("OnMouseEnter",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic).Invoke(bar,[|box EventArgs.Empty|]) |> ignore
+                pumpUntil "The editor scrollbar did not widen on hover" (fun () -> sample()<>thin)
+            previewEditor.Resize(Size(Dpi.scale 820,Dpi.scale 600))
+            use previewImage = previewEditor.Render()
+            previewImage.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","group-editor-previews.png"))
+            let start = snd row.tabs.[4]
+            let target = snd row.tabs.[1]
+            previewEditor.MouseDown(Point(start.X+10,start.Y+10))
+            previewEditor.MouseMove(Point(target.X+2,target.Y+10))
+            previewEditor.MouseUp(Point(target.X+2,target.Y+10))
+            check (previewEditor.Draft.groups.Head.tabs.[1]=previewHandles.[4]) "Dragging across wrapped preview rows did not reorder"
+            toggleRow previewEditor 0
+            let expandedPreview = previewEditor.Layout.rows.Head
+            check (expandedPreview.expanded && expandedPreview.picture.Y>=(expandedPreview.tabs |> List.map(fun (_,r) -> r.Bottom) |> List.max)) "Expanded content overlapped wrapped preview cards"
+            check expandedPreview.splitButton.IsSome "Preview mode removed the existing split editor"
+            let edited = previewEditor.Draft
+            previewEditor.SetPreviews false
+            check (previewEditor.Draft=edited && previewEditor.Layout.rows.Head.tabs |> List.forall(fun (_,r) -> r.Height=Dpi.scale 30)) "Turning previews off lost edits or kept card heights"
+            let r = snd previewEditor.Layout.rows.Head.tabs.Head
+            previewEditor.MouseDown(Point(r.X+10,r.Y+10))
+            previewEditor.SetPreviews true
+            check (not previewEditor.Previews) "A preference change rearranged cards during a gesture"
+            previewEditor.Press Keys.Escape
+            check (previewEditor.Previews && previewEditor.Draft=edited) "Cancelling the gesture lost edits or the pending preview preference"
+        finally previewEditor.Close()
+        // Half-width groups pair in order; crossing the size threshold waits for the drop.
+        let packingDpi = Dpi.value()
+        try
+            for dpi in [96;144;192] do
+                Dpi.set dpi
+                let handles = [21..28] |> List.map IntPtr
+                let drafts = [[handles.[0];handles.[1]];[handles.[2];handles.[3]];[handles.[4];handles.[5];handles.[6]];[handles.[7]]]
+                             |> List.mapi(fun i tabs -> GroupDraft.ofGroup (IntPtr(200+i)) tabs Set.empty Single)
+                let packedDraft = DesktopDraft.ofDesktop drafts []
+                let rows = drafts |> List.map(fun g -> {group=g.group;frame=previewFrame;active=g.tabs.Head})
+                let windows = handles |> List.map(fun h -> {hwnd=h;name="W";icon=None;minimized=true})
+                let packed = GroupEditorForm(packedDraft,rows,windows,None,previews=true)
+                try
+                    packed.Resize(Size(Dpi.scale 1000,Dpi.scale 900))
+                    let bands() = packed.Layout.rows |> List.map(fun r -> r.band)
+                    let original = bands()
+                    let grab = snd packed.Layout.rows.Head.tabs.Head
+                    let corner = Point(grab.Right-2,grab.Bottom-2)
+                    packed.MouseDown corner
+                    let offset = packed.Drag.Value.offset
+                    check (offset.X>=0 && offset.X<Dpi.scale 100 && offset.Y>=0 && offset.Y<Dpi.scale 30) "Dragging a short title from a preview corner left it away from the pointer"
+                    packed.MouseMove(Point(corner.X+20,corner.Y+20))
+                    check (packed.Drag.Value.offset=offset) "Beginning the drag changed its grab point"
+                    packed.Press Keys.Escape
+                    check (original.[0].Y=original.[1].Y && original.[0].Right<original.[1].Left) "Adjacent small groups did not share a line"
+                    check (original.[2].Width>original.[0].Width && original.[2].Y>=original.[0].Bottom) "A large group did not occupy a full line"
+                    check (original.[3].Width=original.[0].Width && original.[3].Left=original.[0].Left && original.[3].Y>=original.[2].Bottom) "An unpaired group moved out of order or filled the line"
+                    for index in [1;0] do
+                        let beforeTabs = packed.Layout.rows.[index].tabs
+                        toggleRow packed index
+                        let expanded = packed.Layout.rows.[index]
+                        let neighbour = packed.Layout.rows.[1-index]
+                        check (expanded.expanded && expanded.band=original.[index] && expanded.tabs=beforeTabs) "Expansion moved the original group or its preview cards"
+                        check (expanded.picture.Left=original.[2].Left+Dpi.scale 10 && expanded.picture.Width=original.[2].Width-Dpi.scale 20 && expanded.picture.Top>original.[index].Bottom) "Expanded content did not span the width below the original row"
+                        check (neighbour.band=original.[1-index]) "Expansion moved the paired neighbour"
+                        check (packed.Draft=packedDraft && (packed.Layout.rows |> List.map(fun row -> row.index))=[0;1;2;3]) "Visual expansion reordered draft groups or layout indices"
+                        check (packed.Layout.rows.[2].band.Top>expanded.picture.Bottom) "Expansion overlapped the following row"
+                        if dpi=96 && index=1 then
+                            use image = packed.Render()
+                            image.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","group-editor-expanded-inline.png"))
+                        let neighbourTab = snd neighbour.tabs.Head
+                        packed.MouseDown(Point(neighbourTab.X+10,neighbourTab.Y+10))
+                        packed.MouseMove(Point(expanded.picture.Left+1,expanded.picture.Top+expanded.picture.Height/2))
+                        check (packed.Drag |> Option.exists(fun d -> match d.aim with Some(CellEdge(row,_,_,_)) -> row=index | _ -> false)) "The full-width panel did not accept a drop outside its original half row"
+                        packed.Press Keys.Escape
+                        check (packed.Draft=packedDraft && packed.Layout.rows.[1-index].band=original.[1-index]) "Cancelling a panel drag moved or edited the neighbouring group"
+                        while packed.Expanded.IsSome do packed.Press Keys.Escape
+                        check (bands()=original) "Collapsing a half-row group did not restore the layout"
+                    if dpi=96 then
+                        use image = packed.Render()
+                        image.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","group-editor-packed.png"))
+                    let source = snd packed.Layout.rows.[0].tabs.Head
+                    let target = snd packed.Layout.rows.[1].tabs.[1]
+                    let at = Point(target.Right+3,target.Y+10)
+                    packed.MouseDown(Point(source.X+10,source.Y+10))
+                    packed.MouseMove at
+                    check (bands()=original && packed.Draft=packedDraft) "A half-width target moved or changed membership before release"
+                    packed.Press Keys.Escape
+                    check (bands()=original && packed.Draft=packedDraft) "Cancelling a preview drag changed its layout"
+                    packed.MouseDown(Point(source.X+10,source.Y+10))
+                    packed.MouseMove at
+                    packed.MouseUp at
+                    check (packed.Draft.groups.[1].tabs=[handles.[2];handles.[3];handles.[0]]) "Dropping into the right-hand group lost tab order"
+                    check (packed.Layout.rows.[1].band.Width=original.[2].Width) "A group crossing half-width did not grow after release"
+                    toggleRow packed 0
+                    check (packed.Layout.rows.Head.expanded && packed.Layout.rows.Head.picture.Width=original.[2].Width-Dpi.scale 20) "An expanded small group did not have full-width content"
+                    while packed.Expanded.IsSome do packed.Press Keys.Escape
+                    let beforeLast = bands()
+                    let lastSource = snd packed.Layout.rows.Head.tabs.Head
+                    let lastTarget = snd packed.Layout.rows.[1].tabs.Head
+                    let lastAt = Point(lastTarget.X+2,lastTarget.Y+10)
+                    packed.MouseDown(Point(lastSource.X+10,lastSource.Y+10))
+                    packed.MouseMove lastAt
+                    let lastDrag = packed.Drag
+                    check (bands()=beforeLast && packed.Draft.groups.Length=4) "A group's last tab removed its band before release"
+                    packed.MouseUp lastAt
+                    check (packed.Draft.groups.Length=3) (sprintf "The emptied group remained after release: dpi=%d closed=%b expanded=%A drag=%A source=%A target=%A groups=%A" dpi packed.IsClosed packed.Expanded lastDrag lastSource lastTarget (packed.Draft.groups |> List.map(fun g -> g.tabs)))
+                    // A narrow editor cannot fit even one card into a half row.
+                    packed.Resize(Size(Dpi.scale 400,Dpi.scale 900))
+                    let narrow = packed.Layout.rows
+                    check (narrow |> List.pairwise |> List.forall(fun (a,b) -> a.band.Bottom<=b.band.Top)) "Narrow groups overlapped instead of using full lines"
+                finally packed.Close()
+                let multi = GroupEditorForm(packedDraft,rows,windows,None,previews=true)
+                try
+                    multi.Resize(Size(Dpi.scale 1000,Dpi.scale 900))
+                    for _,r in multi.Layout.rows.Head.tabs do
+                        let pt = Point(r.X+10,r.Y+10)
+                        multi.MouseDown(pt,keys=Keys.Control)
+                        multi.MouseUp pt
+                    let before = multi.Layout.rows |> List.map(fun r -> r.band)
+                    let source = snd multi.Layout.rows.Head.tabs.Head
+                    let target = snd multi.Layout.rows.[1].tabs.[1]
+                    let at = Point(target.Right+3,target.Y+10)
+                    multi.MouseDown(Point(source.X+10,source.Y+10))
+                    multi.MouseMove at
+                    check (multi.Draft=packedDraft && (multi.Layout.rows |> List.map(fun r -> r.band))=before) "Moving multiple cards rearranged groups before release"
+                    multi.MouseUp at
+                    check (multi.Draft.groups.Head.tabs=[handles.[2];handles.[3];handles.[0];handles.[1]]) "A block drop lost the destination or selected order"
+                finally multi.Close()
+        finally Dpi.set packingDpi
+        // Live DWM cards remain inline; clicking expands and collapses with a transition.
+        use previewSource = new Form(Text="Preview fixture",Size=Size(640,480))
+        previewSource.Show()
+        let sourceHandle = previewSource.Handle
+        let nativeDraft = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 91) [sourceHandle] Set.empty Single] []
+        let nativeEditor = GroupEditorForm(nativeDraft,[{group=Some(IntPtr 91);frame=previewFrame;active=sourceHandle}],
+                                          [{hwnd=sourceHandle;name="Preview fixture";icon=None;minimized=false}],None,previews=true)
+        try
+            nativeEditor.Show()
+            Application.DoEvents()
+            check (nativeEditor.PreviewCount=1) "The visible card did not register a live thumbnail"
+            let r = snd nativeEditor.Layout.rows.Head.tabs.Head
+            nativeEditor.MouseMove(Point(r.X+10,r.Y+Dpi.scale 40))
+            let host = Control.FromHandle(nativeEditor.Handle) :?> Form
+            let owned = host.OwnedForms.Length
+            Thread.Sleep(450)
+            Application.DoEvents()
+            check (host.OwnedForms.Length=owned) "Hovering a card opened an unwanted preview window"
+            let click = Point(r.X+10,r.Y+10)
+            nativeEditor.MouseDown click
+            nativeEditor.MouseUp click
+            check (nativeEditor.Expanded.IsNone && nativeEditor.MarkedTabs.Length=1) "A preview click should only select"
+            toggleRow nativeEditor 0
+            check (nativeEditor.Expanded=Some 0) "The chevron did not expand the group"
+            if SystemInformation.UIEffectsEnabled then check nativeEditor.Morphing "Click expansion lost its transition"
+            pumpUntil "Expansion animation did not finish" (fun () -> not nativeEditor.Morphing)
+            toggleRow nativeEditor 0
+            check nativeEditor.Expanded.IsNone "The chevron did not collapse the group"
+            if SystemInformation.UIEffectsEnabled then check nativeEditor.Morphing "Click collapse lost its transition"
+            pumpUntil "Collapse animation did not finish" (fun () -> not nativeEditor.Morphing)
+            nativeEditor.ScrollTo 0
+            nativeEditor.SetPreviews false
+            check (nativeEditor.PreviewCount=0) "Turning previews off retained thumbnail registrations"
+            nativeEditor.SetPreviews true
+            check (nativeEditor.PreviewCount=1) "Turning previews back on lost the live thumbnail"
+            for _ in 1..10 do
+                nativeEditor.SetPreviews false
+                check (nativeEditor.PreviewCount=0) "Repeated toggles retained live thumbnails"
+                nativeEditor.SetPreviews true
+            previewSource.Close()
+            nativeEditor.ScrollTo 0
+            check (nativeEditor.PreviewCount=0) "A destroyed source retained its thumbnail"
+        finally nativeEditor.Close()
         // The popup with one row expanded, drawn without a screen, in both looks: the tabs along
         // the top with the selected one in the accent, the content under them; keys select, move
         // and take out; Save plans what changed.
@@ -204,7 +534,11 @@ let main() =
             // The split is one selected piece: every tab of its panes is in the content's colour.
             check (sameColor palette.background (under (snd l.tabs.[0])) && sameColor palette.background (under (snd l.tabs.[1]))) "The panes' tabs are not in the content's colour"
             check (sameColor palette.background (image.GetPixel(Dpi.scale 6,Dpi.scale 8))) (sprintf "The popup is not in the %s look's background, as Settings is" mode)
-            check (sameColor palette.surface (image.GetPixel(l.band.X+Dpi.scale 12,l.band.Y+Dpi.scale 5))) (sprintf "The row's band is not in the %s look's surface colour" mode)
+            let band = image.GetPixel(l.band.X+Dpi.scale 12,l.band.Y+Dpi.scale 5)
+            if mode="light" && not SystemInformation.HighContrast then
+                let contrast = palette.background.GetBrightness()-band.GetBrightness()
+                check (contrast>0.025f && contrast<0.04f) "The group band blends into the light background"
+            elif mode="dark" then check (sameColor palette.surface band) "The dark group band lost its surface colour"
             check (sameColor palette.background (image.GetPixel(l.picture.X+l.picture.Width/2,l.picture.Bottom-2))) "The content is not in the background colour"
             // Save and Cancel as the settings' buttons beside them: the accent with the colour that
             // reads on it, where white sat on a light accent, and the plain buttons' fill.
@@ -256,6 +590,12 @@ let main() =
             let centre (r:Rectangle) = Point(r.X+r.Width/2,r.Y+r.Height/2)
             let click hwnd = editor.MouseDown(centre (tabRect hwnd)); editor.MouseUp(centre (tabRect hwnd))
             click c
+            let joined = tabRect c
+            editor.MouseMove(centre joined)
+            use markedHover = editor.RenderHovered()
+            let bottom = markedHover.GetPixel((centre joined).X,joined.Bottom)
+            check (not(sameColor palette.accent bottom)) "Hover added a bottom border to the active tab"
+            check (sameColor palette.accent (markedHover.GetPixel(joined.Left,(centre joined).Y))) "Hover lost the selection outline"
             check (editor.Selected=c && editor.Layout.rows.[0].cells=[[],Occupied c,editor.Layout.rows.[0].picture] && editor.Layout.rows.[0].focused=Some [] && editor.Layout.rows.[0].splitButton.IsSome) "A tab in no pane did not fill the content with the split button on it"
             click b
             check (editor.Selected=b && editor.Layout.rows.[0].cells.Length=2 && editor.Layout.rows.[0].focused=Some [Second]) "A pane tab chosen did not focus its cell"
@@ -267,7 +607,7 @@ let main() =
             // Save hands the plan on and the popup ends; Esc ends it with nothing.
             let planned = ref None
             let endings = ref 0
-            editor.Saved.Add(fun plan -> planned.Value <- Some plan)
+            editor.Saved.Add(fun edits -> planned.Value <- Some(fst (edits.Resolve Map.empty)))
             editor.Ended.Add(fun () -> endings.Value <- endings.Value+1)
             editor.Save()
             check (editor.IsClosed && endings.Value=1) "Save did not end the editor"
@@ -290,6 +630,8 @@ let main() =
             let frame = Rect(Pt(100,100),Sz(1600,900))
             let desk = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 1) [a;b;c;d] Set.empty (Split(pair a b))] []
             let editor = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a}],shown,Some 0)
+            // This fixture uses layout coordinates; keep its controls visible on small CI desktops.
+            editor.Resize(Size(Dpi.scale 900,Dpi.scale 900))
             let centre (r:Rectangle) = Point(r.X+r.Width/2,r.Y+r.Height/2)
             let cellRect path = editor.Layout.rows.[0].cells |> List.find(fun (each,_,_) -> each=path) |> fun (_,_,r) -> r
             let tabRect hwnd = editor.Layout.rows.[0].tabs |> List.find(fun (each,_) -> each=hwnd) |> snd
@@ -298,6 +640,9 @@ let main() =
             let tabsNow() = editor.Draft.groups.[0].tabs
             // A tab dragged onto a cell's right edge, the seam between the two, splits that cell for
             // it; at the content's own edge it would split the whole.
+            let otherPane = centre (cellRect [Second])
+            editor.MouseDown otherPane
+            editor.MouseUp otherPane
             let press = centre (tabRect c)
             editor.MouseDown(press)
             let target = cellRect [First]
@@ -313,6 +658,11 @@ let main() =
             editor.MouseMove(edgePt)
             editor.MouseUp(edgePt)
             check (editor.Drag.IsNone && panes()=[a;c;b] && editor.Selected=c) (sprintf "Dropping a tab on a cell's edge did not split that cell: %A" (panes()))
+            editor.Press(Keys.Control ||| Keys.Z)
+            check (editor.Draft=desk && editor.Selected=a && editor.Layout.rows.Head.focused=Some [Second])
+                  "Undo did not restore the split, active tab and focused pane before the drag"
+            editor.Press(Keys.Control ||| Keys.Y)
+            check (panes()=[a;c;b] && editor.Selected=c) "Redo did not restore the pane drop"
             // The pane tabs stand in the order of their cells: the one just split in stands with them.
             check (tabsNow()=[a;c;b;d]) (sprintf "The tabs did not take the panes' order: %A" (tabsNow()))
             // A pane's window leaves its pane by its tab's menu, staying a tab.
@@ -340,6 +690,7 @@ let main() =
             check (tabsNow()=[c;a;b;d] && panes()=[c;a]) (sprintf "Dropping a pane's tab at the strip's start did not place the tab, its pane staying: %A %A" (tabsNow()) (panes()))
             // The tabs the drop moved slide from where they were; the picture leaves them out meanwhile.
             let slidFrom = editor.Sliding
+            check (editor.SlideDuration=GroupEditorMetrics.slideMs) "A normal drop used the slow bin transition"
             check (slidFrom.ContainsKey a && slidFrom.ContainsKey b && slidFrom |> Map.forall(fun hwnd from -> from<>tabRect hwnd)) (sprintf "The tabs the drop moved are not on their way from where they were: %A" slidFrom)
             // Once the slide ends the picture is drawn again with the tabs in place, so the
             // active pane's tab bears its accent without waiting for the next change.
@@ -361,17 +712,37 @@ let main() =
             editor.MouseDown(centre (tabRect a))
             editor.MouseUp(centre (tabRect a))
             check (editor.Selected=a && editor.Layout.rows.[0].focused=Some [Second] && editor.Layout.rows.[0].splitButton.IsSome) "Clicking a pane tab did not focus its cell"
-            editor.MouseDown(centre editor.Layout.rows.[0].splitButton.Value)
-            check (editor.FlyoutOpen && editor.Layout.rows.[0].shapes.Length=GroupDraft.shapes.Length) "The split button did not open the shapes"
+            // A short viewport needs scrolling and client coordinates, just like a real click.
+            let fullSize = editor.Size
+            editor.Resize(Size(fullSize.Width,Dpi.scale 480))
+            let shortLayout = editor.Layout
+            let button = shortLayout.rows.[0].splitButton.Value
+            let body = editor.Size.Height-(shortLayout.height-shortLayout.body)
+            let offset = button.Bottom-body+Dpi.scale 8
+            check (offset>0) "The short viewport did not put the split button below the visible rows"
+            editor.ScrollTo offset
+            let at = centre button
+            editor.MouseDown(Point(at.X,at.Y-offset))
+            check (editor.FlyoutOpen && editor.Layout.rows.[0].shapes.Length=GroupDraft.shapes.Length) "The visible split button did not open the shapes after scrolling"
+            editor.Resize fullSize
+            editor.ScrollTo 0
             editor.MouseDown(centre (editor.Layout.rows.[0].shapes |> List.find(fun (shape,_) -> shape=StackedPair) |> snd))
             check (not editor.FlyoutOpen && GroupDraft.emptyCells editor.Draft.groups.[0]=[[Second;Second]] && panes()=[c;a]) (sprintf "A shape did not cut the cell with an empty slot: %A" editor.Draft.groups.[0].panes)
             check (editor.Plan.groups.Head.layout=Some(Split {pair c a with focused=[Second]})) "The empty slot did not close in the plan"
             // The empty cell's cross removes it; cut again, a tab dropped on it fills it.
+            let withSlot = editor.Draft
             let empty = cellRect [Second;Second]
             editor.MouseMove(centre empty)
             editor.MouseDown(cellCrossPt empty)
             editor.MouseUp(cellCrossPt empty)
             check (GroupDraft.emptyCells editor.Draft.groups.[0]=[] && panes()=[c;a]) "The empty cell's cross did not remove it"
+            editor.Press(Keys.Control ||| Keys.Z)
+            check (editor.Draft=withSlot && editor.Expanded=Some 0) "Undo did not restore the empty cell and expanded group"
+            editor.Press(Keys.Control ||| Keys.Z)
+            check (DesktopDraft.emptyCells editor.Draft=0) "Undo did not reverse the split"
+            editor.Press(Keys.Control ||| Keys.Y)
+            editor.Press(Keys.Control ||| Keys.Y)
+            check (DesktopDraft.emptyCells editor.Draft=0) "Redo did not restore the split edits"
             editor.MouseDown(centre editor.Layout.rows.[0].splitButton.Value)
             editor.MouseDown(centre (editor.Layout.rows.[0].shapes |> List.find(fun (shape,_) -> shape=SideBySidePair) |> snd))
             // An empty cell is there to be filled: at its edge as at its middle, the tab is aimed
@@ -416,6 +787,71 @@ let main() =
             let frame = Rect(Pt(100,100),Sz(1600,900))
             let desk = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 1) [a;b;c] Set.empty (Split(pair a b)); GroupDraft.ofGroup (IntPtr 2) [d] Set.empty GroupLayout.Single] [e;f]
             let editor = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a};{group=Some(IntPtr 2); frame=frame; active=d}],shown,None)
+            do
+                let create() = GroupEditorForm(desk,[],shown,None)
+                let draft = create()
+                let mutable submitted = None
+                draft.Saved.Add(fun edits -> submitted <- Some edits)
+                let click h caption =
+                    draft.TabMenu h |> List.pick(function CmiRegular r when r.text=tr caption -> Some r.click | _ -> None) |> fun action -> action()
+                draft.Show()
+                let originalTabs = draft.Layout.rows.Head.tabs
+                let first = snd originalTabs.Head
+                draft.DoubleClick(Point(first.X+4,first.Y+4))
+                let rect = snd draft.Layout.rows.Head.tabs.Head
+                check (rect.Width=max first.Width (Dpi.scale 140) && rect.Right<=(snd draft.Layout.rows.Head.tabs.[1]).Left)
+                    "Renaming did not reserve 140 logical pixels or overlapped the next tab"
+                check (draft.NameBox.Text=names.Head) "Double click did not edit the tab title"
+                let box = draft.NameBox
+                check (box.BorderStyle=BorderStyle.None && rect.Contains box.Bounds &&
+                       box.Left>=rect.Left+Dpi.scale (GroupEditorMetrics.iconSize+8) &&
+                       abs (box.Top*2+box.Height-rect.Top*2-Dpi.scale GroupEditorMetrics.tabHeight)<=1)
+                    "The inline title field covered the icon, left the tab or was not centred"
+                use picture = draft.RenderHovered()
+                check (sameColor box.BackColor (picture.GetPixel(box.Left,box.Top))) "The editor background broke the tab fill"
+                let host = Control.FromHandle(draft.Handle)
+                use capture = new Bitmap(host.Width,host.Height)
+                host.DrawToBitmap(capture,Rectangle(Point.Empty,capture.Size))
+                capture.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","group-editor-rename.png"))
+                draft.NameBox.Text <- "Discard"
+                draft.FinishName false
+                check (draft.Layout.rows.Head.tabs=originalTabs) "Cancelling rename retained the edit width"
+                click a Strings.TabMenu.renameTab
+                check (draft.NameBox.Text=names.Head) "Esc retained the edited name"
+                draft.NameBox.Text <- "Docs"
+                draft.FinishName true
+                check ((snd draft.Layout.rows.Head.tabs.Head).Width<Dpi.scale 140) "The saved short title kept its editing width"
+                draft.Press(Keys.Control ||| Keys.Z)
+                click a Strings.TabMenu.renameTab
+                check (draft.NameBox.Text=names.Head) "Undo kept the new title"
+                draft.FinishName false
+                draft.Press(Keys.Control ||| Keys.Y)
+                click b Strings.TabMenu.newTab
+                let id = draft.Draft.groups.Head.tabs.[2]
+                let mutable exported = []
+                draft.SaveTemplate.Add(fun tabs -> exported <- tabs)
+                draft.RowMenu 0 |> List.pick(function CmiRegular r when r.text=tr Strings.GroupTemplates.saveAsTemplate -> Some r.click | _ -> None) |> fun action -> action()
+                check (exported=[a,false;b,false;b,true;c,false] && submitted.IsNone) "Template export lost draft order or submitted edits"
+                click id Strings.GroupEditor.closeOnSave
+                draft.Press(Keys.Control ||| Keys.Z)
+                draft.Save()
+                let edits = submitted.Value
+                let plan,changes = edits.Resolve (Map.ofList [id,IntPtr 9000])
+                check (edits.Launches=[id,b] && changes=[a,Some "Docs"] && plan.groups.Head.tabs=[a;b;IntPtr 9000;c]) "Save lost a title or misplaced the new window"
+                check (DesktopPlan.isEmpty (fst (edits.Resolve Map.empty))) "Failed launch changed the layout"
+                let arriving = IntPtr 9000
+                let prior,step = edits.Arrival(Map.ofList [id,arriving],arriving).Value
+                check (prior.tabs=[a;b;c] && step.joining=[arriving]) "A late tab tried to move existing windows again"
+                check (GroupEditorApply.insertArrival arriving step.tabs [c;b;a;arriving]=[c;b;arriving;a])
+                    "A late tab reset the live order"
+                check (GroupEditorApply.insertArrival arriving step.tabs [c;arriving]=[arriving;c])
+                    "A late tab ignored the remaining neighbour"
+                let binned = {edits with draft=DesktopDraft.moveToClosing id edits.draft}
+                check (binned.Launches.IsEmpty && DesktopPlan.isEmpty (fst (binned.Resolve Map.empty))) "Binned placeholder created native work"
+                let cancel = create()
+                cancel.Saved.Add(fun _ -> failwith "Cancel submitted a draft")
+                cancel.TabMenu a |> List.pick(function CmiRegular r when r.text=tr Strings.TabMenu.newTab -> Some r.click | _ -> None) |> fun action -> action()
+                cancel.Close()
             let l = editor.Layout
             check (editor.Expanded=None && l.rows.Length=2 && l.rows |> List.forall(fun row -> not row.expanded) && (l.looseTabs |> List.map fst)=[e;f]) "The overview did not list the rows and the loose windows"
             check (l.rows |> List.forall(fun row -> row.cells.IsEmpty && row.tabs |> List.forall(fun (_,t) -> t.Right<=row.band.Right))) "A folded row did not keep to its tabs"
@@ -425,6 +861,121 @@ let main() =
             check (image.Height=l.height) "The overview picture is not its own height"
             let centre (r:Rectangle) = Point(r.X+r.Width/2,r.Y+r.Height/2)
             let tabIn (row:GroupEditorRowLayout) hwnd = row.tabs |> List.find(fun (each,_) -> each=hwnd) |> snd
+            do
+                let source = DesktopDraft.ofDesktop [g1;g2;GroupDraft.ofGroup (IntPtr 3) [e;f] Set.empty Single] []
+                let nearby = GroupEditorForm(source,[],shown,None,previews=false)
+                nearby.Resize(Size(Dpi.scale 900,Dpi.scale 800))
+                let click pt keys =
+                    nearby.MouseDown(pt,keys)
+                    nearby.MouseUp pt
+                let mark i hwnd keys = click (centre (tabIn nearby.Layout.rows.[i] hwnd)) keys
+                let create h =
+                    nearby.TabMenu h |> List.pick(function CmiRegular item when item.text=tr Strings.GroupEditor.newGroup -> Some item.click | _ -> None)
+                    |> fun run -> run()
+                let order() = nearby.Draft.groups |> List.map(fun row -> row.tabs)
+                let moveTo h destination =
+                    let items = nearby.TabMenu h |> List.pick(function CmiPopUp p when p.text=tr Strings.GroupEditor.moveTo -> Some p.items.list | _ -> None)
+                    let name = (shown |> List.find(fun w -> w.hwnd=destination)).name
+                    items |> List.pick(function CmiRegular item when item.text.StartsWith name -> Some item.click | _ -> None)
+                    |> fun run -> run()
+                mark 1 d Keys.None
+                mark 0 b Keys.Control
+                moveTo d e
+                check (order()=[[a;c];[e;f;b;d]] && nearby.MarkedTabs.IsEmpty && nearby.Draft.groups.[1].group=Some(IntPtr 3))
+                      "Move to lost the selection order or changed the destination as a source emptied"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                check (nearby.Draft=source) "Undo did not restore the whole Move to selection"
+                nearby.Press(Keys.Control ||| Keys.Y)
+                check (order()=[[a;c];[e;f;b;d]]) "Redo lost part of the Move to selection"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                mark 0 a Keys.None
+                mark 0 b Keys.Shift
+                mark 2 e Keys.Control
+                moveTo e e
+                check (order()=[[c];[d];[e;f;a;b]]) "Move to reordered tabs already in the destination"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                mark 0 a Keys.None
+                mark 0 b Keys.Shift
+                moveTo d e
+                check (order()=[[a;b;c];[e;f;d]]) "Move to on an unmarked tab moved other selected tabs"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                mark 1 d Keys.None
+                mark 0 b Keys.Control
+                create d
+                check (order()=[[a;c];[b;d];[e;f]] && nearby.Draft.groups.[1].group.IsNone && nearby.MarkedTabs.IsEmpty)
+                      "New group on a selected singleton did not gather the selection at the last source"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                check (nearby.Draft=source) "Undo did not restore all the source rows and split"
+                nearby.Press(Keys.Control ||| Keys.Y)
+                check (order()=[[a;c];[b;d];[e;f]]) "Redo misplaced the new group"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                mark 0 c Keys.None
+                click (centre nearby.Layout.newGroup) Keys.None
+                check (order()=[[a;b];[c];[d];[e;f]]) "Clicking New group appended the selection after unrelated rows"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                mark 0 a Keys.None
+                mark 0 b Keys.Shift
+                create a
+                check (order()=[[c];[a;b];[d];[e;f]]) "New group did not preserve Shift selection order"
+                nearby.Press(Keys.Control ||| Keys.Z)
+                nearby.Resize(Size(Dpi.scale 900,Dpi.scale 300))
+                create e
+                let compact = nearby.Layout
+                let body = nearby.Size.Height-(compact.height-compact.body)
+                let destination = tabIn compact.rows.[3] e
+                check (destination.Bottom>body) "The new row was already visible in the short fixture"
+                let visible = Point((centre destination).X,body-Dpi.scale 37)
+                click visible Keys.None
+                check (nearby.MarkedTabs=[e]) "New group did not scroll just enough to expose the new tab"
+                nearby.Close()
+            let multi = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a};{group=Some(IntPtr 2); frame=frame; active=d}],shown,None)
+            let point h = centre (tabIn multi.Layout.rows.[0] h)
+            multi.MouseDown(point a,Keys.Control)
+            multi.MouseUp(point a)
+            multi.MouseDown(point c,Keys.Shift)
+            multi.MouseUp(point c)
+            check (multi.MarkedTabs=[a;b;c]) "Shift-click did not paint a contiguous mark set"
+            multi.MouseDown(point b)
+            let drop = centre multi.Layout.newGroup
+            multi.MouseMove(drop)
+            multi.MouseUp(drop)
+            check ((multi.Draft.groups |> List.map(fun g -> g.tabs))=[[d];[a;b;c]]) "Dragging a range by its middle did not create one group in strip order"
+            multi.Show()
+            let opened = multi.Handle
+            let window = OS().windowFromHwnd opened
+            window.minimize()
+            multi.ActivateEditor()
+            check (multi.Handle=opened && window.isVisible && not window.isMinimized && multi.Draft.groups.Head.tabs=[d])
+                  "Returning to a minimized editor lost its window or its draft"
+            window.hide()
+            check (not window.isVisible) "The native hide fixture stayed visible"
+            multi.ActivateEditor()
+            check (multi.Handle=opened && window.isVisible && multi.Draft.groups.Head.tabs=[d])
+                  "Returning to a natively hidden editor did not show its existing draft"
+            Control.FromHandle(opened).Hide()
+            multi.ActivateEditor()
+            check (window.isVisible && multi.Draft.groups.Head.tabs=[d])
+                  "Returning to a managed-hidden editor did not show its existing draft"
+            check (multi.MarkedTabs.IsEmpty && multi.Drag.IsNone) "A completed batch leaked into the next drag"
+            let loaded = new Bitmap(12,12)
+            multi.SetLoadedIcons [a,loaded]
+            check ((multi.Draft.groups |> List.map(fun g -> g.tabs))=[[d];[a;b;c]]) "Loading icons discarded an edit made after opening"
+            for row,h in [0,d;1,b] do
+                let pt = centre (tabIn multi.Layout.rows.[row] h)
+                multi.MouseDown(pt,Keys.Control)
+                multi.MouseUp(pt)
+            let menuAction h caption =
+                multi.TabMenu h |> List.pick(function CmiRegular item when item.text=tr caption -> Some item.click | _ -> None)
+            menuAction a Strings.GroupEditor.closeOnSave |> ignore
+            menuAction b Strings.GroupEditor.closeSelectedOnSave ()
+            check (multi.Draft.closing=[d;b] && multi.Draft.groups.Head.tabs=[a;c] && multi.MarkedTabs.IsEmpty)
+                  "Close selected on save did not stage exactly the marked windows across rows"
+            multi.Close()
+            let late = new Bitmap(12,12)
+            multi.SetLoadedIcons [b,late]
+            for image in [loaded;late] do
+                let disposed = try ignore image.Width; false with :? ArgumentException -> true
+                check disposed "The editor retained an icon after closing"
             let tabsOf i = editor.Draft.groups.[i].tabs
             let clickTab (row:GroupEditorRowLayout) hwnd = editor.MouseDown(centre (tabIn row hwnd)); editor.MouseUp(centre (tabIn row hwnd))
             // A tab dragged to another row's tabs joins it there as the pointer arrives, the drop changing nothing more.
@@ -471,9 +1022,28 @@ let main() =
             // to + New group it is a row of its own again.
             do
                 let l = editor.Layout
+                let binColor() =
+                    let bin = editor.Layout.closing
+                    use image = new Bitmap(editor.Size.Width,editor.Layout.height)
+                    editor.Paint(image)
+                    image.GetPixel(bin.Right-Dpi.scale 12,bin.Top+bin.Height/2)
+                let beforeDrop = editor.Draft
+                let idle = binColor()
                 editor.MouseDown(centre (tabIn (List.last l.rows) b))
                 editor.MouseMove(centre l.closing)
+                let lit = binColor()
+                check (lit<>idle) "The bin background did not light up on entry"
+                editor.MouseMove(Point((centre l.closing).X+1,(centre l.closing).Y))
+                check (binColor()=lit) "The live move lost the bin highlight"
                 editor.MouseUp(centre l.closing)
+                check (editor.Sliding.ContainsKey b && editor.SlideDuration>GroupEditorMetrics.slideMs)
+                      "A drop into the bin did not ease from the carried title"
+                check (binColor()=idle) "The bin remained lit after release"
+                let dropped = editor.Draft
+                editor.Press(Keys.Control ||| Keys.Z)
+                check (editor.Draft=beforeDrop) "Undo stopped at an intermediate drag position"
+                editor.Press(Keys.Control ||| Keys.Y)
+                check (editor.Draft=dropped) "Redo did not stage the drop again"
                 check (editor.Draft.closing=[b] && editor.Draft.loose=[e;f] && not (editor.Draft.groups |> List.exists(fun g -> List.contains b g.tabs))) (sprintf "A tab dropped on the bin did not go in it: %A" editor.Draft)
                 let l = editor.Layout
                 check (l.closingTabs |> List.exists(fun (hwnd,_) -> hwnd=b)) "The bin does not show the tab put in it"
@@ -505,10 +1075,10 @@ let main() =
                 let moveTo hwnd = editor.TabMenu hwnd |> List.tryPick(function CmiPopUp p when p.text=tr Strings.GroupEditor.moveTo -> Some p.items.list | _ -> None) |> Option.defaultValue []
                 let row = editor.Draft.groups |> List.findIndex(fun g -> g.tabs.Length>1)
                 let x = (editor.Draft.groups.[row]).tabs.Head
-                check (texts (editor.TabMenu x)=[tr Strings.GroupEditor.goToWindow;tr Strings.GroupEditor.moveTo;tr Strings.GroupEditor.newGroup;tr Strings.GroupEditor.closeOnSave] && not (texts (moveTo x) |> List.contains (tr Strings.GroupEditor.newGroup)))
+                check (texts (editor.TabMenu x)=[tr Strings.GroupEditor.goToWindow;tr Strings.TabMenu.newTab;tr Strings.TabMenu.renameTab;tr Strings.GroupEditor.moveTo;tr Strings.GroupEditor.newGroup;tr Strings.GroupEditor.closeOnSave] && not (texts (moveTo x) |> List.contains (tr Strings.GroupEditor.newGroup)))
                       (sprintf "A row tab's menu is not Go to window, Move to, New group, Close on save: %A / %A" (texts (editor.TabMenu x)) (texts (moveTo x)))
                 // A window in no group has the same, and comes back among them from the bin.
-                check (texts (editor.TabMenu e)=[tr Strings.GroupEditor.goToWindow;tr Strings.GroupEditor.moveTo;tr Strings.GroupEditor.newGroup;tr Strings.GroupEditor.closeOnSave])
+                check (texts (editor.TabMenu e)=[tr Strings.GroupEditor.goToWindow;tr Strings.TabMenu.newTab;tr Strings.TabMenu.renameTab;tr Strings.GroupEditor.moveTo;tr Strings.GroupEditor.newGroup;tr Strings.GroupEditor.closeOnSave])
                       (sprintf "The menu of a window in no group is not Move to (ending in New group), Close on save: %A" (texts (editor.TabMenu e)))
                 click e (tr Strings.GroupEditor.closeOnSave)
                 check (editor.Draft.closing=[e] && editor.Draft.loose=[f]) (sprintf "Close on save from the menu did not put the window in the bin: %A" editor.Draft)
@@ -522,10 +1092,25 @@ let main() =
                 click b (tr Strings.GroupEditor.keepOpen)
                 check (editor.Draft.closing.IsEmpty && (List.last editor.Draft.groups).tabs=[b] && not (List.contains b editor.Draft.loose)) (sprintf "Keep open did not give the row tab a row of its own: %A" editor.Draft)
                 check (not (texts (editor.TabMenu b) |> List.contains (tr Strings.GroupEditor.newGroup))) "A tab alone in its row was offered New group"
+                clickTab (List.last editor.Layout.rows) b
+                check (not (texts (editor.TabMenu b) |> List.contains (tr Strings.GroupEditor.newGroup))) "A selected singleton row was offered New group"
+                let countBeforeSingletonClick = editor.Draft.groups.Length
+                editor.MouseDown(centre editor.Layout.newGroup)
+                editor.MouseUp(centre editor.Layout.newGroup)
+                check (editor.Draft.groups.Length=countBeforeSingletonClick) "Clicking New group split a singleton row"
+                editor.Press Keys.Escape
+                for hwnd in editor.Draft.groups.[row].tabs do
+                    editor.MouseDown(centre (tabIn editor.Layout.rows.[row] hwnd),Keys.Control)
+                    editor.MouseUp(centre (tabIn editor.Layout.rows.[row] hwnd))
+                check (not (texts (editor.TabMenu x) |> List.contains (tr Strings.GroupEditor.newGroup))) "Selecting a whole existing row offered New group"
+                editor.MouseDown(centre editor.Layout.newGroup)
+                editor.MouseUp(centre editor.Layout.newGroup)
+                check (editor.Draft.groups.Length=countBeforeSingletonClick) "Clicking New group duplicated a whole existing row"
+                editor.Press Keys.Escape
                 // Move to New group from a row, by the menu, and back.
                 let loose = editor.Draft.loose
                 click x (tr Strings.GroupEditor.newGroup)
-                check (editor.Draft.loose=loose && (List.last editor.Draft.groups).tabs=[x]) (sprintf "Move to New group did not give the tab a row of its own: %A" editor.Draft)
+                check (editor.Draft.loose=loose && editor.Draft.groups.[row+1].tabs=[x]) (sprintf "Move to New group did not give the tab a row of its own: %A" editor.Draft)
                 let rowName = (shown |> List.find(fun s -> s.hwnd=(editor.Draft.groups.[row]).tabs.Head)).name
                 (match moveTo x |> List.tryPick(function CmiRegular r when r.text.StartsWith rowName -> Some r | _ -> None) with
                  | Some r -> r.click() | None -> failwith "Move to does not list the row")
@@ -557,24 +1142,29 @@ let main() =
                 check (editor.Drag |> Option.exists(fun d -> d.begun && d.aim=None)) "A window alone in its row was offered a group of its own"
                 editor.MouseUp(centre l.newGroup)
                 check (editor.Layout.newGroup.Height>0 && editor.Draft.groups.Length=rows+1) "The band went, or the drop changed the rows"
-            // Clicking a folded row's tab expands the row on that tab; the selected tab clicked
-            // again folds it back, and so does Esc.
             let rowOf hwnd = editor.Draft.groups |> List.findIndex(fun g -> List.contains hwnd g.tabs)
             let l = editor.Layout
             clickTab l.rows.[rowOf d] d
-            check (editor.Expanded=Some(rowOf d) && editor.Selected=d && editor.Layout.rows.[rowOf d].expanded && not editor.Layout.rows.[rowOf a].expanded) "Clicking a folded row's tab did not expand its row"
+            check (editor.Expanded.IsNone && editor.MarkedTabs=[d]) "A folded tab click changed expansion"
+            toggleRow editor (rowOf d)
+            check (editor.Expanded=Some(rowOf d) && editor.Selected=d) "Expansion ignored the selected tab"
             // Expanded, the row's tabs stay where the folded row had them: only the content opens under them.
             check (tabIn editor.Layout.rows.[rowOf d] d=tabIn l.rows.[rowOf d] d) (sprintf "Expanding moved the row's tabs: %A to %A" (tabIn l.rows.[rowOf d] d) (tabIn editor.Layout.rows.[rowOf d] d))
             clickTab editor.Layout.rows.[rowOf d] d
-            check (editor.Expanded=None) "Clicking the selected tab did not fold the row"
-            clickTab editor.Layout.rows.[rowOf d] d
-            check (editor.Expanded=Some(rowOf d) && editor.Selected=d) "Clicking a folded row's tab did not expand it again"
-            editor.Press Keys.Escape
-            check (editor.Expanded=None) "Esc did not go back to the overview"
-            // Another row's tab expands that row in place of the one before.
+            check (editor.Expanded=Some(rowOf d) && editor.MarkedTabs.IsEmpty)
+                  "Clicking the selected tab should unmark it without folding its group"
             clickTab editor.Layout.rows.[rowOf c] c
-            check (editor.Expanded=Some(rowOf c) && editor.Selected=c) "Clicking another row's tab did not expand it"
+            check (editor.Expanded=Some(rowOf d) && editor.MarkedTabs=[c]) "Selection switched the expanded group"
+            toggleRow editor (rowOf c)
+            check (editor.Expanded=Some(rowOf c) && editor.Selected=c) "The chevron did not switch groups"
             editor.Press Keys.Escape
+            editor.Press Keys.Escape
+            check editor.Expanded.IsNone "Escape did not clear selection then fold"
+            let toggle = editor.Layout.rows.[rowOf d].toggle
+            editor.MouseDown(centre toggle)
+            editor.Press Keys.Escape
+            editor.MouseUp(centre toggle)
+            check (editor.Expanded.IsNone && not editor.IsClosed) "Escape did not cancel a pressed toggle button without closing the editor"
             // A window in no group dragged onto a row's tabs joins that group.
             let rowsBefore = editor.Draft.groups.Length
             let l = editor.Layout
@@ -639,9 +1229,7 @@ let main() =
             let centred (at:int) (size:int) (from:int) (span:int) = abs((at+size/2)-(from+span/2))<=2
             check (centred bounds.X bounds.Width area.X area.Width && centred bounds.Y bounds.Height area.Y area.Height) (sprintf "The popup did not open centred on the screen: %A in %A" bounds area)
             let folded = editor.Size.Height
-            let tab = snd editor.Layout.rows.[0].tabs.Head
-            editor.MouseDown(Point(tab.X+tab.Width/2,tab.Y+tab.Height/2))
-            editor.MouseUp(Point(tab.X+tab.Width/2,tab.Y+tab.Height/2))
+            toggleRow editor 0
             // The expanded row fits in the height set as it opened, where that height keeps within half the screen.
             let fits = editor.Layout.height<=editor.Size.Height || editor.Layout.height>area.Height/2
             check (editor.Expanded=Some 0 && fits && editor.Size.Height=folded) (sprintf "Expanding a row resized the popup, or did not fit: %d then %d for %d" folded editor.Size.Height editor.Layout.height)
@@ -689,13 +1277,20 @@ let main() =
             let desk = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 1) [a;b] Set.empty GroupLayout.Single] []
             let editor = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a}],shown,None,frame)
             editor.Show()
+            let tabs = editor.Layout.rows.Head.tabs
+            let short = snd tabs.[1]
+            let font = SettingsUi.defaultBodyFont()
+            let text = TextRenderer.MeasureText("Short",font,Size(Int32.MaxValue,Int32.MaxValue),TextFormatFlags.NoPadding ||| TextFormatFlags.SingleLine)
+            let padding = [8;GroupEditorMetrics.iconSize;6;5;12] |> List.sumBy Dpi.scale
+            check (short.Width=text.Width+padding && (snd tabs.Head).Width=Dpi.scale GroupEditorMetrics.tabMaxWidth)
+                "The close button crowded a short title or widened a capped tab"
             let centre hwnd = let r = editor.Layout.rows.[0].tabs |> List.find(fun (each,_) -> each=hwnd) |> snd in Point(r.X+r.Width/2,r.Y+r.Height/2)
             editor.MouseMove(centre a)
             check (editor.TitleTipFor=Some a && not editor.TitleTipShown) "Resting on a cut tab did not wait to show its name, or showed it at once"
             editor.ShowTitleTip()
             check editor.TitleTipShown "The cut tab's full name was not shown once the pointer had rested"
             editor.MouseMove(centre b)
-            check (editor.TitleTipFor=None && not editor.TitleTipShown) "A tab whose name fits got a tip, or the last tab's stayed"
+            check (editor.Layout.rows.Head.tabs=tabs && editor.TitleTipFor=None && not editor.TitleTipShown) "Hover moved tabs or clipped a short title"
             editor.MouseMove(centre a)
             editor.ShowTitleTip()
             editor.ButtonDown(MouseButtons.Left,centre a)
@@ -705,13 +1300,21 @@ let main() =
         // The row's menu holds what a drag does less handily with many rows: merging the row into
         // another, named there by its first tab, and ungrouping it.
         do
-            let shown = List.zip [a;b;c] ["One";"Two";"Three"] |> List.map(fun (hwnd,name) -> {hwnd=hwnd; name=name; icon=None; minimized=true})
+            use icon = SystemIcons.Application.ToBitmap()
+            let shown = List.zip [a;b;c] ["One";"Two";"Three"] |> List.map(fun (hwnd,name) -> {hwnd=hwnd; name=name; icon=Some(icon :> Image); minimized=true})
             let frame = Rect(Pt(100,100),Sz(1600,900))
             let desk = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 1) [a;b] Set.empty GroupLayout.Single; GroupDraft.ofGroup (IntPtr 2) [c] Set.empty GroupLayout.Single] []
             let editor = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a};{group=Some(IntPtr 2); frame=frame; active=c}],shown,None)
             let merges index = editor.RowMenu index |> List.tryPick(function CmiPopUp p -> Some p.items.list | _ -> None) |> Option.defaultValue []
             let names index = merges index |> List.choose(function CmiRegular r -> Some r.text | _ -> None)
             check (names 0=["Three"] && (names 1).Head.StartsWith "One" && (names 1).Head<>"One") (sprintf "The merge targets did not name the other rows by their first tab: %A, %A" (names 0) (names 1))
+            let targets items =
+                items |> List.choose(function CmiRegular r -> Some(r.text,r.image |> Option.map(fun img -> img.bitmap.Size)) | _ -> None)
+            let moveTargets =
+                editor.TabMenu c |> List.pick(function CmiPopUp p when p.text=tr Strings.GroupEditor.moveTo -> Some(targets p.items.list) | _ -> None)
+            let mergeTargets = targets (merges 1)
+            check (mergeTargets=moveTargets && List.exists (snd >> Option.isSome) mergeTargets)
+                  "Merge into and Move to must show the same group labels and app icons"
             // The click that closes a menu from outside closes it and nothing more, with either
             // button: the rows fill the popup, so it lands on them.
             let band = editor.Layout.rows.[1].band
@@ -747,6 +1350,30 @@ let main() =
              | None -> failwith "The row's menu offered no Ungroup")
             check ((editor.Draft.groups |> List.map(fun g -> g.tabs))=[[c];[a];[b]] && editor.Draft.loose.IsEmpty) (sprintf "Ungroup by the menu did not leave each window a row of its own: %A" editor.Draft)
             editor.Close()
+        do
+            let shown = [a;b] |> List.map(fun h -> {hwnd=h; name="Terminal"; icon=None; minimized=true})
+            let desk = DesktopDraft.ofDesktop [GroupDraft.ofGroup (IntPtr 1) [a;b] Set.empty GroupLayout.Single] []
+            let editor = GroupEditorForm(desk,[],shown,None,temporary=Set.singleton b)
+            let ungroup items = items |> List.pick(function CmiRegular r when r.text=tr Strings.GroupEditor.ungroup -> Some r.click | _ -> None)
+            ungroup (editor.TabMenu b) ()
+            check (editor.Draft.loose=[b] && editor.Draft.groups.Head.tabs=[a]) "Temporary tab did not return to ungrouped windows"
+            editor.Close()
+            for previews in [false;true] do
+                let editor = GroupEditorForm(desk,[],shown,None,temporary=Set.singleton b,previews=previews)
+                let centre (r:Rectangle) = Point(r.X+r.Width/2,r.Y+r.Height/2)
+                let drag (source:Rectangle) (target:Rectangle) =
+                    editor.MouseDown(centre source)
+                    editor.MouseMove(centre target)
+                    editor.MouseUp(centre target)
+                let tab() = editor.Layout.rows.Head.tabs |> List.find(fst >> (=) b) |> snd
+                check (editor.Layout.loose.Height>0 && editor.Layout.looseTabs.IsEmpty) "Temporary tabs lost their empty return target"
+                drag (tab()) editor.Layout.loose
+                check (editor.Draft.loose=[b] && (DesktopPlan.make desk editor.Draft).detached=[b]) "Dropping a temporary tab did not detach it"
+                drag (snd editor.Layout.looseTabs.Head) (snd editor.Layout.rows.Head.tabs.Head)
+                check (editor.Draft.loose.IsEmpty && editor.Layout.loose.Height>0) "Joining the last temporary window hid the return target"
+                drag (tab()) editor.Layout.loose
+                check (editor.Draft.loose=[b] && editor.Draft.closing.IsEmpty) "A temporary window could not be dragged back"
+                editor.Close()
         // A row with a long first title is named short in the menus, so one title does not set
         // the submenu's width.
         do
@@ -768,16 +1395,99 @@ let main() =
             let editor = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a};{group=Some(IntPtr 2); frame=frame; active=c}],shown,None)
             let room (r:Rectangle) = Point(r.Right-Dpi.scale 80,r.Y+r.Height/2)
             let centre (r:Rectangle) = Point(r.X+r.Width/2,r.Y+r.Height/2)
-            // A click on the band's empty room, with no drag, expands the row; on the expanded
-            // row's strip, it folds it back.
-            let l = editor.Layout
-            editor.MouseDown(room l.rows.[0].band)
-            editor.MouseUp(room l.rows.[0].band)
-            check (editor.Expanded=Some 0 && editor.Selected=a) "A click on a row's empty room did not expand it"
-            let strip = let t = snd editor.Layout.rows.[0].tabs.Head in Point(editor.Layout.rows.[0].band.Right-Dpi.scale 80,t.Y+t.Height/2)
-            editor.MouseDown(strip)
-            editor.MouseUp(strip)
-            check (editor.Expanded=None) "A click on the expanded row's empty room did not fold it back"
+            let pick i keys =
+                let p = room editor.Layout.rows.[i].band
+                editor.MouseDown(p,keys)
+                editor.MouseUp p
+            let row = editor.Layout.rows.Head
+            let tab = snd row.tabs.Head
+            let checkToggleHover() =
+                let arrow = editor.Layout.rows.Head.toggle
+                editor.MouseMove(room row.band)
+                use normal = editor.RenderHovered()
+                editor.MouseMove(centre arrow)
+                use hot = editor.RenderHovered()
+                editor.MouseMove(room row.band)
+                use left = editor.RenderHovered()
+                let x = (centre arrow).X
+                let pixels (image:Bitmap) = [for y in arrow.Top..arrow.Bottom-1 -> image.GetPixel(x,y)]
+                check (pixels hot<>pixels normal && pixels left=pixels normal) "The arrow did not respond to pointer entry and exit"
+            checkToggleHover()
+            toggleRow editor 0
+            checkToggleHover()
+            toggleRow editor 0
+            let edge (image:Bitmap) (r:Rectangle) = image.GetPixel(r.Left,r.Top+r.Height/2)
+            use plain = editor.Render()
+            pick 0 Keys.None
+            use grouped = editor.Render()
+            grouped.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","group-editor-selected.png"))
+            let outline = edge grouped row.band
+            check (outline<>edge plain row.band && edge grouped tab<>outline)
+                  "Group selection should outline the band alone"
+            editor.MouseDown(centre tab)
+            editor.MouseUp(centre tab)
+            use individual = editor.Render()
+            check (edge individual row.band=edge plain row.band && edge individual tab=outline)
+                  "An individual click should restore the tab outline"
+            editor.MouseDown(centre tab)
+            editor.MouseUp(centre tab)
+            check editor.MarkedTabs.IsEmpty "Clicking the same tab did not clear its selection"
+            pick 0 Keys.None
+            pick 0 Keys.None
+            check (editor.MarkedTabs.IsEmpty && editor.Expanded.IsNone) "Clicking the same group did not clear its selection"
+            pick 0 Keys.None
+            check (editor.Expanded.IsNone && editor.MarkedTabs=[a;b]) "Group click did not select all its tabs"
+            pick 1 Keys.Control
+            check (editor.MarkedTabs=[a;b;c]) "Ctrl did not add a group"
+            pick 0 Keys.Control
+            check (editor.MarkedTabs=[c]) "Ctrl did not remove a group"
+            pick 0 Keys.None
+            pick 1 Keys.Shift
+            check (editor.MarkedTabs=[a;b;c]) "Shift did not include the first group"
+            pick 1 Keys.None
+            check (editor.MarkedTabs=[a;b]) "Unmarking a group changed the rest of the selection"
+            pick 1 Keys.None
+            pick 0 Keys.Shift
+            check (editor.MarkedTabs=[a;b;c]) "Shift did not select through the first group"
+            toggleRow editor 0
+            check (editor.Expanded=Some 0 && editor.MarkedTabs=[a;b;c]) "Expansion changed selection"
+            toggleRow editor 0
+            check editor.Expanded.IsNone "The chevron did not fold the group"
+            let reverse = GroupEditorForm({desk with groups=List.rev desk.groups},[],shown,None)
+            let second = room reverse.Layout.rows.[1].band
+            reverse.MouseDown second
+            reverse.MouseUp second
+            let first = centre (snd reverse.Layout.rows.Head.tabs.Head)
+            reverse.MouseDown(first,Keys.Shift)
+            reverse.MouseUp first
+            check (reverse.MarkedTabs=[c;a;b]) "A backwards Shift-click dropped part of the anchor group"
+            reverse.Close()
+            let closing = GroupEditorForm(desk,[],shown,None)
+            let closeAt (near:Point) (p:Point) =
+                closing.MouseMove near
+                use before = closing.RenderHovered()
+                closing.MouseMove p
+                use hot = closing.RenderHovered()
+                let x = p.X+Dpi.scale 6
+                check (before.GetPixel(x,p.Y)<>hot.GetPixel(x,p.Y)) "The close button did not light up on hover"
+                hot.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug",sprintf "group-editor-close-%d.png" closing.Draft.closing.Length))
+                closing.MouseDown p
+                use pressed = closing.RenderHovered()
+                check (hot.GetPixel(x,p.Y)<>pressed.GetPixel(x,p.Y)) "The close button lost the tab strip's pressed state"
+                closing.MouseUp p
+            let tab = snd closing.Layout.rows.Head.tabs.Head
+            closeAt (centre tab) (Point(tab.Right-Dpi.scale 12,tab.Y+Dpi.scale 15))
+            check (closing.Sliding.ContainsKey a && closing.SlideDuration>GroupEditorMetrics.slideMs)
+                  "Closing a tab used the short reorder transition"
+            check (closing.Draft.closing=[a]) "Tab close did not stage only its window"
+            let arrow = closing.Layout.rows.[1].toggle
+            closeAt (room closing.Layout.rows.[1].band) (Point(arrow.Left-arrow.Width/2,arrow.Y+arrow.Height/2))
+            check (closing.Draft.closing=[a;c]) "Group close did not stage its windows"
+            closing.Press(Keys.Control ||| Keys.Z)
+            check (closing.Draft.closing=[a]) "Undo restored more than one close"
+            closing.Press(Keys.Control ||| Keys.Z)
+            check (closing.Draft=desk && DesktopPlan.isEmpty closing.Plan) "Undo retained a pending close"
+            closing.Close()
             let l = editor.Layout
             editor.MouseDown(room l.rows.[0].band)
             editor.MouseMove(Point((room l.rows.[0].band).X,(room l.rows.[0].band).Y+Dpi.scale 12))
@@ -794,6 +1504,12 @@ let main() =
             editor.MouseMove(centre l.newGroup)
             editor.MouseUp(centre l.newGroup)
             check (editor.Draft.groups.Length=1 && editor.Draft.groups.[0].tabs=[c;a;b] && editor.Expanded=None) (sprintf "A row dropped on + New group changed something: %A" editor.Draft)
+            let beforeRowEscape = editor.Draft
+            editor.MouseDown(room editor.Layout.rows.[0].band)
+            editor.MouseMove(Point((room editor.Layout.rows.[0].band).X,(room editor.Layout.rows.[0].band).Y+Dpi.scale 12))
+            editor.Press Keys.Escape
+            editor.MouseUp(Point((room editor.Layout.rows.[0].band).X,(room editor.Layout.rows.[0].band).Y+Dpi.scale 12))
+            check (not editor.IsClosed && editor.Draft=beforeRowEscape) "Escape did not cancel a row drag without closing the editor"
             // A whole row dropped on the bin puts every window of it there, to close on Save.
             do
                 let editor = GroupEditorForm(desk,[{group=Some(IntPtr 1); frame=frame; active=a};{group=Some(IntPtr 2); frame=frame; active=c}],shown,None)
@@ -880,6 +1596,56 @@ let main() =
             printfn "PERF group-editor rows=%d layout=%.1fms render=%.1fms layout-cached-x50=%.2fms" l.rows.Length layoutMs renderMs cachedMs
             check (cachedMs<layoutMs+5.0) "The layout was measured again with nothing changed"
             check (renderMs<2000.0) (sprintf "Drawing a desktop of 12 rows took %.0fms" renderMs)
+            editor.Press Keys.Escape
+            let measureDrag previews =
+                editor.SetPreviews previews
+                let rows = editor.Layout.rows
+                let tabs = rows |> List.take 3 |> List.collect(fun row -> row.tabs)
+                let h,first = tabs.Head
+                let start = Point(first.X+10,first.Y+10)
+                use frame = new Bitmap(editor.Size.Width,editor.Size.Height)
+                editor.Paint frame
+                let before = editor.Draft
+                editor.MouseDown start
+                clock.Restart()
+                for _,r in tabs.Tail do
+                    editor.MouseMove(Point(r.X+r.Width/2,r.Y+10))
+                    editor.Paint frame
+                let elapsed = clock.Elapsed.TotalMilliseconds
+                use expected = editor.Render()
+                let slot = editor.Layout.rows.Head.tabs |> List.tryFind(fun (each,_) -> each=h)
+                slot |> Option.iter(fun (_,r) ->
+                    let x,y = r.X+Dpi.scale 5,r.Y+Dpi.scale 10
+                    check (sameColor (frame.GetPixel(x,y)) (expected.GetPixel(x,y))) "Drag left a stale source tab in the cached picture")
+                check (editor.Drag |> Option.exists(fun d -> d.hwnd=h && d.begun)) "The measured gesture did not drag a tab"
+                printfn "PERF group-editor drag previews=%b %.2fms/move with paint" previews (elapsed/float tabs.Tail.Length)
+                editor.Press Keys.Escape
+                check (editor.Draft=before) "Cancelling the measured drag retained a move"
+            measureDrag false
+            measureDrag true
+            let cards = editor.Layout
+            let card = snd cards.rows.Head.tabs.Head
+            let point = Point(card.X+10,card.Y+10)
+            use viewport = new Bitmap(editor.Size.Width,editor.Size.Height)
+            editor.Paint viewport
+            clock.Restart()
+            for _ in 1..6 do
+                editor.MouseDown point
+                editor.MouseUp point
+                editor.Paint viewport
+            check (obj.ReferenceEquals(cards,editor.Layout) && editor.MarkedTabs.IsEmpty)
+                  "Preview selection rebuilt the layout or left the card marked"
+            printfn "PERF group-editor preview selection with paint %.2fms/click" (clock.Elapsed.TotalMilliseconds/6.0)
+            toggleRow editor 0
+            clock.Restart()
+            for i in 1..6 do
+                let hwnd,r = editor.Layout.rows.Head.tabs.[i%2]
+                let p = Point(r.X+10,r.Y+10)
+                editor.MouseDown p
+                editor.MouseUp p
+                editor.Paint viewport
+                check (editor.Selected=hwnd) "Preview click did not change the expanded content"
+            printfn "PERF group-editor expanded preview switch with paint %.2fms/click" (clock.Elapsed.TotalMilliseconds/6.0)
             editor.Close()
         // The popup takes the size its window is given: wider, the rows take the width; taller than
         // the rows need, the expanded row's content grows into the room. A tab lit under the
@@ -937,6 +1703,8 @@ let main() =
             member _.shutdown() = ()
             member _.setWindowNameOverride _ = ()
             member _.getWindowNameOverride _ = None
+            member _.getTabIcon _ = None
+            member _.setTabIcon(_,_) = ()
             member _.getTabColorOverride _ = None
             member _.setTabColorOverride _ = ()
             member _.getTabColor(_,_) = None
@@ -948,31 +1716,43 @@ let main() =
             member _.ungroupHandMade _ = ()
             member _.groupIcon _ = None
             member _.setGroupIcon(_,_) = ()
+            member _.appWindowsChanged = (Event<unit>()).Publish
             member _.appWindows = List2()
-            member _.appWindowsChanged = (new Event<unit>()).Publish
-            member _.getAutoGroupingEnabled _ = false
+            member _.autoGroupingForApp _ = { selected=false; editable=true }
             member _.setAutoGroupingEnabled _ _ = ()
             member _.tabAppearanceInfo = ThemeService.currentAppearance()
             member _.setHotKey _ _ = true
+            member self.tabMenuState path = TabMenuState.read self Services.filter path
             member _.getHotKey _ = 0
             member _.newTab _ = ()
             member _.activateWindow _ = ()
             member _.suspendTabMonitoring() = suspended.Value <- suspended.Value+1
             member _.resumeTabMonitoring() = suspended.Value <- suspended.Value-1
             member _.llMouse = mouse.Publish
-            member _.paneCandidates() = []
+            member _.windowCandidates _ = []
+            member _.switchGroupWindows _ = ()
             member _.toggleSearch _ = ()
+            member _.saveGroupTemplate _ = ()
+            member _.openGroupTemplate _ = ()
+            member _.editGroupTemplate _ = ()
             member _.saveWorkspace() = ()
             member _.restoreWorkspace() = ()
             member _.restoreWorkspaceNamed _ = ()
             // As the program's: the window leaves its group and stands on its own.
+            member _.moveTabTargets _ = []
             member _.detachTab hwnd =
                 detached.Add hwnd
                 desktopRef.Value |> Option.iter(fun desktop ->
                     desktop.groups.tryFind(fun group -> group.windows.contains((=) hwnd)) |> Option.iter(fun group -> group.removeWindow hwnd))
             member _.editGroups _ = ()
             member _.windowShortcuts() = []
-            member _.setWindowShortcut _ = true})
+            member _.setWindowShortcut _ = true
+            member _.customCommands() = []
+            member _.saveCustomCommand _ = true
+            member _.deleteCustomCommand _ = ()
+            member _.groupShortcuts() = []
+            member _.setGroupShortcut _ = true
+            member _.shortcutHolder _ = None})
         let desktop = Desktop({new IDesktopNotification with
                                 member _.dragDrop _ = ()
                                 member _.dragEnd() = ()}, api, InvokerService.invoker :> IDispatcher)
@@ -1041,15 +1821,46 @@ let main() =
                 onGroup groupA (fun g -> match g.layout with Split s -> SplitView.windows s=[w1;w4] && s.focused=[Second] | _ -> false))
             pumpUntil "The split did not settle" (fun () -> onGroup groupA (fun g -> g.isPlacementIdle))
             check (order groupA=[w1;w4]) (sprintf "The pane tabs did not take layout order: %A" (order groupA))
+            let applyPlan plan =
+                let doneApplying = ref None
+                GroupEditorApply.run plan (fun result -> doneApplying.Value <- Some result)
+                pumpUntil "The split plan did not finish" (fun () -> doneApplying.Value.IsSome)
+                doneApplying.Value.Value
+            // Only one window of a dragged pair arrives. It joins as a tab, leaving the destination intact.
+            let missing = IntPtr 0x5555
+            let partial = {group=Some groupA.hwnd; tabs=[w1;w4;w2;missing]; joining=[w2;missing]; appArrivals=Set.empty
+                           reorder=true; layout=Some(Split(pair w2 missing)); parkedLayouts=None}
+            let landed = applyPlan {detached=[];releaseManual=Map.empty;groups=[partial];closing=[]}
+            check (landed.skipped=[missing] && order groupA=[w1;w4;w2] &&
+                   onGroup groupA (fun g -> g.layouts |> List.map SplitView.paneOrder)=[[w1;w4]])
+                  "A missing member of a dragged split cleared the destination split"
+            // Save a move out of one split past another. The old pair must not pull its tab back.
+            let first,second = pair w1 w4,pair w2 w3
+            let both = {partial with tabs=[w1;w4;w2;w3]; joining=[w3]; layout=Some(Split first); parkedLayouts=Some [second]}
+            applyPlan {detached=[];releaseManual=Map.empty;groups=[both];closing=[]} |> ignore
+            let row = {GroupDraft.ofGroup groupA.hwnd both.tabs Set.empty (Split first) with others=[second]}
+            check (onGroup groupA (fun g -> g.layouts.Length=2)) "The editor did not establish both splits"
+            applyPlan (DesktopPlan.make (rows row) (rows (GroupDraft.moveTab w4 3 row))) |> ignore
+            check (order groupA=[w1;w2;w3;w4] &&
+                   onGroup groupA (fun g -> g.layouts |> List.map SplitView.paneOrder)=[[w2;w3]])
+                  "The old split undid a tab move when the editor saved"
+            // The automatic destination stays eligible for new windows, while a manual one stays manual.
+            let snapshot (info:GroupInfo) = GroupDraft.ofGroup info.hwnd (order info) Set.empty GroupLayout.Single
+            let start = DesktopDraft.ofDesktop [snapshot groupB; snapshot groupA; snapshot made.Head] []
+            let app hwnd = if hwnd=w5 || hwnd=loose then "one" else "two"
+            let regrouped = DesktopDraft.groupByApp app start
+            let result = applyPlan (DesktopPlan.make start regrouped)
+            check (result.moved=1 && onGroup groupB (fun g -> not g.isManual) && onGroup groupA (fun g -> g.isManual))
+                  "Group by app promoted an automatic destination or cleared an existing manual group"
             // A window gone before Save is skipped, and no group is made for it alone.
             let skipped = ref None
-            GroupEditorApply.run {detached=[];groups=[{group=None;tabs=[IntPtr 0x5555];joining=[IntPtr 0x5555];reorder=false;layout=None}];closing=[IntPtr 0x5556]} (fun result -> skipped.Value <- Some result)
+            GroupEditorApply.run {detached=[];releaseManual=Map.empty;groups=[{group=None;tabs=[IntPtr 0x5555];joining=[IntPtr 0x5555];appArrivals=Set.empty;reorder=false;layout=None;parkedLayouts=None}];closing=[IntPtr 0x5556]} (fun result -> skipped.Value <- Some result)
             pumpUntil "The plan for a window that is gone did not finish" (fun () -> skipped.Value.IsSome)
             let gone = skipped.Value.Value
             check (gone.made=0 && gone.skipped=[IntPtr 0x5555] && gone.moved=0 && gone.closed=0) (sprintf "A window gone was not skipped, or one gone from the bin counted as closed: %A" gone)
             // Nothing to do finishes at once.
             let nothing = ref None
-            GroupEditorApply.run {detached=[];groups=[];closing=[]} (fun result -> nothing.Value <- Some result)
+            GroupEditorApply.run {detached=[];releaseManual=Map.empty;groups=[];closing=[]} (fun result -> nothing.Value <- Some result)
             check (nothing.Value.IsSome && nothing.Value.Value.moved=0) "An empty plan did not finish at once"
             printfn "PASS: group editor model, plan and apply pipeline."
         finally

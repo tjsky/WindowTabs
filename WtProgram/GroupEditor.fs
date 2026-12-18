@@ -28,6 +28,7 @@ module GroupEditorMetrics =
     let tabHeight = 30
     let tabMaxWidth = 190
     let tabMinWidth = 44
+    let renameMinWidth = 140
     let tabGap = 8
     let wrapGap = 8
     /// Between the tabs of the panes of one split, which stand together.
@@ -48,6 +49,7 @@ module GroupEditorMetrics =
     let cross = 16
     /// How long a tab takes to slide into its new place.
     let slideMs = 150.0
+    let closeSlideMs = 320.0
     /// How long a row takes to grow into the expanded view, or to fold back.
     let morphMs = 180.0
     /// The split button at the focused cell's bottom right, and its flyout of shapes.
@@ -61,6 +63,13 @@ module GroupEditorMetrics =
 /// allows and centred in it, so the window is seen as it is rather than cut to the cell's shape
 /// (filling the cell was tried: a window not of the cell's shape lost its edges).
 module GroupEditorPicture =
+    /// The carried title can be much narrower than its preview card. Keep the grab point
+    /// inside that title at the same relative position, including a bottom-corner press.
+    let dragOffset (source:Size) (carried:Size) (point:Point) =
+        let along value extent target =
+            if extent<=0 || target<=0 then 0
+            else min (target-1) (max 0 (int(int64 value*int64 target/int64 extent)))
+        Point(along point.X source.Width carried.Width,along point.Y source.Height carried.Height)
     let fit (picture:Rectangle) (source:Sz) =
         if source.width<=0 || source.height<=0 || picture.Width<=0 || picture.Height<=0 then picture
         else
@@ -84,6 +93,7 @@ type DragAim =
     | CellEdge of row:int * PanePath * SplitAxis * Side
     /// The bin, whose windows close on Save.
     | CloseRow
+    | LooseRow
     /// The band under the New group row: a row of the one window, a group of its own.
     | NewGroupRow
     /// The band a row left empty while the drag lasts: the tab carried back onto it puts the group back.
@@ -97,6 +107,7 @@ type RowAim =
     | IntoRow of int
     /// The bin: every window of the row closes on Save.
     | CloseAll
+    | UngroupAll
 
 /// A whole row in hand, taken by its band's empty room: which row, where the press was in
 /// its band, where the pointer is, and what it is aimed at.
@@ -113,6 +124,7 @@ type GroupEditorDrag = { hwnd:IntPtr; start:Point; at:Point; aim:DragAim option;
 type GroupEditorRowLayout = {
     index:int
     band:Rectangle
+    toggle:Rectangle
     expanded:bool
     tabs:(IntPtr * Rectangle) list
     picture:Rectangle
@@ -138,7 +150,7 @@ type GhostPlace =
 
 /// A row growing or folding: the picture as it was, with where its rows, loose row and bottom
 /// stood, blended towards the picture as it is over a few frames.
-type GroupEditorMorph = { from:Bitmap; fromRows:Rectangle list; fromLoose:int; fromHeight:int; start:DateTime }
+type GroupEditorMorph = { from:Bitmap; fromRows:Rectangle list; fromPanels:Rectangle list; fromTabs:Map<IntPtr,Rectangle>; fromLoose:int; fromHeight:int; start:DateTime }
 
 /// Where the picture's parts are, in the popup's own coordinates before scrolling.
 type GroupEditorLayout = {
@@ -179,31 +191,102 @@ type GroupEditorDragImage(owner:Form) =
             (WindowsExtendedStyles.WS_EX_LAYERED ||| WindowsExtendedStyles.WS_EX_TOOLWINDOW |||
              WindowsExtendedStyles.WS_EX_NOACTIVATE ||| WindowsExtendedStyles.WS_EX_TRANSPARENT)
     let window = os.windowFromHwnd(helper.hwnd)
+    let mutable shown : Bitmap option = None
     do window.setParent(os.windowFromHwnd(owner.Handle))
     member _.Show(image:Bitmap,at:Point) =
-        Win32Helper.UpdateLayeredWindow(helper.hwnd,at,image,255uy)
-        window.showNoActivate()
-    member _.Hide() = window.hide()
+        match shown with
+        | Some previous when obj.ReferenceEquals(previous,image) -> window.updateLocation(at.Pt)
+        | _ ->
+            Win32Helper.UpdateLayeredWindow(helper.hwnd,at,image,255uy)
+            window.showNoActivate()
+            shown <- Some image
+    member _.Hide() =
+        window.hide()
+        shown <- None
     interface IDisposable with
         member _.Dispose() = (helper :?> IDisposable).Dispose()
 
-/// `front` is the frame of the window in front as it opens: the popup opens centred on that
-/// window's screen.
-type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:GroupEditorWindow list, expanded:int option, ?front:Rect) =
+/// Synthetic tab IDs only live inside the editor. Resolve them before planning any native work.
+type GroupEditorSave = {
+    original:DesktopDraft
+    draft:DesktopDraft
+    pending:Map<IntPtr,IntPtr>
+    names:Map<IntPtr,string option> }
+with
+    member this.Launches =
+        this.pending |> Map.toList |> List.filter(fun (id,_) ->
+            match DesktopDraft.find id this.draft with InGroup _ | Loose -> true | _ -> false)
+    member private this.Materialize(opened:Map<IntPtr,IntPtr>) =
+        let actual h = opened.TryFind h |> Option.defaultValue h
+        let keep h = not(this.pending.ContainsKey h) || opened.ContainsKey h
+        let rec node = function
+            | Leaf(Occupied h) -> Leaf(Occupied(actual h))
+            | Leaf Empty -> Leaf Empty
+            | Branch t -> Branch(tree t)
+        and tree t = {t with first=node t.first; second=node t.second}
+        let rows = this.draft.groups |> List.choose(fun row ->
+            let row = row.tabs |> List.filter(keep >> not) |> List.fold(fun g h -> GroupDraft.removeWindow h g) row
+            if row.tabs.IsEmpty then None else
+            Some {row with tabs=List.map actual row.tabs; pinned=Set.map actual row.pinned
+                           appArrivals=Set.map actual row.appArrivals; panes=Option.map node row.panes
+                           others=row.others |> List.map(fun s -> {s with tree=tree s.tree})})
+        let after = {this.draft with groups=rows; loose=this.draft.loose |> List.filter keep |> List.map actual
+                                     closing=this.draft.closing |> List.filter keep}
+        let changes = this.names |> Map.toList |> List.choose(fun (id,name) ->
+            match DesktopDraft.find (actual id) after with
+            | InGroup _ | Loose -> Some(actual id,name)
+            | _ -> None)
+        after,changes
+
+    member this.Resolve opened =
+        let after,changes = this.Materialize opened
+        DesktopPlan.make this.original after,changes
+
+    /// Only the arriving tab can join. Earlier edits, including closes, have already run.
+    member this.Arrival(opened:Map<IntPtr,IntPtr>,hwnd) =
+        let after,_ = this.Materialize opened
+        after.groups |> List.tryFind(fun row -> List.contains hwnd row.tabs)
+        |> Option.map(fun row ->
+            let prior = GroupDraft.removeWindow hwnd row
+            let layout = GroupDraft.toLayout row
+            let others = GroupDraft.savedOthers row
+            let changed = layout<>GroupDraft.toLayout prior || others<>GroupDraft.savedOthers prior
+            prior,{group=row.group; tabs=row.tabs; joining=[hwnd]; appArrivals=Set.intersect row.appArrivals (Set.singleton hwnd)
+                   reorder=true; layout=(if changed then Some layout else None)
+                   parkedLayouts=(if changed then Some others else None)})
+
+/// The editor opens on the screen of the foreground window.
+type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:GroupEditorWindow list, expanded:int option, ?front:Rect, ?previews:bool, ?appKey:(IntPtr -> string), ?temporary:Set<IntPtr>, ?originalTitle:(IntPtr -> string)) =
+    let temporary = defaultArg temporary Set.empty
     let palette = SettingsColors.current()
     let highContrast = SystemInformation.HighContrast
     let scale = Dpi.scale
-    let bodyFont = SettingsUi.bodyFont()
-    let hintFont = SettingsUi.font (SettingsUi.smallFamily()) 9.0f FontStyle.Regular
+    let bodyFont = SettingsUi.defaultBodyFont()
+    let hintFont = SettingsUi.font (UiFace.small (SettingsUi.defaultFamily())) 9.0f FontStyle.Regular
     let before = draft
+    let mutable previews = defaultArg previews (SettingsCatalog.toggleDefault "groupEditorPreviews" false)
+    let mutable pendingPreviews : bool option = None
+    let previewChanged = Event<bool>()
+    let previewThumbs = new GroupEditorPreviews()
+    let dragScrollTimer = new Timer(Interval=30)
+    let mutable pointer = Point.Empty
     let mutable current = draft
     /// The group of the row expanded, by its strip, or by its first tab for a group made here.
     let mutable expandedKey : (IntPtr option * IntPtr) option =
         expanded |> Option.bind(fun index -> draft.groups |> List.tryItem index) |> Option.map(fun g -> g.group,List.head g.tabs)
+    let selection = TabSelection(explicitMarks=true)
+    let ordered() = (current.groups |> List.collect(fun g -> g.tabs)) @ current.loose @ current.closing
+    let mutable batchSlot : (int * int) option = None
+    let mutable batch = []
+    let mutable completeClick : unit -> unit = ignore
+    let mutable modifiedPress = false
     let mutable selected = IntPtr.Zero
     /// The cell the keys moved the focus to, in place of the selected tab's.
     let mutable cellFocus : PanePath option = None
     let mutable hovered : IntPtr option = None
+    let mutable hotButtonBounds : Rectangle option = None
+    let mutable hoveredRow : int option = None
+    let mutable pendingButton : (Rectangle * (unit -> unit)) option = None
     let mutable hoveredCell : PanePath option = None
     /// The row whose split button is under the pointer.
     let mutable hoveredButton : int option = None
@@ -233,7 +316,13 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let mutable sliding : Map<IntPtr,Rectangle> = Map.empty
     let mutable slideStart = DateTime.MinValue
     let slideTimer = new Timer(Interval=15)
-    let slideDone() = (DateTime.UtcNow-slideStart).TotalMilliseconds>=GroupEditorMetrics.slideMs
+    let mutable closingSlide = false
+    let slideDuration() = if closingSlide then GroupEditorMetrics.closeSlideMs else GroupEditorMetrics.slideMs
+    let slideDone() = (DateTime.UtcNow-slideStart).TotalMilliseconds>=slideDuration()
+    let menuImages = ResizeArray<Img>()
+    let clearMenuImages() =
+        for image in menuImages do image.bitmap.Dispose()
+        menuImages.Clear()
     let mutable menu : ThemedContextMenu option = None
     /// The full name of the tab under the pointer, where the tab cuts it short: shown once the
     /// pointer has rested on it, as on the strip, and moved straight to the next cut tab while
@@ -261,20 +350,35 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             let t = min 1.0 ((DateTime.UtcNow-m.start).TotalMilliseconds/GroupEditorMetrics.morphMs)
             1.0-(1.0-t)*(1.0-t)*(1.0-t)) |> Option.defaultValue 1.0
     let morphLerp (t:float) (a:int) (b:int) = a+int(Math.Round(float(b-a)*t))
+    let morphRect t (a:Rectangle) (b:Rectangle) =
+        Rectangle(morphLerp t a.X b.X,morphLerp t a.Y b.Y,morphLerp t a.Width b.Width,morphLerp t a.Height b.Height)
+    let animatedTab hwnd rect =
+        morph |> Option.bind(fun m -> m.fromTabs.TryFind hwnd) |> Option.map(fun before -> morphRect (morphT()) before rect) |> Option.defaultValue rect
     let endMorph() =
         morphTimer.Stop()
         morph |> Option.iter(fun m -> m.from.Dispose())
         morph <- None
     let ended = Event<unit>()
-    let saved = Event<DesktopPlan>()
+    let saved = Event<GroupEditorSave>()
+    let template = Event<(IntPtr * bool) list>()
+    let mutable names : Map<IntPtr,string option> = Map.empty
+    let mutable pending : Map<IntPtr,IntPtr> = Map.empty
+    let source h = pending.TryFind h |> Option.defaultValue h
+    let mutable loadedIcons : Map<IntPtr,Image> = Map.empty
     let byHwnd = windows |> List.map(fun window -> window.hwnd,window) |> Map.ofList
-    let nameOf hwnd = byHwnd.TryFind hwnd |> Option.map(fun window -> window.name) |> Option.defaultValue ""
-    let iconOf hwnd = byHwnd.TryFind hwnd |> Option.bind(fun window -> window.icon)
+    let nameOf hwnd =
+        match names.TryFind hwnd with
+        | Some(Some value) -> value
+        | _ when pending.ContainsKey hwnd -> tr Strings.TabMenu.newTab
+        | Some None when originalTitle.IsSome -> originalTitle.Value hwnd
+        | _ -> byHwnd.TryFind hwnd |> Option.map(fun window -> window.name) |> Option.defaultValue ""
+    let iconOf id = let hwnd = source id in loadedIcons.TryFind hwnd |> Option.orElseWith(fun () -> byHwnd.TryFind hwnd |> Option.bind(fun window -> window.icon))
     let hasPicture hwnd = byHwnd.TryFind hwnd |> Option.exists(fun window -> not window.minimized)
     let fallbackFrame = rows |> List.tryHead |> Option.map(fun row -> row.frame) |> Option.defaultValue (Rect(Pt(),Sz(1600,900)))
     /// The screen the popup opens on: the one with the window in front, or the first row's.
     let area = Screen.FromRectangle((defaultArg front fallbackFrame).Rectangle).WorkingArea
     let pad = scale GroupEditorMetrics.padding
+    let headerHeight = scale 44
     /// The popup's width and height follow its window: as it opens, what the rows need within
     /// the screen; sized by the user, maximized or not, whatever they made it.
     let mutable width = min (scale GroupEditorMetrics.width) (area.Width-scale 32)
@@ -289,7 +393,21 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let mutable fixedHeight : int option = None
     let viewHeight (l:GroupEditorLayout) = match fixedHeight with Some h -> h | None -> min l.height heightLimit
     let rowPad = scale GroupEditorMetrics.rowPadding
+    let actionSize = scale 24
+    let actionWidth = 2*actionSize+scale 6
+    let rowClose (row:GroupEditorRowLayout) = Rectangle(row.toggle.X-actionSize,row.toggle.Y,actionSize,actionSize)
+    let tabClose (r:Rectangle) =
+        let side = scale 18
+        Rectangle(r.Right-scale 2-side,r.Y+(scale GroupEditorMetrics.tabHeight-side)/2,side,side)
     let groups() = current.groups
+    /// Keep group clicks distinct from individually selecting every tab, even in a one-tab group.
+    let mutable groupMarks = Set.empty<IntPtr>
+    let updateGroupMarks() =
+        groupMarks <-
+            groups()
+            |> List.filter(fun g -> g.tabs |> List.forall(fun h -> groupMarks.Contains h && selection.contains h))
+            |> List.collect(fun g -> g.tabs)
+            |> Set.ofList
     let groupAt index = current.groups |> List.tryItem index
     /// The row's frame and active tab as it stands; a group made here takes the first row's frame.
     let infoOf index =
@@ -322,13 +440,14 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let selectedFill = if highContrast then SystemColors.Highlight else tint palette.accent surface 0.28
     let accent = if highContrast then SystemColors.Highlight else palette.accent
     let textOn = if highContrast then SystemColors.WindowText else palette.text
-    let rowFill = if highContrast then SystemColors.Control else palette.surface
+    let rowFill =
+        if highContrast then SystemColors.Control
+        elif ThemeService.currentIsDark() then palette.surface
+        else tint palette.text palette.background 0.035
     let looseFill = if highContrast then SystemColors.Control else tint palette.surface palette.background 0.5
     /// The bin's edge, and what lights it under a drag: the red Windows warns in, as a refusal is
     /// said in the palette, since what goes in it closes.
-    let warning =
-        if highContrast then SystemColors.WindowText
-        elif ThemeService.currentIsDark() then Color.FromRGB(0xFF99A4) else Color.FromRGB(0xC42B1C)
+    let warning = palette.error
     let tabFill = if highContrast then SystemColors.Window else palette.selection
     /// The content's colour, which the selected tab takes to join it: a tab is lit no other way.
     let contentFill = if highContrast then SystemColors.Control else palette.background
@@ -341,26 +460,26 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let measure (font:Font) (text:string) = TextRenderer.MeasureText(text,font,Size(Int32.MaxValue,Int32.MaxValue),TextFormatFlags.NoPadding ||| TextFormatFlags.SingleLine).Width
     let rounded (r:Rectangle) radius = SettingsShapes.rounded (RectangleF(float32 r.X,float32 r.Y,float32 r.Width,float32 r.Height)) (float32 radius)
     /// Rounded at the top only: a tab standing on the content, as the strip's tabs do.
-    let roundedTop (r:Rectangle) (radius:int) =
+    let roundedTop (r:Rectangle) (radius:int) closeBottom =
         let path = new Drawing2D.GraphicsPath()
         let d = float32(min (2*radius) (min r.Width r.Height))
         let x,y,w,h = float32 r.X,float32 r.Y,float32 r.Width,float32 r.Height
         if d>0.0f then
+            path.AddLine(x,y+h,x,y+d/2.0f)
             path.AddArc(x,y,d,d,180.0f,90.0f)
             path.AddArc(x+w-d,y,d,d,270.0f,90.0f)
             path.AddLine(x+w,y+d/2.0f,x+w,y+h)
-            path.AddLine(x+w,y+h,x,y+h)
         else path.AddRectangle(r)
-        path.CloseFigure()
+        if closeBottom then path.CloseFigure()
         path
     let toRect (r:Rectangle) = Rect(Pt(r.X,r.Y),Sz(r.Width,r.Height))
     let gap = scale SplitMetrics.gap
     let minPane = scale SplitMetrics.minPane
     let fitsIn index (candidate:GroupDraft) = GroupDraft.fits gap minPane (infoOf index).frame candidate
-    /// A tab's width: its name, measured once since the names do not change while the popup is
-    /// up, the icon, the same room at either end, and room for the pane mark while it is in one.
+    /// Cache title measurements until a rename or history change.
     let widths = Dictionary<IntPtr,int>()
-    let naturalWidth hwnd =
+    let closeRoom = scale 12
+    let titleWidth hwnd =
         let name =
             match widths.TryGetValue hwnd with
             | true,w -> w
@@ -368,42 +487,76 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 let w = measure bodyFont (nameOf hwnd)
                 widths.[hwnd] <- w
                 w
+        name+scale GroupEditorMetrics.iconSize+scale 8+scale 6+scale 5
+    let naturalWidth hwnd =
         // Room after the name for the seam button, which stands half over the tab's end.
         let seamAfter = current.groups |> List.exists(GroupDraft.seamAfter hwnd)
-        name+scale GroupEditorMetrics.iconSize+scale 19+(if seamAfter then scale 8 else 0)
-    let tabWidth hwnd = min (scale GroupEditorMetrics.tabMaxWidth) (naturalWidth hwnd)
+        titleWidth hwnd+(if seamAfter then scale 8 else 0)
+    let mutable editing : IntPtr option = None
+    let fitEditor hwnd width =
+        if editing=Some hwnd then max (scale GroupEditorMetrics.renameMinWidth) width else width
+    let tabWidth hwnd = min (scale GroupEditorMetrics.tabMaxWidth) (naturalWidth hwnd) |> fitEditor hwnd
     /// Whether the tab, at the width it got, cuts its name short.
-    let nameCut hwnd (r:Rectangle) = r.Width<naturalWidth hwnd
+    let nameCut hwnd (r:Rectangle) =
+        r.Width < (if List.contains hwnd current.closing then naturalWidth hwnd else titleWidth hwnd+closeRoom)
+
+    /// Share only the space left after wrapping, so the close button never costs a line.
+    let reserveCloseRoom right (tabs:(IntPtr * Rectangle) list) =
+        if previews then tabs else
+        tabs |> List.groupBy(fun (_,r) -> r.Y) |> List.collect(fun (_,line) ->
+            let spare = right-(snd (List.last line)).Right
+            if spare<=0 then line else
+            let requests = line |> List.map(fun (hwnd,r) ->
+                if List.contains hwnd current.closing then 0
+                else max 0 (min (scale GroupEditorMetrics.tabMaxWidth) (titleWidth hwnd+closeRoom)-r.Width))
+            let total = List.sum requests
+            if total=0 then line else
+            let room = min total spare
+            let offset requested = room*requested/total
+            List.zip line requests |> List.mapFold(fun used ((hwnd,r),extra) ->
+                let shift = offset used
+                let added = offset (used+extra)-shift
+                (hwnd,Rectangle(r.X+shift,r.Y,r.Width+added,r.Height)),used+extra) 0 |> fst)
 
     /// The caption after the title: the rows and the windows in all.
     let summary() = tr (Strings.GroupEditor.summary (groups()).Length ((groups() |> List.sumBy(fun g -> g.tabs.Length))+current.loose.Length))
 
     /// The gap after a tab: closed to a sliver between the tabs of the panes of one split, which
     /// stand together, so the strip says which windows share the content.
-    let gapBetween (inPane:IntPtr -> bool) a b = if inPane a && inPane b then scale GroupEditorMetrics.paneGap else scale GroupEditorMetrics.tabGap
+    let gapBetween (inPane:IntPtr -> IntPtr -> bool) a b = if inPane a b then scale GroupEditorMetrics.paneGap else scale GroupEditorMetrics.tabGap
     /// Tabs wrapped into lines within the width, from the top left.
-    let wrapTabs (inPane:IntPtr -> bool) (order:IntPtr list) (left:int) (top:int) (width:int) =
-        let lineGap,tabHeight = scale GroupEditorMetrics.wrapGap,scale GroupEditorMetrics.tabHeight
+    let wrapTabs (inPane:IntPtr -> IntPtr -> bool) (order:IntPtr list) (left:int) (top:int) (width:int) =
+        let lineGap = scale GroupEditorMetrics.wrapGap
+        let tabHeight = scale (GroupEditorMetrics.tabHeight + if previews then GroupEditorPreview.height else 0)
+        // Let preview cards give up a little width before losing a column to the row buttons.
+        let gap = scale GroupEditorMetrics.tabGap
+        let columns = max 1 ((width+gap)/(scale 164+gap))
+        let cardWidth = min (scale GroupEditorPreview.width) ((width+gap)/columns-gap)
         let placed,(_,y,_) =
             order |> List.mapFold(fun (x,y,prev) hwnd ->
-                let w = min width (tabWidth hwnd)
+                let w = min width (if previews then fitEditor hwnd cardWidth else tabWidth hwnd)
                 let x = match prev with Some p -> x+gapBetween inPane p hwnd | None -> x
                 let x,y = if x>left && x+w>left+width then left,y+tabHeight+lineGap else x,y
                 (hwnd,Rectangle(x,y,w,tabHeight)),(x+w,y,Some hwnd)) (left,top,None)
-        placed,(if order.IsEmpty then top else y+tabHeight)
+        reserveCloseRoom (left+width) placed,(if order.IsEmpty then top else y+tabHeight)
     /// Tabs in one line, all shrunk alike when they overflow.
-    let stripTabs (inPane:IntPtr -> bool) (order:IntPtr list) (left:int) (top:int) (width:int) =
+    let stripTabs (inPane:IntPtr -> IntPtr -> bool) (order:IntPtr list) (left:int) (top:int) (width:int) =
         if order.IsEmpty then []
         else
             let natural = order |> List.map tabWidth
             let gaps = order |> List.pairwise |> List.map(fun (a,b) -> gapBetween inPane a b)
-            let total = List.sum natural+List.sum gaps
-            let factor = if total>width then float(width-List.sum gaps)/float(List.sum natural) else 1.0
+            // Only the other tabs shrink while the title field has focus.
+            let reserved = editing |> Option.filter(fun h -> List.contains h order) |> Option.map tabWidth |> Option.defaultValue 0
+            let available = width-List.sum gaps-reserved
+            let flexible = List.sum natural-reserved
+            let factor = if flexible>0 && flexible>available then float available/float flexible else 1.0
             List.zip3 order natural (gaps@[0]) |> List.mapFold(fun x (hwnd,wanted,gap) ->
-                let w = max (scale GroupEditorMetrics.tabMinWidth) (int(float wanted*factor))
+                let w = if editing=Some hwnd then wanted else max (scale GroupEditorMetrics.tabMinWidth) (int(float wanted*factor))
                 (hwnd,Rectangle(x,top,w,scale GroupEditorMetrics.tabHeight)),x+w+gap) left |> fst
+            |> reserveCloseRoom (left+width)
     /// The cells of a group's picture with the window shown: its split's leaves, or the one cell.
     let cellsOf (g:GroupDraft) (shown:IntPtr) (picture:Rectangle) (cellGap:int) =
+        let g = GroupDraft.forWindow shown g
         match g.panes,GroupDraft.pathOf shown g with
         | Some(Branch tree),Some path ->
             SplitGeometry.leafRects cellGap (toRect picture) (Branch tree) [] |> List.map(fun (path,pane,rect) -> path,pane,rect.Rectangle),Some path
@@ -442,38 +595,88 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let noteHeight() =
         min (2*hintFont.Height) (TextRenderer.MeasureText(noteText(),hintFont,Size(noteWidth(),Int32.MaxValue),noteFlags).Height)
 
+    let panelBand (row:GroupEditorRowLayout) =
+        if previews && row.expanded then Rectangle.Inflate(row.picture,rowPad,rowPad) else Rectangle.Empty
+
+    let rowBounds (row:GroupEditorRowLayout) =
+        if previews && row.expanded then Rectangle.Union(row.band,panelBand row) else row.band
+
     /// The layout for the width, the expanded row's content as tall as its frame's shape asks
     /// within its bounds, the upper one raised by the room the window leaves under the rows.
     let computeLayout (room:int) : GroupEditorLayout =
         let expandedIndex = expandedRow()
-        let mutable y = pad
+        let mutable y = headerHeight+pad/2
         // The ghost holds the place the tab in hand came from among the tabs there.
         let ghost = ghostPlace()
         let ghostHwnd = drag |> Option.map(fun d -> d.hwnd) |> Option.defaultValue IntPtr.Zero
         let insertAt slot (tabs:IntPtr list) = let n = min slot tabs.Length in (List.take n tabs)@[ghostHwnd]@(List.skip n tabs)
         let inHand = if lifted then drag |> Option.map(fun d -> d.hwnd) else None
         let standing (tabs:IntPtr list) = match inHand with Some hwnd -> tabs |> List.filter((<>) hwnd) | None -> tabs
-        let rowTabs index (g:GroupDraft) = match ghost with Some(GhostInRow(row,slot)) when row=index -> insertAt slot (standing g.tabs) | _ -> standing g.tabs
-        let paneOf (g:GroupDraft) = let panes = GroupDraft.paneWindows g in fun hwnd -> List.contains hwnd panes
+        let rowTabs index (g:GroupDraft) =
+            match batchSlot with
+            | Some(row,slot) when row=index ->
+                let rest = g.tabs |> List.filter(fun hwnd -> not(List.contains hwnd batch))
+                let at = min slot rest.Length
+                List.take at rest @ batch @ List.skip at rest
+            | _ -> match ghost with Some(GhostInRow(row,slot)) when row=index -> insertAt slot (standing g.tabs) | _ -> standing g.tabs
+        let paneOf (g:GroupDraft) a b = (GroupDraft.partingAxis a b g).IsSome
         let looseNow = match ghost with Some(GhostInLoose slot) -> insertAt slot (standing current.loose) | _ -> standing current.loose
         let vacatedRects = ResizeArray<Rectangle>()
         let placeholders index =
             for _,h,_ in vacated |> List.filter(fun (p,_,_) -> p=index) do
                 vacatedRects.Add(Rectangle(pad,y,inner,h))
                 y <- y+h+scale GroupEditorMetrics.rowGap
-        let rowLayouts =
+        let gap = scale GroupEditorMetrics.rowGap
+        let halfWidth = (inner-gap)/2
+        let measured =
             groups() |> List.mapi(fun index g ->
+                let order = rowTabs index g
+                let naturalWidth =
+                    order.Length*scale GroupEditorPreview.width+2*rowPad+actionWidth+
+                    (order |> List.pairwise |> List.sumBy(fun (a,b) -> gapBetween (paneOf g) a b))
+                index,g,previews && naturalWidth<=halfWidth)
+        let mutable halfPending = false
+        let mutable lineBottom = y
+        let finishLine() =
+            if halfPending then
+                y <- lineBottom+gap
+                halfPending <- false
+        let rowLayouts =
+            measured |> List.map(fun (index,g,fitsHalf) ->
+                if vacated |> List.exists(fun (p,_,_) -> p=index) then finishLine()
                 placeholders index
+                let order = rowTabs index g
+                let small = fitsHalf
+                if not small then finishLine()
                 let top = y
+                let left = if small && halfPending then pad+halfWidth+gap else pad
+                let bandWidth = if small then halfWidth else inner
+                let tabRoom = bandWidth-2*rowPad-actionWidth
+                let toggle = Rectangle(left+bandWidth-rowPad-actionSize,top+rowPad+(scale GroupEditorMetrics.tabHeight-actionSize)/2,actionSize,actionSize)
+                let advance bottom =
+                    if small && not halfPending then
+                        halfPending <- true
+                        lineBottom <- bottom
+                    elif small then
+                        lineBottom <- max lineBottom bottom
+                        finishLine()
+                    else y <- bottom+gap
                 let info = infoOf index
                 if expandedIndex=Some index then
                     let stripTop = top+rowPad
-                    let tabs = stripTabs (paneOf g) (rowTabs index g) (pad+rowPad) (stripTop+scale GroupEditorMetrics.stripHeight-scale GroupEditorMetrics.tabHeight) (inner-2*rowPad)
-                    let contentWidth = inner-2*rowPad
+                    let tabs,stripBottom =
+                        if previews then wrapTabs (paneOf g) (rowTabs index g) (left+rowPad) stripTop tabRoom
+                        else
+                            let strip = stripTabs (paneOf g) order (left+rowPad) stripTop tabRoom
+                            if strip |> List.exists(fun (_,r) -> r.Right>left+rowPad+tabRoom) then
+                                wrapTabs (paneOf g) order (left+rowPad) stripTop tabRoom
+                            else strip,stripTop+scale GroupEditorMetrics.stripHeight
+                    let contentWidth = (if previews then inner else bandWidth)-2*rowPad
                     let contentHeight =
                         let byFrame = if info.frame.width>0 then int(int64 contentWidth*int64 info.frame.height/int64 info.frame.width) else contentWidth*9/16
                         max (scale GroupEditorMetrics.contentMin) (min (scale GroupEditorMetrics.contentMax+room) byFrame)
-                    let content = Rectangle(pad+rowPad,stripTop+scale GroupEditorMetrics.stripHeight,contentWidth,contentHeight)
+                    let contentTop = if previews then stripBottom+2*rowPad+gap else stripBottom
+                    let content = Rectangle((if previews then pad else left)+rowPad,contentTop,contentWidth,contentHeight)
                     let cells,ownCell = cellsOf g selected content (scale GroupEditorMetrics.cellGap)
                     let focused =
                         match cellFocus with
@@ -492,28 +695,30 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                             let panelTop = button.Y-scale 8-fpad*2-h
                             GroupDraft.shapes |> List.mapi(fun i shape -> shape,Rectangle(left+fpad+i*(w+fgap),panelTop+fpad,w,h))
                         | _ -> []
-                    y <- content.Bottom+rowPad+scale GroupEditorMetrics.rowGap
-                    {index=index; band=Rectangle(pad,top,inner,content.Bottom+rowPad-top); expanded=true; tabs=tabs; picture=content; cells=cells
+                    advance (content.Bottom+rowPad)
+                    {index=index; toggle=toggle; band=Rectangle(left,top,bandWidth,(if previews then stripBottom+rowPad else content.Bottom+rowPad)-top); expanded=true; tabs=tabs; picture=content; cells=cells
                      focused=focused; splitButton=splitButton; shapes=shapes}
                 else
-                    // Folded: the tabs alone.
-                    let tabs,tabsBottom = wrapTabs (paneOf g) (rowTabs index g) (pad+rowPad) (top+rowPad) (inner-2*rowPad)
+                    // Adjacent small groups share a line without changing their order.
+                    let tabs,tabsBottom = wrapTabs (paneOf g) order (left+rowPad) (top+rowPad) tabRoom
                     let bottom = max tabsBottom (top+rowPad+scale GroupEditorMetrics.tabHeight)+rowPad
-                    y <- bottom+scale GroupEditorMetrics.rowGap
-                    {index=index; band=Rectangle(pad,top,inner,bottom-top); expanded=false; tabs=tabs; picture=Rectangle.Empty; cells=[]
+                    advance bottom
+                    {index=index; toggle=toggle; band=Rectangle(left,top,bandWidth,bottom-top); expanded=false; tabs=tabs; picture=Rectangle.Empty; cells=[]
                      focused=None; splitButton=None; shapes=[]})
+            |> List.sortBy(fun row -> row.index)
+        finishLine()
         placeholders (groups()).Length
         let looseTop = y
-        let looseTabs,looseBottom = wrapTabs (fun _ -> false) looseNow (pad+rowPad) (looseTop+rowPad) (inner-3*rowPad-scale GroupEditorMetrics.labelWidth)
+        let looseTabs,looseBottom = wrapTabs (fun _ _ -> false) looseNow (pad+rowPad) (looseTop+rowPad) (inner-3*rowPad-scale GroupEditorMetrics.labelWidth)
         let looseBottom = max looseBottom (looseTop+rowPad+scale GroupEditorMetrics.tabHeight)+rowPad
-        // The windows in no group, only while there are any: nothing is dropped there.
-        let loose = if looseNow.IsEmpty then Rectangle(pad,looseTop,inner,0) else Rectangle(pad,looseTop,inner,looseBottom-looseTop)
+        // Keep the return target after the last temporary window joins a group.
+        let loose = Rectangle(pad,looseTop,inner,if looseNow.IsEmpty && temporary.IsEmpty then 0 else looseBottom-looseTop)
         // The band for a group of one, always there, as tall as an empty row, so the bands under
         // the rows line up.
         let newGroup = Rectangle(pad,(if loose.Height>0 then loose.Bottom+scale GroupEditorMetrics.rowGap else looseTop),inner,2*rowPad+scale GroupEditorMetrics.tabHeight)
         // The bin last, under everything that keeps a window: a tab reaches it only on purpose.
         let closingTop = newGroup.Bottom+scale GroupEditorMetrics.rowGap
-        let closingTabs,closingBottom = wrapTabs (fun _ -> false) (standing current.closing) (pad+rowPad) (closingTop+rowPad) (inner-3*rowPad-scale GroupEditorMetrics.labelWidth)
+        let closingTabs,closingBottom = wrapTabs (fun _ _ -> false) (standing current.closing) (pad+rowPad) (closingTop+rowPad) (inner-3*rowPad-scale GroupEditorMetrics.labelWidth)
         let closingBottom = max closingBottom (closingTop+rowPad+scale GroupEditorMetrics.tabHeight)+rowPad
         let closing = Rectangle(pad,closingTop,inner,closingBottom-closingTop)
         let buttonSize = Size(scale GroupEditorMetrics.buttonWidth,scale GroupEditorMetrics.buttonHeight)
@@ -581,7 +786,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     /// content, a cell's edge, the whole content's edge or a cell's middle; the loose row; the
     /// new group's band.
     let aimAt (l:GroupEditorLayout) (pt:Point) (dragged:IntPtr) =
-        let inRow = l.rows |> List.tryFind(fun row -> row.band.Contains pt)
+        let inRow = l.rows |> List.tryFind(fun row -> (row.band.Contains pt || row.picture.Contains pt))
         match inRow with
         | Some row when row.expanded ->
             if pt.Y<row.picture.Y then Some(StripSlot(row.index,slotAt row.tabs pt dragged))
@@ -591,7 +796,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 match row.cells |> List.tryFind(fun (_,pane,r) -> pane=Empty && r.Contains pt) with
                 | Some(path,_,_) -> Some(CellMiddle(row.index,path))
                 | None ->
-                    let split = groupAt row.index |> Option.bind(fun g -> match g.panes with Some(Branch tree) -> Some {tree=tree;focused=[]} | _ -> None)
+                    let split = groupAt row.index |> Option.map (GroupDraft.forWindow selected) |> Option.bind(fun g -> match g.panes with Some(Branch tree) -> Some {tree=tree;focused=[]} | _ -> None)
                     match SplitGeometry.dropAt (Pt(pt.X,pt.Y)) (scale SplitMetrics.edgeZone) (scale SplitMetrics.outerZone) (scale GroupEditorMetrics.cellGap) (toRect row.picture) split with
                     | Some((path,axis,side),_) -> Some(CellEdge(row.index,path,axis,side))
                     // The middle of a cell of a split takes the window for that pane; the whole content,
@@ -604,6 +809,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         | Some row -> Some(StripSlot(row.index,slotAt row.tabs pt dragged))
         | None ->
             if l.closing.Contains pt then Some CloseRow
+            elif l.loose.Contains pt && temporary.Contains dragged then Some LooseRow
             elif l.newGroup.Contains pt then Some NewGroupRow
             else
                 match l.vacated |> List.tryFindIndex(fun r -> r.Contains pt) with
@@ -624,7 +830,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                     moved,(match DesktopDraft.find hwnd moved with InGroup at -> at | _ -> row)
             let g = moved.groups.[at]
             let anchor = if expandedRow()=Some at then selected else (infoOf at).active
-            let next = change anchor g
+            let next = change anchor (GroupDraft.forWindow anchor g)
             if next=g && moved=draft then None else Some(DesktopDraft.edit at (fun _ -> next) moved,Some at)
         match aim with
         | StripSlot(row,slot) ->
@@ -653,6 +859,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 match g.panes with
                 | Some _ -> GroupDraft.splitAt hwnd path axis side g
                 | None -> GroupDraft.beside anchor hwnd axis side g)
+        | LooseRow -> if source=Loose || source=Nowhere then None else Some(DesktopDraft.moveToLoose hwnd draft,None)
         | CloseRow -> if source=Closing || source=Nowhere then None else Some(DesktopDraft.moveToClosing hwnd draft,None)
         | NewGroupRow | VacatedRow _ ->
             if alone || source=Nowhere then None
@@ -666,6 +873,28 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         | None ->
             use pen = new Pen(palette.muted,float32(scale 1))
             g.DrawRectangle(pen,Rectangle.Inflate(bounds,-scale 3,-scale 3))
+    /// Drawing GDI text directly into a tall GDI+ bitmap copies the backing surface per title.
+    /// Keep one opaque title per window and reuse it as tabs slide between rows.
+    let titles = Dictionary<IntPtr,Bitmap>()
+    let drawTitle (g:Graphics) hwnd (bounds:Rectangle) (fill:Color) =
+        let textOn = if temporary.Contains hwnd && not highContrast then palette.muted else textOn
+        if bounds.Width>0 && bounds.Height>0 then
+            if fill=tabFill then
+                let image =
+                    match titles.TryGetValue hwnd with
+                    | true,image when image.Size=bounds.Size -> image
+                    | found,old ->
+                        if found then old.Dispose()
+                        let image = new Bitmap(bounds.Width,bounds.Height,Imaging.PixelFormat.Format32bppRgb)
+                        titles.[hwnd] <- image
+                        use ink = Graphics.FromImage(image)
+                        ink.Clear(fill)
+                        TextRenderer.DrawText(ink,nameOf hwnd,bodyFont,Rectangle(Point.Empty,bounds.Size),textOn,fill,textFlags)
+                        image
+                g.DrawImageUnscaled(image,bounds.Location)
+            else
+                TextRenderer.DrawText(g,nameOf hwnd,bodyFont,bounds,textOn,fill,textFlags ||| TextFormatFlags.PreserveGraphicsTranslateTransform ||| TextFormatFlags.PreserveGraphicsClipping)
+
     /// A tab block: the icon and name, the selected one in the content's colour.
     /// While in hand, the tab itself being under the pointer, the place it stands in is an open
     /// slot, a dashed outline in the accent, so where it will land stands out from the tabs
@@ -676,7 +905,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         // In the expanded row the tabs stand on the content, the selected one joined to it.
         // Lit under the pointer, the selected tab is drawn within its own height, so the join
         // below it keeps the content's colour.
-        use shape = if look.onContent then roundedTop (if look.selected && not look.hot then Rectangle(r.X,r.Y,r.Width,r.Height+scale 2) else r) (scale 6) else rounded r (scale 6)
+        use shape = if look.onContent then roundedTop (if look.selected && not look.hot then Rectangle(r.X,r.Y,r.Width,r.Height+scale 2) else r) (scale 6) true else rounded r (scale 6)
         // A selected tab under the pointer keeps near the content it is joined to, which keeps
         // its colour below it.
         let fill = if look.selected then (if look.hot then selectedHotFill else contentFill) elif look.hot then hotFill else tabFill
@@ -684,48 +913,55 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             use tintBrush = new SolidBrush(Color.FromArgb(40,accent))
             g.FillPath(tintBrush,shape)
             use pen = new Pen(accent,float32(scale 1),DashStyle=Drawing2D.DashStyle.Dash)
-            use inset = if look.onContent then roundedTop (Rectangle.Inflate(r,-scale 1,-scale 1)) (scale 5) else rounded (Rectangle.Inflate(r,-scale 1,-scale 1)) (scale 5)
+            use inset = if look.onContent then roundedTop (Rectangle.Inflate(r,-scale 1,-scale 1)) (scale 5) true else rounded (Rectangle.Inflate(r,-scale 1,-scale 1)) (scale 5)
             g.DrawPath(pen,inset)
         else
             use brush = new SolidBrush(fill)
             g.FillPath(brush,shape)
+            let titleHeight = min r.Height (scale GroupEditorMetrics.tabHeight)
+            if r.Height>titleHeight then
+                let picture = Rectangle(r.X+scale 2,r.Y+titleHeight,r.Width-scale 4,r.Height-titleHeight-scale 2)
+                use back = new SolidBrush(contentFill)
+                g.FillRectangle(back,picture)
+                let side = min (scale 32) (min picture.Width picture.Height)
+                if side>0 then drawIconOn g (iconOf hwnd) (Rectangle(picture.X+(picture.Width-side)/2,picture.Y+(picture.Height-side)/2,side,side))
             let iconSize = scale GroupEditorMetrics.iconSize
-            let iconBounds = Rectangle(r.X+scale 8,r.Y+(r.Height-iconSize)/2,iconSize,iconSize)
+            let iconBounds = Rectangle(r.X+scale 8,r.Y+(titleHeight-iconSize)/2,iconSize,iconSize)
             drawIconOn g (iconOf hwnd) iconBounds
-            let trailing = if look.seamAfter then scale 8 else 0
+            let trailing = if look.hot && not(List.contains hwnd current.closing) then closeRoom elif look.seamAfter then scale 8 else 0
             // The measured name runs a little past its glyphs, so the room kept after it is less
             // than the room before the icon, and the two look alike.
-            let textBounds = Rectangle(iconBounds.Right+scale 6,r.Y,max 0 (r.Right-scale 5-trailing-iconBounds.Right-scale 6),r.Height)
-            TextRenderer.DrawText(g,nameOf hwnd,bodyFont,textBounds,textOn,fill,textFlags ||| TextFormatFlags.PreserveGraphicsTranslateTransform ||| TextFormatFlags.PreserveGraphicsClipping)
+            let textBounds = Rectangle(iconBounds.Right+scale 6,r.Y,max 0 (r.Right-scale 5-trailing-iconBounds.Right-scale 6),titleHeight)
+            drawTitle g hwnd textBounds fill
             if look.ghost then
                 use veil = new SolidBrush(Color.FromArgb(170,look.band))
                 g.FillPath(veil,shape)
     /// Every tab of the layout with how it is drawn now.
     let ghostLook (rect:Rectangle) (band:Color) = {rect=rect; selected=false; seamAfter=false; onContent=false; blank=false; ghost=true; band=band; hot=false}
     let tabLooks (l:GroupEditorLayout) =
-        let inHand hwnd = drag |> Option.exists(fun d -> d.begun && d.hwnd=hwnd)
+        let inHand hwnd = drag |> Option.exists(fun d -> d.begun && (d.hwnd=hwnd || List.contains hwnd batch))
         (l.rows |> List.collect(fun row ->
             let g = (groupAt row.index).Value
-            let inPane = GroupDraft.paneWindows g
             let shown = if row.expanded then selected else (infoOf row.index).active
+            let inPane = GroupDraft.paneWindows (GroupDraft.forWindow shown g)
             let ghostHere = match l.ghost with Some(GhostInRow(at,_)) -> at=row.index | _ -> false
             // Only the expanded row has a selected tab: in a folded row the active one means nothing
             // here. With the shown tab in a split, every tab of its panes is selected along with it:
             // the split is one piece, the content being all of theirs.
             let split = List.contains shown inPane
             row.tabs |> List.map(fun (hwnd,r) ->
-                let ghost = ghostHere && inHand hwnd
+                let ghost = inHand hwnd && (ghostHere || (batchSlot |> Option.exists(fun (target,_) -> target<>row.index)))
                 let selected = row.expanded && (hwnd=shown || (split && List.contains hwnd inPane))
-                hwnd,{rect=r; selected=selected; seamAfter=GroupDraft.seamAfter hwnd g; onContent=row.expanded; blank=inHand hwnd && not ghost; ghost=ghost; band=rowFill; hot=false})))
+                hwnd,{rect=r; selected=selected; seamAfter=GroupDraft.seamAfter hwnd g; onContent=row.expanded && not previews; blank=inHand hwnd && not ghost; ghost=ghost; band=rowFill; hot=false})))
         @(l.looseTabs |> List.map(fun (hwnd,r) ->
             let ghost = (match l.ghost with Some(GhostInLoose _) -> true | _ -> false) && inHand hwnd
             hwnd,{rect=r; selected=false; seamAfter=false; onContent=false; blank=inHand hwnd && not ghost; ghost=ghost; band=looseFill; hot=false}))
         @(l.closingTabs |> List.map(fun (hwnd,r) ->
             hwnd,{rect=r; selected=false; seamAfter=false; onContent=false; blank=inHand hwnd; ghost=false; band=looseFill; hot=false}))
-    /// Where a sliding tab is drawn now, on its way from where it was, eased out.
+    /// Ease into the longer trip to the bin so the tab stays easy to follow.
     let slideRect (from:Rectangle) (toward:Rectangle) =
-        let t = min 1.0 ((DateTime.UtcNow-slideStart).TotalMilliseconds/GroupEditorMetrics.slideMs)
-        let eased = 1.0-(1.0-t)*(1.0-t)*(1.0-t)
+        let t = min 1.0 ((DateTime.UtcNow-slideStart).TotalMilliseconds/slideDuration())
+        let eased = if closingSlide then t*t*(3.0-2.0*t) else 1.0-(1.0-t)*(1.0-t)*(1.0-t)
         let along (a:int) (b:int) = a+int(Math.Round(float(b-a)*eased))
         Rectangle(along from.X toward.X,along from.Y toward.Y,along from.Width toward.Width,along from.Height toward.Height)
 
@@ -765,7 +1001,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             for (a,ra),(b,rb) in List.pairwise row.tabs do
                 match GroupDraft.partingAxis a b group with
                 | Some axis when ra.Y=rb.Y && rb.X>=ra.Right && still (a,ra) && still (b,rb) ->
-                    let h = max (scale 11) (ra.Height*38/100)
+                    let h = max (scale 11) (min ra.Height (scale GroupEditorMetrics.tabHeight)*38/100)
                     let size = Sz(h*3/2,h)
                     let fill = looks |> List.tryFind(fun (each,look) -> each=a && look.rect=ra) |> Option.map(fun (_,look) -> if look.selected then contentFill else tabFill) |> Option.defaultValue tabFill
                     let sprite = {owner=box b; axis=axis; size=size; fill=fill; ink=textOn; hover=false} : SplitJunctionSprite
@@ -798,13 +1034,12 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
 
     /// The picture, opaque: the window's rounded region trims the corners, and opaque text gets
     /// ClearType as everywhere else.
-    let render() =
+    let drawPicture (image:Bitmap) (changedRows:GroupEditorRowLayout list option) =
         let l = layout()
-        let image = new Bitmap(width,max 1 l.height,Imaging.PixelFormat.Format24bppRgb)
         use g = Graphics.FromImage(image)
         g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
         g.InterpolationMode <- Drawing2D.InterpolationMode.HighQualityBicubic
-        g.Clear(surface)
+        if changedRows.IsNone then g.Clear(surface)
         let drawIcon = drawIconOn g
         // Each tab by its place, not its window alone: the tab in hand is in two places, where it
         // stands and, as a ghost, where it came from. A tab on its way is drawn over the picture,
@@ -839,15 +1074,27 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                     g.DrawPath(pen,shape)
                     TextRenderer.DrawText(g,tr Strings.GroupEditor.dropHere,bodyFont,r,palette.muted,Color.Transparent,
                                           TextFormatFlags.HorizontalCenter ||| TextFormatFlags.VerticalCenter ||| TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine ||| TextFormatFlags.EndEllipsis)
-        for row in l.rows do
+        for row in defaultArg changedRows l.rows do
+            if changedRows.IsSome then
+                use back = new SolidBrush(surface)
+                g.FillRectangle(back,row.band)
+                if previews then g.FillRectangle(back,panelBand row)
             let g' = (groupAt row.index).Value
             use band = rounded row.band (scale 8)
             use fill = new SolidBrush(rowFill)
             g.FillPath(fill,band)
+            if previews && row.expanded then
+                use panel = rounded (panelBand row) (scale 8)
+                g.FillPath(fill,panel)
             if row.expanded then
                 use shape = rounded row.picture (scale 6)
                 use fill = new SolidBrush(if highContrast then SystemColors.Control else palette.background)
                 g.FillPath(fill,shape)
+            let button = row.toggle
+            let x,y = button.X+button.Width/2,button.Y+button.Height/2
+            let dy = if row.expanded then -scale 2 else scale 2
+            use arrow = new Pen(palette.text,float32(scale 2),LineJoin=Drawing2D.LineJoin.Round)
+            g.DrawLines(arrow,[|Point(x-scale 5,y-dy);Point(x,y+dy);Point(x+scale 5,y-dy)|])
             for tab in row.tabs do drawTab tab
             drawMarksOn g looks row
             drawCells row
@@ -860,7 +1107,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 use shape = rounded panel (scale 8)
                 use fill = new SolidBrush(palette.hover)
                 g.FillPath(fill,shape)
-                let now = row.focused |> Option.bind(fun path -> GroupDraft.shapeOf path g')
+                let now = row.focused |> Option.bind(fun path -> GroupDraft.shapeOf path (GroupDraft.forWindow selected g'))
                 for shape,r in row.shapes do
                     let pressed = now=Some shape
                     use box = rounded r (scale 4)
@@ -873,7 +1120,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                         g.FillRectangle(cellBrush,cell.Rectangle)
         // The windows in no group, darker, only while there are any: a list to drag from, not a
         // place to drop; then the new group's band, dashed.
-        do
+        if changedRows.IsNone then
             if l.loose.Height>0 then
                 use band = rounded l.loose (scale 8)
                 use fill = new SolidBrush(looseFill)
@@ -915,13 +1162,62 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 | _ ->
                     use pen = new Pen(palette.muted,float32(scale 1),DashStyle=Drawing2D.DashStyle.Dash)
                     g.DrawPath(pen,band)
-        // The footer: the keys, or what the empty cells come to, and the buttons.
-        let noteH = noteHeight()
-        let footer = l.height-pad/2-l.body
-        TextRenderer.DrawText(g,noteText(),hintFont,Rectangle(pad,l.body+(footer-noteH)/2,noteWidth(),noteH),palette.muted,surface,noteFlags)
-        drawAction g l.cancel false false
-        drawAction g l.save true false
+            // The footer: the keys, or what the empty cells come to, and the buttons.
+            let noteH = noteHeight()
+            let footer = l.height-pad/2-l.body
+            TextRenderer.DrawText(g,noteText(),hintFont,Rectangle(pad,l.body+(footer-noteH)/2,noteWidth(),noteH),palette.muted,surface,noteFlags)
+            drawAction g l.cancel false false
+            drawAction g l.save true false
+
+    let render() =
+        let image = new Bitmap(width,max 1 (layout()).height,Imaging.PixelFormat.Format24bppRgb)
+        drawPicture image None
         image
+
+    /// Selection changes leave the cached rows and live thumbnails intact.
+    let editFill = if highContrast then SystemColors.Window else tint accent surface 0.09
+    let editHeader (r:Rectangle) = Rectangle(r.X,r.Y,r.Width,scale GroupEditorMetrics.tabHeight)
+    let editIcon (r:Rectangle) =
+        let size = scale GroupEditorMetrics.iconSize
+        // Very narrow tabs need the icon's space for the caret and scrolling text.
+        if r.Width<size+scale 42 then None
+        else Some(Rectangle(r.X+scale 8,r.Y+(r.Height-size)/2,size,size))
+
+    let drawSelection (g:Graphics) (l:GroupEditorLayout) =
+        g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
+        use edge = new Pen(accent,float32(scale 2))
+        let outline onContent (hwnd,r) =
+            if editing<>Some hwnd && selection.contains hwnd && not(sliding.ContainsKey hwnd) then
+                // A tab joined to its content has no bottom edge, even while hovered.
+                use shape = if onContent then roundedTop r (scale 6) false else rounded r (scale 6)
+                g.DrawPath(edge,shape)
+        for row in l.rows do
+            if row.tabs |> List.exists(fun (h,_) -> groupMarks.Contains h) then
+                use band = rounded row.band (scale 8)
+                if not highContrast then
+                    use area = new Drawing2D.GraphicsPath(Drawing2D.FillMode.Alternate)
+                    area.AddPath(band,false)
+                    for _,r in row.tabs do
+                        use tab = if row.expanded && not previews then roundedTop r (scale 6) true else rounded r (scale 6)
+                        area.AddPath(tab,false)
+                    if row.expanded && not previews then
+                        use picture = rounded row.picture (scale 6)
+                        area.AddPath(picture,false)
+                    use fill = new SolidBrush(Color.FromArgb(65,accent))
+                    g.FillPath(fill,area)
+                g.DrawPath(edge,band)
+            else
+                row.tabs |> List.iter (outline (row.expanded && not previews))
+        List.iter (outline false) l.looseTabs
+        List.iter (outline false) l.closingTabs
+        editing |> Option.iter(fun hwnd ->
+            tabLooks l |> List.tryFind(fun (h,_) -> h=hwnd) |> Option.iter(fun (_,look) ->
+                let header = editHeader look.rect
+                use shape = rounded (Rectangle.Inflate(header,-scale 1,-scale 1)) (scale 5)
+                use fill = new SolidBrush(editFill)
+                g.FillPath(fill,shape)
+                g.DrawPath(edge,shape)
+                editIcon header |> Option.iter(drawIconOn g (iconOf hwnd))))
 
     /// The cross on the empty cell under the pointer, the tab or the split button lit under it,
     /// drawn in place over the picture so that moving across the cells draws nothing else again.
@@ -936,19 +1232,49 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             let inset = Rectangle.Inflate(r,-scale 4,-scale 4)
             g.DrawLine(pen,inset.Left,inset.Top,inset.Right,inset.Bottom)
             g.DrawLine(pen,inset.Left,inset.Bottom,inset.Right,inset.Top)
+        let drawClose (r:Rectangle) =
+            let side = TabMetrics.iconSide (scale GroupEditorMetrics.tabHeight)
+            let ink =
+                if not highContrast then palette.text
+                elif hovered.IsSome then SystemColors.HighlightText else SystemColors.ControlText
+            let close : CloseButtonSprite =
+                { size=Sz(side,side); foreColor=ink; hover=hotButtonBounds=Some r
+                  captured=pendingButton |> Option.exists(fun (bounds,_) -> bounds=r) }
+            use bitmap = (close :> ISprite).image.bitmap
+            g.DrawImageUnscaled(bitmap,r.X+(r.Width-side)/2,r.Y+(r.Height-side)/2)
+        hoveredRow |> Option.bind(fun i -> List.tryItem i l.rows) |> Option.iter(fun row ->
+            drawClose (rowClose row)
+            if hotButtonBounds=Some row.toggle then
+                let side = TabMetrics.iconSide (scale GroupEditorMetrics.tabHeight)
+                let inset = (row.toggle.Width-side)/2
+                let bounds = Rectangle(row.toggle.X+inset,row.toggle.Y+inset,side,side)
+                use shape = rounded bounds (scale 4)
+                if highContrast then
+                    use edge = new Pen(SystemColors.ControlText,float32(scale 1))
+                    g.DrawPath(edge,shape)
+                else
+                    let pressed = pendingButton |> Option.exists(fun (r,_) -> r=row.toggle)
+                    use fill = new SolidBrush(Color.FromArgb((if pressed then 60 else 34),palette.text))
+                    g.FillPath(fill,shape))
         hoveredCell |> Option.iter(fun path ->
             l.rows |> List.filter(fun row -> row.expanded) |> List.collect(fun row -> row.cells)
             |> List.tryFind(fun (each,pane,_) -> each=path && pane=Empty) |> Option.iter(fun (_,_,r) -> cross (cellCrossRect r) (if highContrast then SystemColors.Control else palette.background)))
-        hovered |> Option.iter(fun hwnd ->
+        hovered |> Option.filter(fun h -> editing<>Some h) |> Option.iter(fun hwnd ->
             let looks = tabLooks l
             looks |> List.tryFind(fun (each,_) -> each=hwnd) |> Option.iter(fun (_,look) ->
                 if not(sliding.ContainsKey hwnd) then
                     drawTabOn g hwnd {look with hot=true}
+                    if not(List.contains hwnd current.closing) then drawClose (tabClose look.rect)
                     l.rows |> List.filter(fun row -> row.tabs |> List.exists(fun (each,_) -> each=hwnd)) |> List.iter(drawMarksOn g looks)))
 
-    /// What a drag adds over the picture, drawn in place at each move rather than into it: the
-    /// slot among the tabs, the zone a drop would take (grey where it would not fit), the loose
-    /// row or the new group lit.
+    let highlightDrop (g:Graphics) (bounds:Rectangle) tint =
+        use band = rounded bounds (scale 8)
+        let color = if highContrast then SystemColors.Highlight else tint
+        use fill = new SolidBrush(Color.FromArgb(30,color))
+        g.FillPath(fill,band)
+        use pen = new Pen(color,float32(scale 2))
+        g.DrawPath(pen,band)
+
     let overlay (g:Graphics) (l:GroupEditorLayout) (d:GroupEditorDrag) =
         g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
         // The drop lands elsewhere than the slot the tab stands in now: the slot is covered in its
@@ -960,12 +1286,12 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         match d.aim with
         | Some(StripSlot(index,slot)) ->
             l.rows |> List.tryItem index |> Option.iter(fun row ->
-                let others = row.tabs |> List.filter(fun (hwnd,_) -> hwnd<>d.hwnd)
+                let others = row.tabs |> List.filter(fun (hwnd,_) -> hwnd<>d.hwnd && not(List.contains hwnd batch))
                 let x,y,h =
                     match List.tryItem slot others,List.tryItem (slot-1) others with
                     | Some(_,r),_ -> r.X-scale GroupEditorMetrics.tabGap/2,r.Y,r.Height
                     | None,Some(_,r) -> r.Right+scale GroupEditorMetrics.tabGap/2,r.Y,r.Height
-                    | None,None -> pad+rowPad,row.band.Y+rowPad,scale GroupEditorMetrics.tabHeight
+                    | None,None -> row.band.X+rowPad,row.band.Y+rowPad,scale GroupEditorMetrics.tabHeight
                 use pen = new Pen(accent,float32(scale 3))
                 g.DrawLine(pen,x,y,x,y+h))
         | Some(CellMiddle _ | CellEdge _ as aim) ->
@@ -982,10 +1308,8 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 g.FillPath(fill,shape)
                 use pen = new Pen((if d.fits then accent else palette.muted),float32(scale 2))
                 g.DrawPath(pen,shape))
-        | Some CloseRow ->
-            use band = rounded l.closing (scale 8)
-            use pen = new Pen(warning,float32(scale 2))
-            g.DrawPath(pen,band)
+        | Some CloseRow -> highlightDrop g l.closing warning
+        | Some LooseRow -> highlightDrop g l.loose accent
         // The band for a group of one, lit and named; the band of the row the tab left, lit as
         // the group it puts back.
         | Some(NewGroupRow | VacatedRow _ as aim) ->
@@ -1035,8 +1359,9 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         if l.body<=track || track<=0 then None
         else
             let bar = scale GroupEditorMetrics.scrollbar
-            let h = max (scale 24) (int(int64 track*int64 track/int64 l.body))
-            let y = int(int64 (track-h)*int64 scroll/int64 (l.body-track))
+            let available = max 1 (track-headerHeight)
+            let h = min available (max (scale 24) (int(int64 available*int64 available/int64 (max 1 (l.body-headerHeight)))))
+            let y = headerHeight+int(int64 (available-h)*int64 scroll/int64 (l.body-track))
             Some(Rectangle(width-bar-scale 2,y,bar,h))
     /// Where the rows scroll: a row cut at the top or the bottom fades into the surface rather
     /// than ending at a hard edge, and the thumb shows how far down the rows are.
@@ -1045,30 +1370,30 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             let fade = scale GroupEditorMetrics.fade
             let clear = Color.FromArgb(0,surface)
             if scroll>0 then
-                let r = Rectangle(0,0,width,fade)
+                let r = Rectangle(0,headerHeight,width,fade)
                 use brush = new Drawing2D.LinearGradientBrush(r,surface,clear,Drawing2D.LinearGradientMode.Vertical)
                 g.FillRectangle(brush,r)
             if scroll<l.body-track then
                 let r = Rectangle(0,track-fade,width,fade)
                 use brush = new Drawing2D.LinearGradientBrush(r,clear,surface,Drawing2D.LinearGradientMode.Vertical)
                 g.FillRectangle(brush,r)
-            g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
-            use fill = new SolidBrush(Color.FromArgb(120,palette.muted))
-            use shape = rounded (Rectangle(thumb.X,thumb.Y+scale 2,thumb.Width,max 1 (thumb.Height-scale 4))) (thumb.Width/2)
-            g.FillPath(fill,shape))
+            ignore thumb)
 
     /// A whole row in hand: the row it is aimed at lit, the band itself under the pointer, where
     /// it was taken, and its old place faded behind it.
     let rowOverlay (g:Graphics) (l:GroupEditorLayout) (d:GroupEditorRowDrag) =
         g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
-        let target = match d.aim with Some(IntoRow i) -> l.rows |> List.tryItem i |> Option.map(fun row -> row.band) | Some CloseAll -> Some l.closing | None -> None
-        let lit = if d.aim=Some CloseAll then warning else accent
-        target |> Option.iter(fun r ->
-            use band = rounded r (scale 8)
-            use fill = new SolidBrush(Color.FromArgb(50,lit))
-            g.FillPath(fill,band)
-            use pen = new Pen(lit,float32(scale 2))
-            g.DrawPath(pen,band))
+        match d.aim with
+        | Some CloseAll -> highlightDrop g l.closing warning
+        | Some UngroupAll -> highlightDrop g l.loose accent
+        | Some(IntoRow i) ->
+            l.rows |> List.tryItem i |> Option.iter(fun row ->
+                use band = rounded row.band (scale 8)
+                use fill = new SolidBrush(Color.FromArgb(50,accent))
+                g.FillPath(fill,band)
+                use pen = new Pen(accent,float32(scale 2))
+                g.DrawPath(pen,band))
+        | None -> ()
         l.rows |> List.tryItem d.index |> Option.iter(fun row ->
             if not (isNull bitmap) then
                 let r = row.band
@@ -1082,6 +1407,32 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         if not (isNull bitmap) then
             let l = layout()
             match morph with
+            | Some m when previews && m.fromRows.Length=l.rows.Length ->
+                let t = morphT()
+                let body = clientHeight-(l.height-l.body)
+                use back = new SolidBrush(surface)
+                g.FillRectangle(back,Rectangle(0,0,width,body))
+                g.SetClip(Rectangle(0,headerHeight,width,max 0 (body-headerHeight)))
+                g.TranslateTransform(0.0f,float32 -scroll)
+                List.iter2 (fun before (row:GroupEditorRowLayout) ->
+                    use shape = rounded (morphRect t before row.band) (scale 8)
+                    use fill = new SolidBrush(rowFill)
+                    g.FillPath(fill,shape)) m.fromRows l.rows
+                List.iter2 (fun (before:Rectangle) row ->
+                    let after = panelBand row
+                    if not before.IsEmpty || not after.IsEmpty then
+                        let source,rect = if after.IsEmpty then m.from,before else bitmap,after
+                        let h = morphLerp t before.Height after.Height
+                        if h>0 then
+                            let area = Rectangle(rect.X,rect.Y,rect.Width,min h rect.Height)
+                            g.DrawImage(source,area,area,GraphicsUnit.Pixel)) m.fromPanels l.rows
+                for hwnd,look in tabLooks l |> List.filter(fun (_,look) -> look.rect.Y<l.loose.Y) do
+                    drawTabOn g hwnd {look with rect=animatedTab hwnd look.rect}
+                let bottomY = morphLerp t m.fromLoose l.loose.Y
+                g.DrawImage(bitmap,Rectangle(0,bottomY,width,l.body-l.loose.Y),Rectangle(0,l.loose.Y,width,l.body-l.loose.Y),GraphicsUnit.Pixel)
+                g.ResetTransform()
+                g.ResetClip()
+                g.DrawImage(bitmap,Rectangle(0,body,width,bitmap.Height-l.body),Rectangle(0,l.body,width,bitmap.Height-l.body),GraphicsUnit.Pixel)
             | Some m when m.fromRows.Length=l.rows.Length ->
                 // Each row at its height on the way, cut from whichever picture has
                 // it at the larger, the loose row and the bottom along with them.
@@ -1124,7 +1475,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 (match drag,rowDrag with
                  | Some d,_ when d.begun -> overlay g l d
                  | _,Some d when d.begun -> rowOverlay g l d
-                 | _ -> hoverOverlay g l)
+                 | _ -> hoverOverlay g l; drawSelection g l)
                 g.ResetTransform()
                 g.ResetClip()
                 // The footer stays at the foot of the view: the button under the pointer is drawn
@@ -1141,6 +1492,11 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let mutable sizing = false
     let mutable userSized = false
     let mutable onResized : Size -> unit = ignore
+    let mutable onKey : Keys -> unit = ignore
+    let undoKey = Keys.Control ||| Keys.Z
+    let redoKey = Keys.Control ||| Keys.Y
+    let isRedo keys = keys=redoKey || keys=(Keys.Control ||| Keys.Shift ||| Keys.Z)
+    let mutable finishName : bool -> unit = ignore
     let form =
         let f =
             // An ordinary window with the system's title bar, not on top of everything: a tool to
@@ -1148,6 +1504,16 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             // dragging its edges or maximizing it, the rows taking the width and the expanded row's
             // content the height.
             { new Form() with
+                override this.ProcessCmdKey(msg,keys) =
+                    if this.ActiveControl :? TextBox && this.ActiveControl.Visible then
+                        if keys=Keys.Escape || keys=Keys.Enter then
+                            finishName (keys=Keys.Enter)
+                            true
+                        else base.ProcessCmdKey(&msg,keys)
+                    elif keys=Keys.F2 || (keys &&& Keys.KeyCode)=Keys.Escape || keys=undoKey || isRedo keys then
+                        onKey keys
+                        true
+                    else base.ProcessCmdKey(&msg,keys)
                 override this.OnResize(e) =
                     base.OnResize(e)
                     if placed && not sizing && this.WindowState<>FormWindowState.Minimized then onResized this.ClientSize
@@ -1171,6 +1537,37 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         f.AccessibleName <- tr Strings.GroupEditor.title
         f.BackColor <- surface
         f
+
+    let previewSwitch = new SettingsToggle(Checked=previews,
+                                     BackColor=surface,ForeColor=textOn,Font=bodyFont,
+                                     AccessibleName=tr Strings.GroupEditor.previews,
+                                     AccessibleDescription=tr Strings.GroupEditor.previewSetting.description)
+    let undoButton = new SettingsIconButton(UndoIcon,tr Strings.GroupEditor.undo,Enabled=false)
+    let redoButton = new SettingsIconButton(RedoIcon,tr Strings.GroupEditor.redo,Enabled=false)
+    let groupByAppButton = SettingsUi.button (tr Strings.GroupEditor.groupByApp)
+    let previewHeader = new Panel(Dock=DockStyle.Top,Height=headerHeight,BackColor=surface)
+    let previewLabel = new Label(Text=tr Strings.GroupEditor.previews,AutoSize=true,Font=bodyFont,ForeColor=textOn,BackColor=surface)
+    // Share the settings scrollbar's hover animation, hit area and keyboard navigation.
+    let scrollBar = new SettingsScrollBar(BackColor=surface,Visible=false)
+    let positionPreviewSwitch() =
+        previewSwitch.Location <- Point(width-pad-previewSwitch.Width,(headerHeight-previewSwitch.Height)/2)
+        previewLabel.Location <- Point(previewSwitch.Left-scale 10-previewLabel.PreferredWidth,(headerHeight-previewLabel.PreferredHeight)/2)
+        groupByAppButton.Location <- Point(max pad (previewLabel.Left-scale 18-groupByAppButton.Width),(headerHeight-groupByAppButton.Height)/2)
+    do
+        undoButton.Location <- Point(pad,(headerHeight-undoButton.Height)/2)
+        redoButton.Location <- Point(undoButton.Right+scale 4,undoButton.Top)
+        previewHeader.Controls.Add undoButton
+        previewHeader.Controls.Add redoButton
+        groupByAppButton.AccessibleName <- tr Strings.GroupEditor.groupByApp
+        previewHeader.Controls.Add groupByAppButton
+        previewHeader.Controls.Add previewLabel
+        previewHeader.Controls.Add previewSwitch
+        form.Controls.Add previewHeader
+        form.Controls.Add scrollBar
+        previewLabel.Click.Add(fun _ -> previewSwitch.Checked <- not previewSwitch.Checked)
+        positionPreviewSwitch()
+        let minWidth = redoButton.Right+scale 12+width-groupByAppButton.Left+SystemInformation.FrameBorderSize.Width*2
+        form.MinimumSize <- Size(max minWidth form.MinimumSize.Width,form.MinimumSize.Height)
 
     /// The popup's bounds: centred on its screen at first, as tall as the overview or any one
     /// row expanded needs; moved by the user, it stays where it was put and keeps its height;
@@ -1210,10 +1607,10 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     /// The drag image: one window for the popup's life, up with the tab's picture while a tab is
     /// in hand, moved with the pointer, hidden on the drop and gone with the popup.
     let mutable dragImage : GroupEditorDragImage option = None
-    let mutable dragPicture : (Bitmap * IntPtr) option = None
+    let mutable dragPicture : ((Bitmap * Pt) * IntPtr) option = None
     let hideDragImage() =
         dragImage |> Option.iter(fun window -> window.Hide())
-        dragPicture |> Option.iter(fun (image,_) -> image.Dispose())
+        dragPicture |> Option.iter(fun ((image,_),_) -> image.Dispose())
         dragPicture <- None
     let closeDragImage() =
         hideDragImage()
@@ -1228,17 +1625,22 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                     let window = new GroupEditorDragImage(form)
                     dragImage <- Some window
                     window
-            let image =
+            let image,offset =
                 match dragPicture with
                 | Some(image,hwnd) when hwnd=d.hwnd -> image
                 | _ ->
-                    dragPicture |> Option.iter(fun (image,_) -> image.Dispose())
-                    let image = dragImageFor d.hwnd
+                    dragPicture |> Option.iter(fun ((image,_),_) -> image.Dispose())
+                    let tabs = if batch.IsEmpty then [d.hwnd] else batch
+                    let layout = tabs |> List.map(fun h -> h,Sz(tabWidth h,scale GroupEditorMetrics.tabHeight))
+                                      |> DragTabs.layout false (Screen.FromControl(form).WorkingArea.Width)
+                    let offset = fst layout |> List.find(fun (h,_) -> h=d.hwnd) |> snd
+                    let image = (DragTabs.render dragImageFor layout).bitmap,offset.location
                     dragPicture <- Some(image,d.hwnd)
                     image
-            window.Show(image,form.PointToScreen(Point(view.X-d.offset.X,view.Y-d.offset.Y)))
+            window.Show(image,form.PointToScreen(Point(view.X-d.offset.X-offset.x,view.Y-d.offset.Y-offset.y)))
 
     let releaseThumbnails() =
+        previewThumbs.Clear()
         for KeyValue(_,thumb) in thumbs do DwmApi.DwmUnregisterThumbnail(thumb) |> ignore
         for KeyValue(_,thumb) in corners do DwmApi.DwmUnregisterThumbnail(thumb) |> ignore
         thumbs.Clear()
@@ -1249,8 +1651,21 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     /// cell's edge, the picture keeps to the half the cell would keep, so the zone shows beside
     /// it; aimed at its middle, which takes the pane, it is hidden, as it is while the flyout is up.
     let updateThumbnails (l:GroupEditorLayout) =
+        let viewport = max 1 (viewBody l-headerHeight)
+        scrollBar.Bounds <- Rectangle(width-scale 14,headerHeight,scale 14,viewport)
+        scrollBar.configure(max 0 (l.body-viewBody l),viewport,scroll)
         if form.IsHandleCreated && form.Visible then
-            let view = Rectangle(0,0,width,(if morph.IsSome then form.ClientSize.Height-(l.height-l.body) else viewBody l))
+            let viewBottom = if morph.IsSome then form.ClientSize.Height-(l.height-l.body) else viewBody l
+            let view = Rectangle(0,headerHeight,width,max 0 (viewBottom-headerHeight))
+            let cards =
+                if not previews || flyout || (rowDrag |> Option.exists(fun d -> d.begun)) then []
+                else
+                    tabLooks l |> List.choose(fun (hwnd,look) ->
+                        if pending.ContainsKey hwnd || look.blank || look.ghost || sliding.ContainsKey hwnd then None
+                        else
+                            let r = animatedTab hwnd look.rect
+                            Some(hwnd,Rectangle(r.X+scale 2,r.Y+scale GroupEditorMetrics.tabHeight-scroll,r.Width-scale 4,r.Height-scale GroupEditorMetrics.tabHeight-scale 2)))
+            previewThumbs.Update(form.Handle,true,view,cards)
             let other side = if side=First then Second else First
             /// None: the whole picture; Some None: hidden; Some(Some r): the part of the cell kept.
             let kept index path (r:Rectangle) =
@@ -1280,10 +1695,13 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             // While its row grows or folds, the picture follows the row and is cut at its edge.
             let t = morphT()
             let placed index =
-                morph |> Option.bind(fun m -> List.tryItem index m.fromRows) |> Option.map(fun a ->
-                    let b = l.rows.[index].band
-                    let y,h = morphLerp t a.Y b.Y,morphLerp t a.Height b.Height
-                    y-b.Y,Rectangle(0,y-scroll,width,h))
+                morph |> Option.bind(fun m ->
+                    List.tryItem index m.fromRows |> Option.map(fun band ->
+                        let panel = m.fromPanels.[index]
+                        if panel.IsEmpty then band else Rectangle.Union(band,panel))) |> Option.map(fun a ->
+                    let b = rowBounds l.rows.[index]
+                    let rect = morphRect t a b
+                    rect.Y-b.Y,Rectangle(rect.X,rect.Y-scroll,rect.Width,rect.Height))
             for hwnd,r,index,kept,corner in wanted do
                 let hidden = kept=Some None
                 let thumbIn (table:Dictionary<IntPtr,IntPtr>) =
@@ -1331,8 +1749,29 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                         thumbIn corners |> Option.iter(fun piece -> show piece beside)
                     | None -> show thumb shown)
 
+    do scrollBar.changed.Add(fun value ->
+        if not closed then
+            hideTitle()
+            scrollTimer.Stop()
+            scrollTarget <- None
+            scroll <- value
+            updateThumbnails (layout())
+            form.Invalidate())
+
+    let nameBox = new TextBox(Visible=false,BorderStyle=BorderStyle.None,Font=bodyFont,BackColor=editFill,ForeColor=textOn,AccessibleName=tr Strings.TabMenu.renameTab)
+    let positionNameBox (l:GroupEditorLayout) =
+        editing |> Option.iter(fun hwnd ->
+            tabLooks l |> List.tryFind(fun (h,_) -> h=hwnd) |> Option.iter(fun (_,look) ->
+                let r = editHeader look.rect
+                let x = editIcon r |> Option.map(fun icon -> icon.Right+scale 6) |> Option.defaultValue (r.X+scale 6)
+                let h = nameBox.PreferredHeight
+                scroll <- max (r.Bottom-viewBody l) (min scroll (r.Top-headerHeight))
+                clampScroll l
+                nameBox.Bounds <- Rectangle(x,r.Y-scroll+(r.Height-h)/2,max 1 (r.Right-x-scale 4),h)))
+
     let refresh() =
         if not closed then
+            if not groupMarks.IsEmpty then updateGroupMarks()
             // The tabs may move under a resting pointer: the title shown is put away.
             hideTitle()
             // Once in place, the tabs are drawn in the picture again.
@@ -1343,12 +1782,41 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             if form.Text<>title then form.Text <- title
             if form.IsHandleCreated then place (layout())
             let l = layout()
+            positionPreviewSwitch()
+            positionNameBox l
             clampScroll l
             updateThumbnails l
             let previous = bitmap
             bitmap <- render()
             if not (isNull previous) then previous.Dispose()
             if form.IsHandleCreated then form.Invalidate()
+
+    let refreshSelection() =
+        if morph.IsSome then refresh()
+        else
+            if not groupMarks.IsEmpty then updateGroupMarks()
+            if form.IsHandleCreated then form.Invalidate()
+
+    let setPreviews value =
+        if not closed && (drag.IsSome || rowDrag.IsSome) then
+            if previewSwitch.Checked<>previews then previewSwitch.Checked <- previews
+            pendingPreviews <- Some value
+        elif not closed && previews<>value then
+            pendingPreviews <- None
+            let old = layout()
+            let anchor = tabLooks old |> List.tryFind(fun (_,look) -> look.rect.Bottom>scroll)
+            endMorph()
+            sliding <- Map.empty
+            slideTimer.Stop()
+            previews <- value
+            layoutKey <- None
+            previewSwitch.Checked <- value
+            anchor |> Option.iter(fun (hwnd,look) ->
+                tabLooks (layout()) |> List.tryFind(fun (h,_) -> h=hwnd) |> Option.iter(fun (_,next) ->
+                    scroll <- max 0 (next.rect.Y-(look.rect.Y-scroll))))
+            refresh()
+            previewChanged.Trigger value
+    do previewSwitch.CheckedChanged.Add(fun _ -> setPreviews previewSwitch.Checked)
 
     /// A point of the popup as the picture has it: the rows scrolled, the footer in place.
     let unscroll (pt:Point) =
@@ -1371,7 +1839,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             refresh()
     do onResized <- resized
 
-    let finish (plan:DesktopPlan option) =
+    let finish (plan:GroupEditorSave option) =
         if not closed then
             closed <- true
             slideTimer.Stop()
@@ -1381,13 +1849,20 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             lifted <- false
             menu |> Option.iter(fun each -> each.Dispose())
             menu <- None
+            clearMenuImages()
             releaseThumbnails()
+            for image in titles.Values do image.Dispose()
+            titles.Clear()
+            for KeyValue(_,image) in loadedIcons do image.Dispose()
+            loadedIcons <- Map.empty
             form.Hide()
             ended.Trigger()
             plan |> Option.iter saved.Trigger
             // Not inside its own event: on the next turn of the loop.
             let dispose() =
                 form.Dispose()
+                dragScrollTimer.Dispose()
+                (previewThumbs :> IDisposable).Dispose()
                 titleTimer.Dispose()
                 titleTip |> Option.iter(fun tip -> tip.Dispose())
                 titleTip <- None
@@ -1397,7 +1872,9 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 if not (isNull bitmap) then bitmap.Dispose()
             if form.IsHandleCreated then form.BeginInvoke(Action dispose) |> ignore else dispose()
 
-    let save() = finish (Some(DesktopPlan.make before current))
+    let save() =
+        finishName true
+        finish (Some {original=before;draft=current;pending=pending;names=names})
     let cancel() = finish None
 
     /// The row the window is in, with the tab to select instead once it has left.
@@ -1425,7 +1902,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     let tabsNow() = tabLooks (layout())
     /// The tabs a change moved, started on their way from where they were (or where they were
     /// on their way to) to where they are now; the one in hand is under the pointer already.
-    let slide (before:(IntPtr * GroupEditorTabLook) list) =
+    let slide toBin (before:(IntPtr * GroupEditorTabLook) list) =
         let before = Map.ofList before
         let moved =
             tabsNow() |> List.choose(fun (hwnd,look) ->
@@ -1439,21 +1916,110 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 | _ -> None)
         sliding <- Map.ofList moved
         if not moved.IsEmpty then
+            closingSlide <- toBin
             slideStart <- DateTime.UtcNow
             slideTimer.Start()
+    // Immutable drafts share unchanged rows. Only completed edits enter the history.
+    let setNames next =
+        names <- next
+        widths.Clear()
+        for image in titles.Values do image.Dispose()
+        titles.Clear()
+        layoutKey <- None
+    let snapshot() = current,expandedKey,selected,cellFocus,names
+    let mutable past = []
+    let mutable future = []
+    let updateHistoryButtons() =
+        undoButton.Enabled <- not (List.isEmpty past)
+        redoButton.Enabled <- not (List.isEmpty future)
+    let remember ((draft,_,_,_,oldNames) as prior) =
+        if current<>draft || names<>oldNames then
+            past <- prior::past
+            future <- []
+            updateHistoryButtons()
+    let history redo =
+        if not closed && drag.IsNone && rowDrag.IsNone && pendingButton.IsNone && scrollDrag.IsNone then
+            match (if redo then future else past) with
+            | [] -> ()
+            | (draft,key,active,focus,oldNames)::rest ->
+                let before = tabsNow()
+                let toBin = draft.closing.Length>current.closing.Length
+                if redo then
+                    past <- snapshot()::past
+                    future <- rest
+                else
+                    future <- snapshot()::future
+                    past <- rest
+                if names<>oldNames then setNames oldNames
+                current <- draft
+                expandedKey <- key
+                selected <- active
+                cellFocus <- focus
+                flyout <- false
+                selection.clear()
+                scrollTarget <- None
+                hovered <- None
+                hoveredRow <- None
+                hoveredCell <- None
+                hoveredButton <- None
+                hotButtonBounds <- None
+                updateHistoryButtons()
+                slide toBin before
+                refresh()
+    do
+        undoButton.Click.Add(fun _ -> history false)
+        redoButton.Click.Add(fun _ -> history true)
+
     /// A change made with the tabs sliding to where it puts them.
     let slid (change:unit -> unit) =
         let before = tabsNow()
+        let closing = current.closing
+        let prior = snapshot()
         change()
-        slide before
+        remember prior
+        slide (current.closing.Length>closing.Length) before
         refresh()
 
-    /// The window taken out of its group into a row of its own, its pane closing.
-    let takeOut hwnd = slid (fun () -> moved (DesktopDraft.newGroup hwnd current) hwnd)
+    do groupByAppButton.Click.Add(fun _ ->
+        if not closed && drag.IsNone && rowDrag.IsNone then
+            let key = source >> defaultArg appKey (fun _ -> "")
+            let next = DesktopDraft.groupByApp (key >> AppIdentity.key) current
+            if next<>current && DesktopPlan.make before next<>DesktopPlan.make before current then
+                slid (fun () ->
+                    current <- next
+                    selection.clear()
+                    flyout <- false
+                    cellFocus <- None
+                    expandedKey <-
+                        next.groups |> List.tryFind(fun g -> List.contains selected g.tabs)
+                        |> Option.map(fun g -> g.group,g.tabs.Head)
+                    reselect()))
+
+    let isWholeExistingRow (targets:IntPtr list) =
+        let wanted = set targets
+        not targets.IsEmpty && groups() |> List.exists(fun g -> g.tabs.Length=targets.Length && set g.tabs=wanted)
+
+    /// Keep the source in view when there is room for both it and the new row.
+    let newGroupNear (targets:IntPtr list) =
+        if not targets.IsEmpty && not(isWholeExistingRow targets) then
+            slid (fun () ->
+                let next = DesktopDraft.newGroupAfterSelection targets current
+                selection.clear()
+                moved next targets.Head)
+            let l = layout()
+            let row = l.rows |> List.find(fun r -> List.contains targets.Head current.groups.[r.index].tabs)
+            let top = row.band.Top-headerHeight-pad/2
+            let bottom = row.band.Bottom+pad/2-viewBody l
+            scrollTarget <- None
+            scroll <- min top (max scroll bottom)
+            clampScroll l
+            updateThumbnails l
+            if form.IsHandleCreated then form.Invalidate()
+
     /// A window kept open after all: back among those in no group if that is where it was, else
     /// in a row of its own.
     let keepOpen hwnd =
-        let back = if List.contains hwnd draft.loose then DesktopDraft.moveToLoose else DesktopDraft.newGroup
+        let back = if temporary.Contains hwnd || List.contains hwnd draft.loose then DesktopDraft.moveToLoose else DesktopDraft.newGroup
         slid (fun () -> moved (back hwnd current) hwnd)
     /// The window taken out of its pane, staying a tab of its group.
     let leavePane hwnd =
@@ -1466,37 +2032,122 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             let name = nameOf (List.head g.tabs)
             if name.Length>GroupEditorMetrics.menuNameLength then name.Substring(0,GroupEditorMetrics.menuNameLength-1).TrimEnd()+"…" else name
         if g.tabs.Length=1 then first else sprintf "%s (%s)" first (tr (Strings.GroupEditor.windows g.tabs.Length))
-    /// A tab's menu: everything a drag can do with the window, for the keys and for many rows.
-    /// In a row or in no group: into another row or a row of its own, out of its pane, and the
-    /// bin. In the bin: kept, or into a row.
+    let destinationItem (g:GroupDraft) click =
+        let image = g.tabs |> List.map source |> MenuImages.groupApps |> List.choose iconOf |> MenuImages.groupStrip menuImages
+        CmiRegular { text=rowName g; image=image; flags=List2(); click=click }
+    do
+        form.Controls.Add nameBox
+        finishName <- fun commit ->
+            match editing with
+            | None -> ()
+            | Some hwnd ->
+                editing <- None
+                layoutKey <- None
+                nameBox.Hide()
+                let value = nameBox.Text.Trim()
+                if commit && not closed && value<>nameOf hwnd then
+                    let prior = snapshot()
+                    let reset = value="" || (not(pending.ContainsKey hwnd) && originalTitle |> Option.exists(fun title -> title hwnd=value))
+                    let initial = byHwnd.TryFind hwnd |> Option.map(fun w -> w.name) |> Option.defaultValue (tr Strings.TabMenu.newTab)
+                    if value=initial || (reset && pending.ContainsKey hwnd) then setNames (names.Remove hwnd)
+                    else setNames (names.Add(hwnd,if reset then None else Some value))
+                    remember prior
+                refresh()
+        nameBox.LostFocus.Add(fun _ -> finishName true)
+
+    let tabRects() =
+        let l = layout()
+        (l.rows |> List.collect(fun row -> row.tabs))@l.looseTabs
+    let rename hwnd =
+        tabRects() |> List.tryFind(fun (h,_) -> h=hwnd) |> Option.iter(fun _ ->
+            hideTitle()
+            scrollTarget <- None
+            hovered <- None
+            editing <- Some hwnd
+            layoutKey <- None
+            sliding <- Map.empty
+            slideTimer.Stop()
+            refresh()
+            // SettingsUi applies the default field colour when the form handle is created.
+            nameBox.BackColor <- editFill
+            nameBox.ForeColor <- textOn
+            nameBox.Text <- nameOf hwnd
+            nameBox.Show()
+            nameBox.BringToFront()
+            nameBox.Focus() |> ignore
+            nameBox.SelectAll())
+    let newTab hwnd =
+        let id = IntPtr(-10000-pending.Count)
+        pending <- pending.Add(id,source hwnd)
+        slid (fun () ->
+            match DesktopDraft.find hwnd current with
+            | InGroup i ->
+                let slot = List.findIndex ((=) hwnd) current.groups.[i].tabs + 1
+                current <- DesktopDraft.moveToGroup id i (Some slot) current
+            | Loose ->
+                let slot = List.findIndex ((=) hwnd) current.loose + 1
+                current <- {current with loose=List.insertAt slot id current.loose}
+            | _ -> ())
+
     let tabMenuItems hwnd =
+        clearMenuImages()
         let regular text click = CmiRegular({ text=text; image=None; flags=List2(); click=click })
         let place = DesktopDraft.find hwnd current
-        let inPane = match place with InGroup i -> List.contains hwnd (GroupDraft.paneWindows current.groups.[i]) | _ -> false
+        let inPane = match place with InGroup i -> GroupDraft.inPane hwnd (GroupDraft.forWindow hwnd current.groups.[i]) | _ -> false
+        let targets = selection.contextTargets(ordered(),hwnd)
         let alone = match place with InGroup i -> current.groups.[i].tabs=[hwnd] | _ -> false
         let rows =
-            groups() |> List.indexed |> List.filter(fun (i,_) -> place<>InGroup i)
-            |> List.map(fun (i,g) -> regular (rowName g) (fun () -> slid (fun () -> moved (DesktopDraft.moveToGroup hwnd i None current) hwnd)))
+            groups() |> List.indexed |> List.choose(fun (i,g) ->
+                // A selected destination keeps its own tabs in place and takes the rest in display order.
+                let arrivals = targets |> List.filter(fun h -> not(List.contains h g.tabs))
+                if arrivals.IsEmpty then None
+                else
+                    let move() =
+                        slid (fun () ->
+                            let next =
+                                match arrivals with
+                                | [h] -> DesktopDraft.moveToGroup h i None current
+                                | _ -> DesktopDraft.moveBlock arrivals i g.tabs.Length current
+                            if selection.contains hwnd then selection.clear()
+                            moved next arrivals.Head)
+                    Some(destinationItem g move))
         // New group an item of its own under Move to: one action, with no list to open.
-        let newGroup = if alone then [] else [ regular (tr Strings.GroupEditor.newGroup) (fun () -> takeOut hwnd) ]
+        let newGroup =
+            if (alone && not(selection.contains hwnd)) || isWholeExistingRow targets then []
+            else [ regular (tr Strings.GroupEditor.newGroup) (fun () -> newGroupNear targets) ]
         let moveTo = if rows.IsEmpty then [] else [ CmiPopUp({ text=tr Strings.GroupEditor.moveTo; image=None; items=List2(rows) }) ]
-        let close = [ CmiSeparator; regular (tr Strings.GroupEditor.closeOnSave) (fun () -> slid (fun () -> moved (DesktopDraft.moveToClosing hwnd current) hwnd)) ]
+        let detach =
+            if targets |> List.forall temporary.Contains then
+                [ regular (tr Strings.GroupEditor.ungroup) (fun () -> slid (fun () ->
+                    current <- targets |> List.fold(fun state h -> DesktopDraft.moveToLoose h state) current
+                    selection.clear()
+                    reselect())) ]
+            else []
+        let closeText = if targets.Length>1 then Strings.GroupEditor.closeSelectedOnSave else Strings.GroupEditor.closeOnSave
+        let close = [ CmiSeparator; regular (tr closeText) (fun () -> slid (fun () ->
+                        let next = targets |> List.fold (fun state h -> DesktopDraft.moveToClosing h state) current
+                        if targets.Length>1 then selection.clear()
+                        moved next hwnd)) ]
         // The window itself first: to see which one the tab is, the editor staying up behind it.
-        let goTo = [ regular (tr Strings.GroupEditor.goToWindow) (fun () -> Services.program.activateWindow hwnd); CmiSeparator ]
+        let goTo = if pending.ContainsKey hwnd then [] else [ regular (tr Strings.GroupEditor.goToWindow) (fun () -> Services.program.activateWindow hwnd); CmiSeparator ]
+        let actions = goTo @ [regular (tr Strings.TabMenu.newTab) (fun () -> newTab hwnd)
+                              regular (tr Strings.TabMenu.renameTab) (fun () -> rename hwnd)
+                              CmiSeparator]
         List2(
             match place with
             | InGroup _ ->
-                goTo @ moveTo @ newGroup @ (if inPane then [ regular (tr Strings.GroupEditor.leavePane) (fun () -> leavePane hwnd) ] else []) @ close
-            | Loose -> goTo @ moveTo @ newGroup @ close
+                actions @ moveTo @ newGroup @ detach @ (if inPane then [ regular (tr Strings.GroupEditor.leavePane) (fun () -> leavePane hwnd) ] else []) @ close
+            | Loose -> actions @ moveTo @ newGroup @ close
             | Closing -> goTo @ [ regular (tr Strings.GroupEditor.keepOpen) (fun () -> keepOpen hwnd) ] @ moveTo
+                         @ (if targets |> List.exists(fun h -> DesktopDraft.find h current<>Closing) then close else [])
             | Nowhere -> [])
 
     /// The row scrolled into sight, when the rows are taller than the popup shows.
     let showRow (i:int) =
         let l = layout()
         l.rows |> List.tryItem i |> Option.iter(fun row ->
-            let top = pad
-            if row.band.Y-scroll<top || row.band.Bottom-scroll>viewBody l then
+            let top = headerHeight+pad/2
+            if row.band.Y-scroll<top || (rowBounds row).Bottom-scroll>viewBody l then
                 scrollTarget <- None
                 scroll <- row.band.Y-top
                 clampScroll l
@@ -1525,9 +2176,12 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     /// The rows slid from where the picture had them to where it has them now, over a few frames.
     let startMorph (fromL:GroupEditorLayout) (from:Bitmap) =
         let l = layout()
-        if isNull from || fromL.rows.Length<>l.rows.Length || not form.Visible then (if not (isNull from) then from.Dispose())
+        if not SystemInformation.UIEffectsEnabled || isNull from || fromL.rows.Length<>l.rows.Length || not form.Visible then (if not (isNull from) then from.Dispose())
         else
-            morph <- Some {from=from; fromRows=fromL.rows |> List.map(fun row -> row.band); fromLoose=fromL.loose.Y; fromHeight=fromL.height; start=DateTime.UtcNow}
+            morph <- Some {from=from; fromRows=fromL.rows |> List.map(fun row -> row.band);
+                           fromPanels=fromL.rows |> List.map panelBand;
+                           fromTabs=Map.ofList ((fromL.rows |> List.collect(fun row -> row.tabs))@fromL.looseTabs@fromL.closingTabs);
+                           fromLoose=fromL.loose.Y; fromHeight=fromL.height; start=DateTime.UtcNow}
             morphTimer.Start()
             morphFrame()
 
@@ -1540,7 +2194,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         | Some i when i<(groups()).Length ->
             let g = (groupAt i).Value
             expandedKey <- Some(g.group,List.head g.tabs)
-            selected <- (infoOf i).active
+            selected <- match selection.items g.tabs with [h] -> h | _ -> (infoOf i).active
         | _ ->
             expandedKey <- None
             selected <- IntPtr.Zero
@@ -1549,25 +2203,25 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         refresh()
         startMorph fromL from
 
-    /// Every window of the row into another row's group or into the bin: the row goes with its
-    /// last one.
+    /// Keep the destination stable even when the source row disappears.
     let mergeRow (index:int) (into:RowAim) =
         let tabs = (groups()).[index].tabs
-        let target = match into with IntoRow t -> Some((groups()).[t].group,List.head (groups()).[t].tabs) | CloseAll -> None
+        let target = match into with IntoRow t -> Some((groups()).[t].group,List.head (groups()).[t].tabs) | CloseAll | UngroupAll -> None
         let next =
             tabs |> List.fold (fun (draft:DesktopDraft) hwnd ->
                 match target with
                 | Some(strip,head) ->
                     let at = draft.groups |> List.findIndex(fun g -> (strip.IsSome && g.group=strip) || (strip.IsNone && List.contains head g.tabs))
                     DesktopDraft.moveToGroup hwnd at None draft
+                | None when into=UngroupAll -> DesktopDraft.moveToLoose hwnd draft
                 | None -> DesktopDraft.moveToClosing hwnd draft) current
         slid (fun () -> current <- next; reselect())
-    /// A row taken apart, as Ungroup does: each of its windows a row of its own, with its own
-    /// strip on Save.
+    /// Ungroup returns excluded windows to the loose row.
     let splitRow (index:int) =
         let tabs = (groups()).[index].tabs
         slid (fun () ->
-            current <- tabs |> List.fold (fun (draft:DesktopDraft) hwnd -> DesktopDraft.newGroup hwnd draft) current
+            current <- tabs |> List.fold (fun draft hwnd ->
+                if temporary.Contains hwnd then DesktopDraft.moveToLoose hwnd draft else DesktopDraft.newGroup hwnd draft) current
             reselect())
 
     /// A menu at the point of the popup, in place of the one before it.
@@ -1583,15 +2237,22 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     /// with many rows, and nothing a click does. Merge the row into another, named by its first
     /// tab, as dropping the row there does, or ungroup it, as dropping it on the loose row does.
     let rowMenuItems (index:int) =
+        clearMenuImages()
         let regular text click = CmiRegular({ text=text; image=None; flags=List2(); click=click })
         let others =
             groups() |> List.indexed |> List.filter(fun (i,_) -> i<>index)
-            |> List.map(fun (i,g) -> regular (rowName g) (fun () -> mergeRow index (IntoRow i)))
+            |> List.map(fun (i,g) -> destinationItem g (fun () -> mergeRow index (IntoRow i)))
         let open' = expandedRow()=Some index
         List2(
             [ regular (tr (if open' then Strings.GroupEditor.collapseRow else Strings.GroupEditor.expandRow)) (fun () -> expand (if open' then None else Some index)) ]
+            @ (if groupMarks.Contains (groups()).[index].tabs.Head then
+                   let targets = selection.items (ordered())
+                   if not(isWholeExistingRow targets) then [ regular (tr Strings.GroupEditor.newGroup) (fun () -> newGroupNear targets) ] else []
+               else [])
             @ (if others.IsEmpty then [] else [ CmiPopUp({ text=tr Strings.GroupEditor.mergeInto; image=None; items=List2(others) }) ])
-            @ [ regular (tr Strings.GroupEditor.ungroup) (fun () -> splitRow index)
+            @ [ regular (tr Strings.GroupTemplates.saveAsTemplate) (fun () ->
+                    (groups()).[index].tabs |> List.map(fun h -> source h,pending.ContainsKey h) |> template.Trigger)
+                regular (tr Strings.GroupEditor.ungroup) (fun () -> splitRow index)
                 regular (tr Strings.GroupEditor.closeRow) (fun () -> mergeRow index CloseAll) ])
     let rowMenu (index:int) (view:Point) = showMenu (rowMenuItems index) view
 
@@ -1600,18 +2261,67 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         let l = layout()
         match expandedRow() |> Option.bind(fun i -> l.rows |> List.tryItem i) |> Option.bind(fun row -> row.focused |> Option.map(fun path -> row.index,path)) with
         | Some(index,path) ->
-            edit index (GroupDraft.cut selected path shape)
-            flyout <- false
-            refresh()
+            slid (fun () ->
+                edit index (GroupDraft.forWindow selected >> GroupDraft.cut selected path shape)
+                flyout <- false)
         | None -> ()
 
-    /// The one key: Esc closes the shapes, folds the expanded row, then cancels. The rest is
-    /// the mouse's.
+    let clearCaptureState() =
+        dragScrollTimer.Stop()
+        scrollDrag <- None
+        pendingButton <- None
+        batch <- []
+        modifiedPress <- false
+        completeClick <- ignore
+
+    let cancelPointerState() =
+        let cancelled =
+            if drag.IsSome then
+                let d = drag.Value
+                current <- d.origin
+                selected <- d.originSelected
+                drag <- None
+                hideDragImage()
+                lifted <- false
+                vacated <- []
+                batchSlot <- None
+                layoutKey <- None
+                selection.clear()
+                clearCaptureState()
+                refresh()
+                true
+            elif rowDrag.IsSome then
+                rowDrag <- None
+                hideDragImage()
+                clearCaptureState()
+                refresh()
+                true
+            elif pendingButton.IsSome || scrollDrag.IsSome then
+                clearCaptureState()
+                if form.IsHandleCreated then form.Invalidate()
+                true
+            else false
+        if drag.IsNone && rowDrag.IsNone then
+            match pendingPreviews with
+            | Some value -> pendingPreviews <- None; setPreviews value
+            | None -> ()
+        cancelled
+
     let press (keys:Keys) =
-      if not closed && (keys &&& Keys.KeyCode)=Keys.Escape then
-        if flyout then (flyout <- false; refresh())
-        elif (expandedRow()).IsSome then expand None
-        else cancel()
+      if keys=Keys.F2 && drag.IsNone && rowDrag.IsNone then
+        match selection.items (ordered()) with
+        | [h] -> rename h
+        | [] -> rename selected
+        | _ -> ()
+      elif keys=undoKey || isRedo keys then history (isRedo keys)
+      elif not closed && (keys &&& Keys.KeyCode)=Keys.Escape then
+        if not(cancelPointerState()) then
+            if flyout then (flyout <- false; refresh())
+            elif not((selection.items (ordered())).IsEmpty) then
+                selection.clear()
+                refreshSelection()
+            elif (expandedRow()).IsSome then expand None
+            else cancel()
 
     let showTitle() =
         titleTimer.Stop()
@@ -1623,10 +2333,11 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                     match titleTip with
                     | Some tip -> tip
                     | None ->
-                        let tip = new TabTitleTip()
+                        let tip = new TabTitleTip(form.Handle)
                         titleTip <- Some tip
                         tip
-                tip.show(nameOf hwnd,bodyFont,form.RectangleToScreen(Rectangle(r.X,r.Y-scroll,r.Width,r.Height)),Control.MousePosition.X))
+                let title = if temporary.Contains hwnd then nameOf hwnd+" — "+tr Strings.GroupEditor.temporaryTab else nameOf hwnd
+                tip.show(title,bodyFont,form.RectangleToScreen(Rectangle(r.X,r.Y-scroll,r.Width,r.Height)),Control.MousePosition.X))
         | _ -> ()
     /// The tab the pointer is on, if its name is cut: from tab to tab, a tip already showing
     /// moves straight to the next; otherwise it waits for the pointer to rest. None puts it away.
@@ -1639,14 +2350,31 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
 
     /// A press at the point: the empty cell's cross, the split button and its shapes, the buttons,
     /// the row's menu button; else a tab taken in hand.
-    let mouseDown (pt:Point) =
+    let mouseDown (keys:Keys) (pt:Point) =
       if not closed then
         let l = layout()
         let view = pt
         let pt = unscroll pt
         let take hwnd (r:Rectangle) =
-            drag <- Some {hwnd=hwnd; start=pt; at=pt; aim=None; fits=true; begun=false; offset=Point(pt.X-r.X,pt.Y-r.Y)
-                          origin=current; originSelected=selected}
+            modifiedPress <- keys.HasFlag Keys.Shift || keys.HasFlag Keys.Control
+            completeClick <- selection.beginPress(ordered(),hwnd,keys.HasFlag Keys.Shift,keys.HasFlag Keys.Control,hwnd)
+            let marked = selection.items (ordered())
+            batch <- if marked.IsEmpty && not modifiedPress then [hwnd] else marked
+            refreshSelection()
+            if not modifiedPress || selection.contains hwnd then
+                let offset = GroupEditorPicture.dragOffset r.Size (Size(tabWidth hwnd,scale GroupEditorMetrics.tabHeight)) (Point(pt.X-r.X,pt.Y-r.Y))
+                drag <- Some {hwnd=hwnd; start=pt; at=pt; aim=None; fits=true; begun=false; offset=offset
+                              origin=current; originSelected=selected}
+        pendingButton <- None
+        let pick hwnd r =
+            let close = tabClose r
+            if hovered=Some hwnd && close.Contains pt && not(List.contains hwnd current.closing) && not(sliding.ContainsKey hwnd) then
+                form.Invalidate()
+                pendingButton <- Some(close,fun () ->
+                    hovered <- None
+                    selection.clear()
+                    slid (fun () -> moved (DesktopDraft.moveToClosing hwnd current) hwnd))
+            else take hwnd r
         let expandedIndex = expandedRow()
         let shapes = expandedIndex |> Option.bind(fun i -> l.rows |> List.tryItem i) |> Option.map(fun row -> row.shapes) |> Option.defaultValue []
         let track = viewBody l
@@ -1666,10 +2394,22 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             | None -> flyout <- false; refresh()
         elif l.save.Contains pt then save()
         elif l.cancel.Contains pt then cancel()
+        elif l.newGroup.Contains pt then
+            let targets = selection.items (ordered())
+            if not targets.IsEmpty && not(isWholeExistingRow targets) then pendingButton <- Some(l.newGroup,fun () -> newGroupNear targets)
         else
-            match l.rows |> List.tryFind(fun row -> row.band.Contains pt) with
+            match l.rows |> List.tryFind(fun row -> (row.band.Contains pt || row.picture.Contains pt)) with
             | Some row ->
-                if row.splitButton |> Option.exists(fun r -> r.Contains pt) then
+                if row.toggle.Contains pt then
+                    form.Invalidate()
+                    pendingButton <- Some(row.toggle,fun () -> expand (if row.expanded then None else Some row.index))
+                elif hoveredRow=Some row.index && (rowClose row).Contains pt then
+                    form.Invalidate()
+                    pendingButton <- Some(rowClose row,fun () ->
+                        hoveredRow <- None
+                        selection.clear()
+                        mergeRow row.index CloseAll)
+                elif row.splitButton |> Option.exists(fun r -> r.Contains pt) then
                     flyout <- true
                     refresh()
                 else
@@ -1677,7 +2417,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                     | Some(hwnd,r) ->
                         // Selected on release, not here: pressed to drag, the tab would show in
                         // place of the panes it is about to be dropped on.
-                        take hwnd r
+                        pick hwnd r
                     | None ->
                         // The band's empty room takes the whole row in hand. Tabs still on their way
                         // are out of the picture the band is cut from, so they are put back first.
@@ -1685,26 +2425,32 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                             if not sliding.IsEmpty then
                                 sliding <- Map.empty
                                 refresh()
+                            completeClick <- fun () ->
+                                let tabs = (groups()).[row.index].tabs
+                                let shift,ctrl = keys.HasFlag Keys.Shift,keys.HasFlag Keys.Control
+                                let toggle = not shift && groupMarks.Contains (List.head tabs)
+                                selection.selectBlock(ordered(),tabs,shift,ctrl || toggle)
+                                groupMarks <- if shift then set (selection.items (ordered())) else Set.union groupMarks (set tabs)
+                                refreshSelection()
                             rowDrag <- Some {index=row.index; start=pt; at=pt; offset=Point(pt.X-row.band.X,pt.Y-row.band.Y); aim=None; begun=false}
                         else
                             row.cells |> List.tryFind(fun (_,_,r) -> r.Contains pt) |> Option.iter(fun (path,pane,r) ->
                                 match pane with
                                 | Empty when (cellCrossRect r).Contains pt ->
-                                    edit row.index (GroupDraft.removeCell path)
-                                    refresh()
+                                    slid (fun () -> edit row.index (GroupDraft.forWindow selected >> GroupDraft.removeCell path))
                                 | _ ->
                                     cellFocus <- Some path
                                     refresh())
             | None ->
                 match l.looseTabs@l.closingTabs |> List.tryFind(fun (_,r) -> r.Contains pt) with
-                | Some(hwnd,r) -> take hwnd r
-                | None -> ()
+                | Some(hwnd,r) -> pick hwnd r
+                | None -> selection.clear(); refreshSelection()
 
     /// Whether the point (as seen, and as the picture has it) is off the rows: on the title, the
     /// footer or out of the popup, where a tab in hand is aimed at nothing.
     let offRows (l:GroupEditorLayout) (view:Point) (pt:Point) =
         ignore pt
-        view.X<0 || view.X>=width || view.Y<0 || view.Y>=viewBody l
+        view.X<0 || view.X>=width || view.Y<headerHeight || view.Y>=viewBody l
 
     /// The thumb in hand: the rows follow the pointer along the track.
     let thumbMove (view:Point) (fromY:int) (fromScroll:int) =
@@ -1713,7 +2459,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         let thumbHeight = scrollThumb l track |> Option.map(fun r -> r.Height) |> Option.defaultValue track
         if track>thumbHeight then
             scrollTarget <- None
-            scroll <- fromScroll+int(int64 (view.Y-fromY)*int64 (l.body-track)/int64 (track-thumbHeight))
+            scroll <- fromScroll+int(int64 (view.Y-fromY)*int64 (l.body-track)/int64 (max 1 (track-headerHeight-thumbHeight)))
             clampScroll l
             updateThumbnails l
             if form.IsHandleCreated then form.Invalidate()
@@ -1724,19 +2470,88 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         if begun then
             let l = layout()
             let aim =
-                match l.rows |> List.tryFind(fun row -> row.band.Contains pt) with
+                match l.rows |> List.tryFind(fun row -> (row.band.Contains pt || row.picture.Contains pt)) with
                 | Some row when row.index<>d.index -> Some(IntoRow row.index)
                 | Some _ -> None
+                | None when l.loose.Contains pt && ((groups()).[d.index].tabs |> List.forall temporary.Contains) -> Some UngroupAll
                 | None -> if l.closing.Contains pt then Some CloseAll else None
             rowDrag <- Some {d with at=pt; aim=aim; begun=true}
+            if not d.begun then updateThumbnails l
             if form.IsHandleCreated then form.Invalidate()
+
+    let batchAim l view pt hwnd =
+        if offRows l view pt then None else
+        match aimAt l pt hwnd with
+        | Some(StripSlot(row,_)) ->
+            let rest = l.rows.[row].tabs |> List.filter(fun (h,_) -> not(List.contains h batch))
+            Some(StripSlot(row,slotAt rest pt hwnd))
+        | Some NewGroupRow -> Some NewGroupRow
+        | Some LooseRow when batch |> List.forall temporary.Contains -> Some LooseRow
+        | Some CloseRow -> Some CloseRow
+        | _ -> None
+
+    /// Reuse untouched bands while the slot moves. A wrap, disappearing row or changed footer
+    /// needs a fresh picture because the rows below it may now be at different heights.
+    let refreshDrag (old:GroupEditorLayout) (moving:Map<IntPtr,Rectangle>) (d:GroupEditorDrag) =
+        let l = layout()
+        let carried h = h=d.hwnd || List.contains h batch
+        let outside (layout:GroupEditorLayout) =
+            layout.looseTabs @ layout.closingTabs |> List.exists(fun (h,_) -> carried h || moving.ContainsKey h)
+        if isNull bitmap || morph.IsSome || l.height<>old.height || l.body<>old.body ||
+           l.vacated<>old.vacated || l.looseTabs<>old.looseTabs || l.closingTabs<>old.closingTabs ||
+           outside l || l.rows.Length<>old.rows.Length ||
+           not (List.forall2 (fun (a:GroupEditorRowLayout) (b:GroupEditorRowLayout) -> a.band=b.band && a.picture=b.picture) l.rows old.rows) then
+            refresh()
+        else
+            let changed =
+                List.zip old.rows l.rows |> List.choose(fun (prior,row) ->
+                    if row<>prior || row.tabs |> List.exists(fun (h,_) -> carried h || moving.ContainsKey h || sliding.ContainsKey h)
+                    then Some row else None)
+            if previews || expandedKey.IsSome then updateThumbnails l
+            drawPicture bitmap (Some changed)
+            if form.IsHandleCreated then form.Invalidate()
+
+    /// Only a pane target changes the crop of a live thumbnail. Other targets draw over the rows.
+    let refreshAim previous next =
+        let pane = function Some(CellMiddle _ | CellEdge _) -> true | _ -> false
+        if pane previous || pane next then updateThumbnails (layout())
+        if form.IsHandleCreated then form.Invalidate()
 
     let tabMove (view:Point) (pt:Point) =
         match drag with
         | Some d ->
             let threshold = SystemInformation.DragSize
             let begun = d.begun || abs(pt.X-d.start.X)>threshold.Width/2 || abs(pt.Y-d.start.Y)>threshold.Height/2
-            if begun then
+            let moving = sliding
+            if begun && previews then
+                // Keep every target in place until release, including a group about to grow
+                // from half a line to a full line or a source about to disappear.
+                let l = layout()
+                let aim,fits =
+                    if batch.Length>1 then batchAim l view pt d.hwnd,true
+                    elif offRows l view pt then None,true
+                    else
+                        match aimAt l pt d.hwnd with
+                        | Some aim ->
+                            match dropped d.hwnd aim current with
+                            | Some(next,Some at) -> Some aim,fitsIn at next.groups.[at]
+                            | Some(_,None) -> Some aim,true
+                            | None -> None,true
+                        | None -> None,true
+                drag <- Some {d with at=pt; aim=aim; fits=fits; begun=true}
+                if not d.begun then refreshDrag l moving d
+                elif aim<>d.aim || fits<>d.fits then refreshAim d.aim aim
+            elif begun && batch.Length>1 then
+                let l = layout()
+                let aim = batchAim l view pt d.hwnd
+                drag <- Some {d with at=pt; begun=true; aim=aim}
+                if not d.begun || aim<>d.aim then
+                    let before = tabLooks l
+                    batchSlot <- match aim with Some(StripSlot(row,slot)) -> Some(row,slot) | _ -> None
+                    layoutKey <- None
+                    slide false before
+                    refreshDrag l moving d
+            elif begun then
                 let l = layout()
                 let before = tabLooks l
                 // Carried off the rows, the tab goes back to where it was taken from, as if it had
@@ -1772,6 +2587,8 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 // Aimed only where the drop would change something: a tab over its own cell is not.
                 let aim,fits =
                     match (if off then None else aimAt l pt d.hwnd) with
+                    // Keep the bin lit after the live move has already put the tab in it.
+                    | Some CloseRow when DesktopDraft.find d.hwnd d.origin<>Closing -> Some CloseRow,true
                     | Some aim ->
                         match dropped d.hwnd aim current with
                         | Some(next,Some at) -> Some aim,fitsIn at next.groups.[at]
@@ -1800,7 +2617,7 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                         None,true
                     | Some CloseRow,source when source<>Closing ->
                         leaving source (fun () -> moved (DesktopDraft.moveToClosing d.hwnd current) d.hwnd)
-                        None,true
+                        Some CloseRow,true
                     | Some(VacatedRow slot),_ ->
                         putBack slot
                         None,true
@@ -1810,22 +2627,34 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                 let over = not off && l.rows |> List.exists(fun row -> row.expanded && row.picture.Contains pt)
                 let moved = over<>lifted
                 lifted <- over
-                let changed = not d.begun || aim<>d.aim || fits<>d.fits || reordered || restored || moved
                 drag <- Some {d with at=pt; aim=aim; fits=fits; begun=true}
-                if reordered || restored || moved then slide before
-                // The picture itself changes only as the aim does; the tab in hand just moves over it.
-                if changed then refresh() elif form.IsHandleCreated then form.Invalidate()
+                if reordered || restored || moved then slide false before
+                if not d.begun || reordered || restored || moved then refreshDrag l moving d
+                elif aim<>d.aim || fits<>d.fits then refreshAim d.aim aim
         | None ->
             let l = layout()
-            let overTabRect = (l.rows |> List.collect(fun row -> row.tabs))@l.looseTabs@l.closingTabs |> List.tryFind(fun (_,r) -> r.Contains pt)
+            let overTabRect = (l.rows |> List.collect(fun row -> row.tabs))@l.looseTabs@l.closingTabs |> List.tryFind(fun (h,r) -> editing<>Some h && r.Contains pt)
             let overTab = overTabRect |> Option.map fst
-            pointTitle (overTabRect |> Option.filter(fun (hwnd,r) -> nameCut hwnd r) |> Option.map fst)
+            pointTitle (overTabRect |> Option.filter(fun (hwnd,r) -> temporary.Contains hwnd || nameCut hwnd r) |> Option.map fst)
+            let overRow =
+                if overTab.IsSome then None
+                else l.rows |> List.tryFind(fun row -> row.band.Contains pt && not(row.picture.Contains pt)) |> Option.map(fun row -> row.index)
+            let overButtonBounds =
+                match overTabRect,overRow with
+                | Some(h,r),_ when not(List.contains h current.closing) -> Some(tabClose r)
+                | _,Some i ->
+                    let row = l.rows.[i]
+                    Some(if row.toggle.Contains pt then row.toggle else rowClose row)
+                | _ -> None
+                |> Option.filter(fun r -> r.Contains pt)
             let overEmpty =
                 l.rows |> List.filter(fun row -> row.expanded) |> List.collect(fun row -> row.cells)
                 |> List.tryFind(fun (_,pane,r) -> pane=Empty && r.Contains pt) |> Option.map(fun (path,_,_) -> path)
             let overButton = l.rows |> List.tryPick(fun row -> row.splitButton |> Option.filter(fun r -> r.Contains pt) |> Option.map(fun _ -> row.index))
             let overAction = if l.save.Contains pt then Some true elif l.cancel.Contains pt then Some false else None
-            if overTab<>hovered || overEmpty<>hoveredCell || overButton<>hoveredButton || overAction<>hoveredAction then
+            if overButtonBounds<>hotButtonBounds || overRow<>hoveredRow || overTab<>hovered || overEmpty<>hoveredCell || overButton<>hoveredButton || overAction<>hoveredAction then
+                hotButtonBounds <- overButtonBounds
+                hoveredRow <- overRow
                 hovered <- overTab
                 hoveredCell <- overEmpty
                 hoveredButton <- overButton
@@ -1836,24 +2665,48 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         match rowDrag with
         | Some d -> rowMove pt d
         | None ->
+            // Move the floating title before doing layout for the next slot.
+            let carrying = drag |> Option.exists(fun d -> d.begun)
+            if carrying then showDragImage view drag.Value
             tabMove view pt
-            match drag with
-            | Some d when d.begun -> showDragImage view d
-            | _ -> ()
+            if not carrying then
+                match drag with
+                | Some d when d.begun -> showDragImage view d
+                | _ -> ()
 
     let mouseMove (pt:Point) =
       if not closed then
+        pointer <- pt
         match scrollDrag with
         | Some(fromY,fromScroll) -> thumbMove pt fromY fromScroll
-        | None -> dragMove pt (unscroll pt)
+        | None ->
+            dragMove pt (unscroll pt)
+            if drag.IsSome || rowDrag.IsSome then dragScrollTimer.Start()
 
     let tabUp (view:Point) (pt:Point) =
         match drag with
         | Some d ->
-            let before = tabsNow()
+            let previousFocus = cellFocus
+            let before = if d.begun then tabsNow() else []
+            let batchDrop =
+                if not d.begun || batch.Length<2 then None
+                elif pt=d.at then d.aim
+                else batchAim (layout()) view pt d.hwnd
             drag <- None
+            batchSlot <- None
+            if d.begun then layoutKey <- None
             lifted <- false
-            if d.begun then
+            if d.begun && batch.Length>1 then
+                match batchDrop with
+                | Some(StripSlot(row,slot)) ->
+                    moved (DesktopDraft.moveBlock batch row slot current) d.hwnd
+                | Some NewGroupRow ->
+                    let next = DesktopDraft.newGroup batch.Head current
+                    moved (DesktopDraft.moveBlock batch (next.groups.Length-1) 0 next) d.hwnd
+                | Some LooseRow -> moved (List.fold(fun d h -> DesktopDraft.moveToLoose h d) current batch) d.hwnd
+                | Some CloseRow -> moved (List.fold(fun d h -> DesktopDraft.moveToClosing h d) current batch) d.hwnd
+                | _ -> ()
+            elif d.begun then
                 let l = layout()
                 match (if offRows l view pt then None else aimAt l pt d.hwnd) with
                 | Some aim ->
@@ -1867,27 +2720,45 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
                         cellFocus <- None
                     | _ -> ()
                 | None -> ()
+            elif modifiedPress then completeClick()
+            // Wait for release so a drag can still carry the whole selection.
+            elif selection.contains d.hwnd && not(groupMarks.Contains d.hwnd) then
+                selection.selectBlock(ordered(),[d.hwnd],false,true)
             else
-                // A click on a tab: in a folded row, the row expands on it; in the expanded row it
-                // is selected, or, selected already, folds the row.
+                groupMarks <- Set.empty
+                selection.selectBlock(ordered(),[d.hwnd],false,false)
                 match DesktopDraft.find d.hwnd current,expandedRow() with
                 | InGroup index,Some row when index=row ->
-                    if selected=d.hwnd then expand None
-                    else
-                        selected <- d.hwnd
-                        cellFocus <- None
-                | InGroup index,_ ->
-                    expand (Some index)
                     selected <- d.hwnd
-                    refresh()
+                    cellFocus <- None
                 | _ -> ()
+            if d.begun then
+                remember (d.origin,expandedKey,d.originSelected,previousFocus,names)
+                selection.clear()
             vacated <- []
-            slide before
-            refresh()
+            let toBin = d.begun && current.closing.Length>d.origin.closing.Length
+            // A live drop already has a slot in the bin. Start at the carried title on release.
+            let start =
+                if toBin then
+                    let carried = Rectangle(pt.X-d.offset.X,pt.Y-d.offset.Y,tabWidth d.hwnd,scale GroupEditorMetrics.tabHeight)
+                    before |> List.map(fun (h,look) -> h,if h=d.hwnd then {look with rect=carried} else look)
+                else before
+            if d.begun then
+                slide toBin start
+                refresh()
+            elif selected<>d.originSelected || cellFocus<>previousFocus then
+                // Switching the active tab changes the pane contents but leaves row bounds fixed.
+                if isNull bitmap || morph.IsSome || not sliding.IsEmpty then refresh()
+                else
+                    drawPicture bitmap (Some((layout()).rows |> List.filter(fun row -> row.expanded)))
+                    updateThumbnails (layout())
+                    refreshSelection()
+            else refreshSelection()
         | None -> ()
 
     let mouseUp (pt:Point) =
       if not closed then
+        dragScrollTimer.Stop()
         scrollDrag <- None
         hideDragImage()
         let view = pt
@@ -1897,13 +2768,24 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             rowDrag <- None
             (match d.aim with
              | Some aim when d.begun -> mergeRow d.index aim
-             // A click on the band's empty room, with no drag: the row expands, or folds back.
-             | _ when not d.begun -> expand (if expandedRow()=Some d.index then None else Some d.index)
-             | _ -> if form.IsHandleCreated then form.Invalidate())
-        | None -> tabUp view pt
+             | _ when not d.begun -> completeClick()
+             | _ ->
+                 updateThumbnails (layout())
+                 if form.IsHandleCreated then form.Invalidate())
+        | None ->
+            match pendingButton with
+            | Some(bounds,action) ->
+                pendingButton <- None
+                if bounds.Contains pt then action() else form.Invalidate()
+            | None -> tabUp view pt
+        batch <- []
+        modifiedPress <- false
+        completeClick <- ignore
+        match pendingPreviews with
+        | Some value -> pendingPreviews <- None; setPreviews value
+        | None -> ()
 
-    /// A right click on a tab of a group: a menu to take the window out of it; on a row's empty
-    /// room, the row's menu.
+    /// Tabs have their own menu. The empty space in a row opens the group menu.
     let menuAt (view:Point) =
       if not closed then
         let l = layout()
@@ -1914,20 +2796,25 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             showMenu (tabMenuItems hwnd) view
         | Some _ -> ()
         | None ->
-            l.rows |> List.tryFind(fun row -> row.band.Contains pt && not(row.expanded && row.picture.Contains pt))
+            l.rows |> List.tryFind(fun row -> (row.band.Contains pt || row.picture.Contains pt) && not(row.expanded && row.picture.Contains pt))
             |> Option.iter(fun row -> rowMenu row.index view)
 
     /// A button pressed, then released, at a point of the popup. The left click that closed a
     /// menu from outside closes it and nothing more: the rows fill the popup, so it lands on
     /// them, and would otherwise take a tab in hand. A right click goes on to open the menu of
     /// what it is on, so one menu follows another without a click in between.
+    let doubleClick pt =
+        let pt = unscroll pt
+        match tabRects() |> List.tryFind(fun (_,r) -> r.Contains pt) with
+        | Some(h,_) -> rename h; true
+        | None -> false
     let buttonDown (button:MouseButtons) (pt:Point) =
         // A click puts the title away until the pointer moves on.
         pointTitle None
         if (DateTime.UtcNow-menuClosedAt).TotalMilliseconds<500.0 then
             menuClosedAt <- DateTime.MinValue
             if button=MouseButtons.Right then menuAt pt else closingClick <- true
-        elif button=MouseButtons.Left then mouseDown pt
+        elif button=MouseButtons.Left then mouseDown Control.ModifierKeys pt
         elif button=MouseButtons.Right then menuAt pt
     let buttonUp (button:MouseButtons) (pt:Point) =
         if closingClick then closingClick <- false
@@ -1958,20 +2845,48 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
             scrollFrame()
 
     do
-        form.KeyDown.Add(fun e ->
-            if e.KeyCode=Keys.Escape then
-                press e.KeyData
-                e.Handled <- true
-                e.SuppressKeyPress <- true)
-        form.MouseDown.Add(fun e -> buttonDown e.Button e.Location)
+        onKey <- press
+        form.MouseWheel.Add(fun _ -> finishName true)
+        form.MouseDown.Add(fun e ->
+            finishName true
+            if not(e.Button=MouseButtons.Left && e.Clicks=2 && doubleClick e.Location) then
+                buttonDown e.Button e.Location)
         form.MouseMove.Add(fun e -> mouseMove e.Location)
         form.MouseUp.Add(fun e -> buttonUp e.Button e.Location)
+        let hasCaptureState() = drag.IsSome || rowDrag.IsSome || pendingButton.IsSome || scrollDrag.IsSome
+        form.MouseCaptureChanged.Add(fun _ ->
+            if hasCaptureState() && not form.Capture then
+                form.BeginInvoke(Action(fun () ->
+                    if not closed && hasCaptureState() && not form.Capture then cancelPointerState() |> ignore)) |> ignore)
         form.MouseWheel.Add(fun e -> wheel e.Delta)
         form.MouseLeave.Add(fun _ ->
             pointTitle None
-            if hovered.IsSome || hoveredCell.IsSome || hoveredButton.IsSome || hoveredAction.IsSome then
-                hovered <- None; hoveredCell <- None; hoveredButton <- None; hoveredAction <- None; form.Invalidate())
+            if hoveredRow.IsSome || hovered.IsSome || hoveredCell.IsSome || hoveredButton.IsSome || hoveredAction.IsSome then
+                hotButtonBounds <- None; hoveredRow <- None; hovered <- None; hoveredCell <- None; hoveredButton <- None; hoveredAction <- None; form.Invalidate())
         titleTimer.Tick.Add(fun _ -> showTitle())
+        dragScrollTimer.Tick.Add(fun _ ->
+            if closed || not ((drag |> Option.exists(fun d -> d.begun)) || (rowDrag |> Option.exists(fun d -> d.begun))) then
+                dragScrollTimer.Stop()
+                if drag.IsNone && rowDrag.IsNone then
+                    match pendingPreviews with
+                    | Some value -> pendingPreviews <- None; setPreviews value
+                    | None -> ()
+            else
+                let l = layout()
+                let body = viewBody l
+                let step =
+                    if pointer.X<0 || pointer.X>=width || pointer.Y<headerHeight || pointer.Y>=body then 0
+                    elif pointer.Y<headerHeight+scale 24 then -scale 12
+                    elif pointer.Y>body-scale 24 then scale 12
+                    else 0
+                if step<>0 then
+                    let was = scroll
+                    scroll <- scroll+step
+                    clampScroll l
+                    if scroll<>was then
+                        dragMove pointer (unscroll pointer)
+                        updateThumbnails (layout())
+                        form.Invalidate())
         // The frames of a slide; the last one leaves the tabs in place until the next picture.
         scrollTimer.Tick.Add(fun _ -> if closed then scrollTimer.Stop() else scrollFrame())
         slideTimer.Tick.Add(fun _ ->
@@ -1992,17 +2907,27 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     member _.Handle = form.Handle
     /// The draft as edited so far.
     member _.Draft = current
+    member _.Previews = previews
+    member _.SetPreviews(value) = setPreviews value
+    member _.PreviewChanged = previewChanged.Publish
+    member _.PreviewCount = previewThumbs.Count
     member _.Selected = selected
+    member _.MarkedTabs = selection.items (ordered())
     /// The row expanded, if one is.
     member _.Expanded = expandedRow()
     member _.Layout = layout()
     /// The picture as it would be drawn now, at its whole height; the caller disposes it.
-    member _.Render() = render()
+    member _.Render() =
+        let image = render()
+        use g = Graphics.FromImage(image)
+        drawSelection g (layout())
+        image
     /// The picture with what the pointer adds over it: the tab or the button under it lit.
     member _.RenderHovered() =
         let image = render()
         use g = Graphics.FromImage(image)
         hoverOverlay g (layout())
+        drawSelection g (layout())
         image
     /// The popup as its window shows it, scrolled, with the footer at the foot of the image and
     /// what the pointer or a drag adds, painted into the image.
@@ -2015,22 +2940,25 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
         scrollTarget <- None
         scroll <- y
         clampScroll (layout())
+        updateThumbnails (layout())
+        if form.IsHandleCreated then form.Invalidate()
     /// The window sized, as by the user.
     member _.Resize(size:Size) = resized size
     /// A key pressed in the popup, as pressing it would.
     member _.Press(keys:Keys) = press keys
     /// The pointer, as the mouse would: pressed, moved and released at points of the popup.
     /// The window taken out of its group, as the tab's menu does.
-    member _.TakeOut(hwnd:IntPtr) = takeOut hwnd
+    member _.TakeOut(hwnd:IntPtr) = newGroupNear [hwnd]
     /// The items of a row's menu, as its button opens it.
     member _.RowMenu(index:int) = (rowMenuItems index).list
     /// The items of a tab's menu, as a right click opens it.
     member _.TabMenu(hwnd:IntPtr) = (tabMenuItems hwnd).list
     /// The tabs on their way to their places after the last change, by where each was.
     member _.Sliding = sliding
+    member _.SlideDuration = slideDuration()
     /// Whether a row is still growing or folding.
     member _.Morphing = morph.IsSome
-    member _.MouseDown(pt:Point) = mouseDown pt
+    member _.MouseDown(pt:Point,?keys:Keys) = mouseDown (defaultArg keys Keys.None) pt
     member _.MouseMove(pt:Point) = mouseMove pt
     /// The caption after the title.
     member _.Summary = summary()
@@ -2057,15 +2985,40 @@ type GroupEditorForm(draft:DesktopDraft, rows:GroupEditorRow list, windows:Group
     member _.IsClosed = closed
     /// Closed, by Save or not.
     member _.Ended = ended.Publish
-    /// Saved: the plan to apply.
+    /// Resolve pending launches before applying the saved draft.
     member _.Saved = saved.Publish
-    member _.Show() =
+    member _.SaveTemplate = template.Publish
+    member _.DoubleClick pt = doubleClick pt |> ignore
+    member _.NameBox = nameBox
+    member _.FinishName commit = finishName commit
+    /// Icons arrive after the first paint. The popup may already have been dismissed.
+    member _.SetLoadedIcons(icons:(IntPtr * Image) list) =
+        for hwnd,image in icons do
+            if closed then image.Dispose()
+            else
+                loadedIcons.TryFind hwnd |> Option.iter(fun previous -> previous.Dispose())
+                loadedIcons <- loadedIcons.Add(hwnd,image)
+        if not closed && not icons.IsEmpty then
+            let old = bitmap
+            bitmap <- render()
+            if not(isNull old) then old.Dispose()
+            form.Invalidate()
+
+    member _.ActivateEditor() =
+        if not closed then
+            // Native hiding can leave WinForms' Visible property out of sync.
+            form.Show()
+            let window = OS().windowFromHwnd(form.Handle)
+            if not window.isVisible then window.showNoActivate()
+            window.setForegroundOrRestore(true)
+            form.Activate()
+
+    member this.Show() =
         let l = layout()
         place l
         bitmap <- render()
         form.Show()
         form.Update()
-        OS().windowFromHwnd(form.Handle).setForegroundOrRestore(true)
-        form.Activate()
+        this.ActivateEditor()
         refresh()
         expandedRow() |> Option.iter showRow

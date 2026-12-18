@@ -5,25 +5,36 @@ open System.Runtime.InteropServices
 /// The deadline and foreground belong to the first press, not subsequent repeats.
 type NumberLeaderState() =
     let mutable armed : (IntPtr * DateTime) option = None
+    let mutable prefix = ""
+    member _.hintPrefix = prefix
     member _.active = armed.IsSome
     member _.cancel() = armed <- None
-    member _.arm foreground (now:DateTime) = armed <- Some(foreground,now.AddSeconds(10.0))
+    member _.arm foreground (now:DateTime) =
+        prefix <- ""
+        armed <- Some(foreground,now.AddSeconds(10.0))
     member _.validate foreground now =
         match armed with
         | Some(hwnd,deadline) when hwnd=foreground && now<deadline -> true
         | _ -> armed <- None; false
     member this.key foreground now key count keys =
         if not (this.validate foreground now) then false,None
-        elif (NumberLeaderKeys.index keys key).IsSome then
-            armed <- None
-            true,(NumberLeaderKeys.index keys key |> Option.filter(fun index -> index<count))
-        elif key=0x1B then armed <- None; true,None
-        elif List.contains key [0x10;0x11;0x12;0xA0;0xA1;0xA2;0xA3;0xA4;0xA5] then false,None
-        else armed <- None; false,None
+        else
+            let alphabet,labels = NumberLeaderKeys.hints keys count
+            match NumberLeaderKeys.index alphabet key with
+            | Some index ->
+                let next = prefix + string alphabet.[index]
+                let target = labels |> Array.tryFindIndex ((=) next)
+                if target.IsNone && labels |> Array.exists(fun label -> label.StartsWith(next,StringComparison.Ordinal)) then prefix <- next
+                else armed <- None
+                true,target
+            | None when key=0x1B -> armed <- None; true,None
+            | None when List.contains key [0x14;0x10;0x11;0x12;0xA0;0xA1;0xA2;0xA3;0xA4;0xA5] -> false,None
+            | None -> armed <- None; false,None
 
 /// Keep releases paired with swallowed presses even if focus or modifiers change.
 type NumericShortcutCapture() =
     let pressed = Collections.Generic.HashSet<int>()
+    member _.held key = pressed.Contains key
     member _.handle(msg, key, target:int option) =
         if msg=WindowMessages.WM_KEYUP || msg=WindowMessages.WM_SYSKEYUP then
             pressed.Remove(key), None
@@ -49,11 +60,10 @@ type PendingActivation() =
     member _.current(foreground:IntPtr, now:DateTime) =
         lock gate (fun () -> if pending>0 && now-requestedAt < TimeSpan.FromSeconds(2.0) then requested else foreground)
 
-/// Esc beside an empty pane closes it, as its close button does. The pane is a choice still to
-/// make, so the key is taken, and its release with it, as a popup's dismissal would be.
+/// Keep a dismissal's repeats and release from reaching the window beneath it.
 type EmptyPaneEscape() =
     let mutable taken = false
-    /// `close` closes the pane beside the active tab, and says whether there was one.
+    /// `close` says whether there was anything to dismiss.
     member _.handle(msg:int, key:int, modified:bool, close:unit -> bool) =
         if key<>0x1B then false
         elif msg=WindowMessages.WM_KEYDOWN || msg=WindowMessages.WM_SYSKEYDOWN then
@@ -121,7 +131,7 @@ type ShortcutKeys(cancelDrag:unit -> bool, closeEmptyPane:unit -> bool) =
         let chordMatches = key.vk=(code &&& 0xFF) && key.control=((code &&& 0x200)<>0) && key.alt=((code &&& 0x400)<>0) && key.shift=((code &&& 0x100)<>0)
         let count = key.tabs |> Option.map List.length |> Option.defaultValue 0
         let leaderConsumed,leaderTarget =
-            if down && not chordMatches then leader.key key.foreground key.now key.vk count key.leaderKeys
+            if down && not chordMatches && not (leaderCapture.held key.vk) then leader.key key.foreground key.now key.vk count key.leaderKeys
             else false,None
         let capturedLeader,_ = leaderCapture.handle(key.msg,key.vk,if leaderConsumed then Some 0 else None)
         let target =
@@ -139,20 +149,97 @@ type ShortcutKeys(cancelDrag:unit -> bool, closeEmptyPane:unit -> bool) =
           maskAlt=(activate.IsSome || leaderConsumed) && key.alt
           leaderEnded=wasArmed && not leader.active }
 
+module BrowserTabDrag =
+    let mutable private press : (IntPtr * POINT) option = None
+    let mutable private release : (int64 * POINT) option = None
+
+    let buttonDown point =
+        let source = WinUserApi.GetAncestor(WinUserApi.WindowFromPoint(point),GetAncestorConstants.GA_ROOT)
+        press <- Some(source,point)
+        release <- None
+
+    let buttonUp point = release <- Some(Diagnostics.Stopwatch.GetTimestamp(),point)
+
+    let moved (start:POINT) (finish:POINT) =
+        let size = System.Windows.Forms.SystemInformation.DragSize
+        abs(finish.X-start.X) >= size.Width || abs(finish.Y-start.Y) >= size.Height
+
+    /// The shell can announce a torn-off tab after Chromium has already released mouse capture.
+    let matches (window:Window) =
+        match press,release with
+        | Some(source,start),ended when source<>IntPtr.Zero && source<>window.hwnd &&
+                                        (ended |> Option.forall(fun (at,_) -> Diagnostics.Stopwatch.GetTimestamp()-at < Diagnostics.Stopwatch.Frequency / 2L)) ->
+            let finish = match ended with Some(_,pt) -> pt | None -> Win32Helper.GetCursorLocation()
+            moved start finish && window.tid=Win32Helper.GetWindowThreadId(source) &&
+            (window.className="Chrome_WidgetWin_1" || window.className="MozillaWindowClass") &&
+            window.className=Win32Helper.GetClassName(source)
+        | _ -> false
+
+/// Custom title bars can report client hits. Use the visible frame and leave the caption buttons clear.
+module TitleBarHover =
+    let contains scale (frame:Rect) (point:Pt) =
+        frame.containsPoint point && point.y < frame.top + scale TitleBarDrop.caption &&
+        point.x < frame.right - scale TabGeometry.captionButtonsReserve
+
+    /// Resolve the group on entry, not on every move along the same caption.
+    type Tracker(changed:IntPtr -> unit) =
+        let mutable current = IntPtr.Zero
+        member _.move hwnd =
+            if hwnd<>current then
+                current <- hwnd
+                changed hwnd
+
 type InputManagerPlugin(msgSet:Set2<Int32>) as this =
     let hookProcDelegate = HOOKPROC(this.llHook)
     let mutable kbHook = null
     let OS = OS()
+    let keySources = KeyGestureSources()
+    let mappedModifiers = MappedModifiers()
     let keys = ShortcutKeys((fun () -> Services.dragDrop.cancelDrag()),(fun () -> this.closeEmptyPane()))
+    let menuEscape = EmptyPaneEscape()
     let leader = keys.leader
     let mutable leaderGroup : GroupInfo option = None
     let timer = new System.Windows.Forms.Timer(Interval=50)
+    let mutable hoverEnabled = false
+    let mutable hoverPosted = false
+    let mutable hovered : GroupInfo option = None
+    let setHovered next =
+        let post (info:GroupInfo) value =
+            if not info.isExited then info.invokeGroup(fun () -> info.group.bb.write("titleBarHover",value))
+        if next<>hovered then
+            hovered |> Option.iter(fun info -> post info false)
+            hovered <- next
+            next |> Option.iter(fun info -> post info true)
+    let titleAtPointer() =
+        let pt = System.Windows.Forms.Cursor.Position.Pt
+        let hwnd = WinUserApi.GetAncestor(WinUserApi.WindowFromPoint(pt.POINT),GetAncestorConstants.GA_ROOT)
+        if hwnd=IntPtr.Zero || FullScreenPause.isPaused() then IntPtr.Zero
+        else
+            let frame = Win32Helper.GetVisibleWindowRectangle(hwnd).Rect
+            if TitleBarHover.contains (Dpi.scaleAt (Dpi.forPoint pt.x pt.y)) frame pt then hwnd
+            else IntPtr.Zero
+    let titleHover = TitleBarHover.Tracker(fun target ->
+        if target=IntPtr.Zero then setHovered None
+        else
+            Services.desktop.groups.tryFind(fun group -> group.windows.contains((=) target))
+            |> Option.map(fun group -> group.cast<GroupInfo>()) |> setHovered)
+    // Coalesce mouse moves on the main STA. Never query other windows in the hook.
+    let pointerChanged() =
+        if hoverEnabled && not hoverPosted then
+            hoverPosted <- true
+            (InvokerService.invoker :> IDispatcher).Post(fun () ->
+                hoverPosted <- false
+                if hoverEnabled then titleHover.move (titleAtPointer()))
+    let updateHover() =
+        hoverEnabled <- Services.settings.getValue("autoHideStyle")=box "Full"
+        if hoverEnabled then pointerChanged() else titleHover.move IntPtr.Zero
     let owned = new LifetimeScope(ignore)
     let mutable leaderCode = SettingsCatalog.shortcutDefault "numberLeader"
     let mutable leaderEnabled = false
     let mutable leaderKeys = SettingsCatalog.textDefault "numberLeaderKeys"
     let mutable mouseHook = IntPtr.Zero
     let mutable gestures : MouseGestureInput option = None
+    let mutable triggers : MouseTriggerInput option = None
     let mutable cachedPath = (IntPtr.Zero, "")
     let pathFor hwnd =
         if fst cachedPath <> hwnd then
@@ -187,16 +274,27 @@ type InputManagerPlugin(msgSet:Set2<Int32>) as this =
                 leader.arm (WinUserApi.GetForegroundWindow()) DateTime.UtcNow
                 let keys = leaderKeys
                 info.invokeGroup(fun() ->
-                    info.group.bb.write("numberBadgeKeys",keys)
+                    info.group.bb.write("numberBadgeKeys",(keys,""))
                     info.group.bb.write("numberBadges",true))
                 timer.Start())
 
     member this.llHook nCode (wParam:IntPtr) lParam =
         let msg = wParam.ToInt32()
-        let button = List.contains msg [WindowMessages.WM_LBUTTONDOWN;WindowMessages.WM_RBUTTONDOWN;WindowMessages.WM_MBUTTONDOWN;WindowMessages.WM_XBUTTONDOWN]
+        if nCode>=0 && msg=WindowMessages.WM_MOUSEMOVE then pointerChanged()
+        let button =
+            msg=WindowMessages.WM_LBUTTONDOWN || msg=WindowMessages.WM_RBUTTONDOWN ||
+            msg=WindowMessages.WM_MBUTTONDOWN || msg=WindowMessages.WM_XBUTTONDOWN
         // Moves, and other buttons' releases, are read only while a press is on its way to being a
         // gesture, or one given up still has a release to keep.
         let released = msg=WindowMessages.WM_LBUTTONUP || msg=WindowMessages.WM_MBUTTONUP || msg=WindowMessages.WM_XBUTTONUP
+        if nCode>=0 && (msg=WindowMessages.WM_MOUSEMOVE || button || released || msg=WindowMessages.WM_RBUTTONUP) then
+            match triggers with
+            | Some input -> input.pointerChanged()
+            | None -> ()
+        if nCode>=0 && (msg=WindowMessages.WM_LBUTTONDOWN || msg=WindowMessages.WM_LBUTTONUP) then
+            let data = unbox<MSLLHOOKSTRUCT>(Marshal.PtrToStructure(lParam,typeof<MSLLHOOKSTRUCT>))
+            if msg=WindowMessages.WM_LBUTTONDOWN then BrowserTabDrag.buttonDown data.pt
+            else BrowserTabDrag.buttonUp data.pt
         let gesture =
             match gestures with
             | Some input when nCode>=0 && (button || msg=WindowMessages.WM_RBUTTONUP || ((msg=WindowMessages.WM_MOUSEMOVE || released) && input.busy)) ->
@@ -204,6 +302,21 @@ type InputManagerPlugin(msgSet:Set2<Int32>) as this =
                 input.handle(msg,hookStruct.pt.X,hookStruct.pt.Y,hookStruct.dwExtraInfo)
             | _ -> false
         if gesture then 1 else
+        let edgeHandled =
+            match triggers with
+            | Some input when nCode>=0 && msg=WindowMessages.WM_MOUSEWHEEL && input.handlesWheel ->
+                let hookStruct = unbox<MSLLHOOKSTRUCT>(Marshal.PtrToStructure(lParam, typeof<MSLLHOOKSTRUCT>))
+                input.handleWheel(hookStruct.pt.X,hookStruct.pt.Y,int hookStruct.mouseData)
+            | Some input when nCode>=0 && msg=WindowMessages.WM_MBUTTONUP && input.middlePending ->
+                let data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam)
+                input.middleUp(data.pt.X,data.pt.Y)
+                true
+            | Some input when nCode>=0 && msg=WindowMessages.WM_MBUTTONDOWN && input.handlesMiddle &&
+                              not (gestures |> Option.exists(fun gesture -> gesture.busy)) ->
+                let data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam)
+                input.middleDown(data.pt.X,data.pt.Y)
+            | _ -> false
+        if edgeHandled then 1 else
         if nCode>=0 && button then this.cancelLeader()
         if nCode>=0 && msgSet.contains(msg) then
             this.foregroundGroup.iter <| fun group ->
@@ -231,22 +344,81 @@ type InputManagerPlugin(msgSet:Set2<Int32>) as this =
         | None -> false
 
     member this.registerKeyboardLLHook() =
+        let rawKeys = ShortcutRecording.rawKeys
+        rawKeys.reset()
+        owned.Own(OS.setSingleWinEvent WinEvent.EVENT_SYSTEM_DESKTOPSWITCH (fun _ -> rawKeys.reset(); keySources.reset(); mappedModifiers.reset())) |> ignore
+        let resolve (data:KBDLLHOOKSTRUCT) =
+            let vk = data.vkCode
+            match gestures with
+            | Some input when input.HasKeyTriggers && not (ShortcutRecording.isActive()) &&
+                              not (enum<System.Windows.Forms.Keys>(vk) |> SettingsShortcut.isModifier) && not (FullScreenPause.isPaused()) ->
+                let ctrl,alt,shift,win = SettingsShortcut.hookModifiers data
+                let code = SettingsShortcut.encodeVk vk ctrl alt shift win
+                let hwnd = GestureTargets.foreground()
+                input.keyBinding code hwnd |> Option.map(fun binding -> binding.action,hwnd,(win || alt))
+            | _ -> None
+        KeyGestureRouting.claims <- fun data ->
+            KeyGestureRouting.accepts data &&
+            (match (keySources.capture data.flags).previous data.vkCode with
+             | Some taken -> taken
+             | None -> (resolve data).IsSome)
         kbHook <- OS.registerKeyboardLLHook <| fun(key, data) ->
+            let msg = int key
+            let down = msg=WindowMessages.WM_KEYDOWN || msg=WindowMessages.WM_SYSKEYDOWN
+            let up = msg=WindowMessages.WM_KEYUP || msg=WindowMessages.WM_SYSKEYUP
+            let capture() =
+                let ctrl,alt,shift,win = SettingsShortcut.hookModifiers data
+                let taken = ShortcutRecording.tryCaptureRaw(data.vkCode,ctrl,alt,shift,win)
+                // Mask Win/Alt so releasing them does not open the Start menu or menu bar.
+                if taken && (win || alt) then AltMenuMask.send()
+                taken
+            let remap() =
+                match resolve data with
+                | None -> false
+                | Some(action,hwnd,maskMenu) ->
+                    if maskMenu then AltMenuMask.send()
+                    let fromAutoHotkey = KeyGestureRouting.hasAutoHotkeySendMarker data
+                    (InvokerService.invoker :> IDispatcher).Post(fun () -> GestureActionRunner.runMapped fromAutoHotkey action hwnd)
+                    true
+            let canMap = KeyGestureRouting.accepts data
+            let keyGestures = keySources.capture data.flags
+            if canMap && (up || down) then mappedModifiers.observe(data.vkCode,up)
+            if data.dwExtraInfo=unativeint KeyGestureRouting.restoreModifierMarker then
+                if mappedModifiers.shouldRestore data.vkCode then None else Some 1
+            elif data.dwExtraInfo = unativeint AltMenuMask.marker || KeyGestureRouting.isRemappedKey data then None
+            elif data.vkCode=VirtualKeyCodes.VK_ESCAPE &&
+                 (let ctrl,alt,shift,win = SettingsShortcut.hookModifiers data
+                  menuEscape.handle(msg,data.vkCode,ctrl || alt || shift || win,OpenMenus.dismissLatest)) then Some 1
+            elif canMap && keyGestures.previous data.vkCode=Some true then
+                keyGestures.take(data.vkCode,down,up,remap) |> ignore
+                Some 1
+            elif rawKeys.take(data.vkCode,down,up,capture,injected=(data.flags &&& LlKeyboardHookFlags.LLKHF_INJECTED<>0)) then
+                if canMap && up then keyGestures.take(data.vkCode,false,true,remap) |> ignore
+                Some 1
+            elif canMap && keyGestures.take(data.vkCode,down,up,remap) then Some 1
+            // A box recording keeps the rest from the app's own key handling.
+            elif ShortcutRecording.isActive() then None
             // A full-screen game keeps its keys, Ctrl+1 to 9 among them.
-            if data.dwExtraInfo = AltMenuMask.marker || FullScreenPause.isPaused() then None
+            elif FullScreenPause.isPaused() then None
             else
             // The group runs asynchronously; Ctrl may be released before it handles
             // this key. Preserve the modifier state belonging to this input event.
-            let foreground = this.foregroundGroup
             let foregroundHwnd = WinUserApi.GetForegroundWindow()
+            let win = SnapShortcut.winHeld()
+            let control = Win32Helper.IsKeyPressed(VirtualKeyCodes.VK_CONTROL)
+            let alt = data.flags &&& LlKeyboardHookFlags.LLKHF_ALTDOWN <> 0
+            if down && SnapShortcut.matches data.vkCode win control alt then
+                TaskbarProxies.prepareSnap foregroundHwnd
+            let foreground = this.foregroundGroup
             let path = pathFor foregroundHwnd
+            let previousPrefix = leader.hintPrefix
             let outcome =
                 keys.handle { msg=int key
                               vk=data.vkCode
-                              alt=(data.flags &&& LlKeyboardHookFlags.LLKHF_ALTDOWN) <> 0
-                              control=Win32Helper.IsKeyPressed(VirtualKeyCodes.VK_CONTROL)
+                              alt=alt
+                              control=control
                               shift=Win32Helper.IsKeyPressed(VirtualKeyCodes.VK_SHIFT)
-                              win=Win32Helper.IsKeyPressed(int System.Windows.Forms.Keys.LWin) || Win32Helper.IsKeyPressed(int System.Windows.Forms.Keys.RWin)
+                              win=win
                               now=DateTime.UtcNow
                               foreground=foregroundHwnd
                               tabs=foreground |> Option.map(fun group -> group.windows.list)
@@ -258,6 +430,9 @@ type InputManagerPlugin(msgSet:Set2<Int32>) as this =
                               leaderKeys=leaderKeys
                               leaderInSameGroup=this.leaderInSameGroup }
             if outcome.leaderEnded then this.cancelLeader()
+            elif leader.active && previousPrefix<>leader.hintPrefix then
+                let hints = leaderKeys,leader.hintPrefix
+                leaderGroup |> Option.iter(fun info -> info.invokeGroup(fun() -> info.group.bb.write("numberBadgeKeys",hints)))
             if outcome.maskAlt then AltMenuMask.send()
             outcome.activate |> Option.iter(fun (index,_) ->
                 foreground.iter <| fun group ->
@@ -272,25 +447,25 @@ type InputManagerPlugin(msgSet:Set2<Int32>) as this =
 
     interface IPlugin with
         member x.init() =
+            updateHover()
+            owned.Own(Services.settings.notifyValue "autoHideStyle" (fun _ -> updateHover())) |> ignore
             leaderCode <- Services.program.getHotKey "numberLeader"
             leaderEnabled <- Services.settings.getValue("enableNumberLeader") :?> bool
             leaderKeys <- Services.settings.getValue("numberLeaderKeys") :?> string
             owned.Own(Services.settings.notifyValue "numberLeaderKeys" (fun value -> leaderKeys <- unbox value; this.cancelLeader())) |> ignore
             owned.Own(Services.settings.notifyValue "hotKeys" (fun _ -> leaderCode <- Services.program.getHotKey "numberLeader"; this.cancelLeader())) |> ignore
-            // Its own path lookups: the keyboard hook's is for the window in front, these for the
-            // window under the pointer.
-            let gesturePath = ref (IntPtr.Zero, "")
-            let pathUnder hwnd =
-                if fst gesturePath.Value <> hwnd then gesturePath.Value <- (hwnd,(try OS.windowFromHwnd(hwnd).pid.processPath with _ -> ""))
-                snd gesturePath.Value
-            gestures <- Some(new MouseGestureInput(pathUnder))
+            gestures <- Some(new MouseGestureInput(pathFor))
+            triggers <- Some(new MouseTriggerInput())
             this.registerMouseLLHook()
             this.registerKeyboardLLHook()
             owned.Own(NumberLeaderRequest.toggle.Publish.Subscribe(fun() -> this.toggleLeader())) |> ignore
             owned.Own(Services.settings.notifyValue "enableNumberLeader" (fun _ -> leaderEnabled <- Services.settings.getValue("enableNumberLeader") :?> bool; this.cancelLeader())) |> ignore
-            owned.Own(OS.setSingleWinEvent WinEvent.EVENT_SYSTEM_FOREGROUND (fun _ ->
+            owned.Own(OS.setSingleWinEvent WinEvent.EVENT_SYSTEM_FOREGROUND (fun hwnd ->
+                pointerChanged()
                 cachedPath <- (IntPtr.Zero, "")
-                gestures |> Option.iter(fun input -> input.seen(WinUserApi.GetAncestor(WinUserApi.GetForegroundWindow(),GetAncestorConstants.GA_ROOT)))
+                gestures |> Option.iter(fun input ->
+                    input.foregroundChanged(WinUserApi.GetAncestor(hwnd,GetAncestorConstants.GA_ROOT))
+                    input.seen(GestureTargets.foreground()))
                 if leader.active && not (this.validateLeader()) then this.cancelLeader())) |> ignore
             timer.Tick.Add(fun _ -> if not (this.validateLeader()) then this.cancelLeader())
 
@@ -298,7 +473,11 @@ type InputManagerPlugin(msgSet:Set2<Int32>) as this =
         member _.Dispose() =
             this.cancelLeader()
             timer.Dispose()
+            hoverEnabled <- false
+            titleHover.move IntPtr.Zero
+            KeyGestureRouting.claims <- fun _ -> false
             (owned :> IDisposable).Dispose()
             if mouseHook<>IntPtr.Zero then WinUserApi.UnhookWindowsHookEx(mouseHook) |> ignore
             if not (isNull kbHook) then kbHook.Dispose()
             gestures |> Option.iter(fun input -> (input :> IDisposable).Dispose())
+            triggers |> Option.iter(fun input -> (input :> IDisposable).Dispose())

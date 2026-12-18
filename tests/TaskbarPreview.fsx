@@ -13,6 +13,45 @@ let disposed (bitmap:Bitmap) =
     with :? ArgumentException -> true
 
 let main() =
+    let strip = [IntPtr(4);IntPtr(1);IntPtr(2);IntPtr(3)]
+    let previews = ResizeArray<IntPtr>([IntPtr(1);IntPtr(2);IntPtr(3);IntPtr(4)])
+    let place hwnd next =
+        previews.Remove hwnd |> ignore
+        if next=IntPtr.Zero then previews.Add hwnd else previews.Insert(previews.IndexOf next,hwnd)
+    TaskbarPreview.applyOrder place strip
+    check (List.ofSeq previews=strip) "The first tab remained last in the preview list"
+    TaskbarPreview.applyOrder (fun hwnd next -> if hwnd<>IntPtr(2) then place hwnd next) strip
+    check (List.ofSeq previews=strip) "A missed registration-time move rotated correctly ordered previews"
+    let registered = ResizeArray<IntPtr>()
+    let mutable status = ""
+    let mutable selected = IntPtr.Zero
+    let mutable refuse = false
+    let register hwnd =
+        registered.Add hwnd
+        if refuse then -2147467259 else previews.Add hwnd; 0
+    let order hwnd next =
+        if not (previews.Contains hwnd) || (next<>IntPtr.Zero && not (previews.Contains next)) then -1
+        else place hwnd next; 0
+    let tabs = TaskbarPreview.Registrations(register,order,(fun hwnd -> selected <- hwnd; 0),(fun s -> status <- s))
+    let sync restart = tabs.Sync(strip,strip.Head,restart)
+    previews.Clear()
+    check (not (sync true) && registered.Count=0 && status.StartsWith("waiting")) "Registered before the button existed"
+    tabs.ButtonCreated()
+    check (not (sync true) && List.ofSeq previews=strip && selected=strip.Head) "Initial registration lost order or selection"
+    registered.Clear()
+    previews.Remove(IntPtr(2)) |> ignore
+    tabs.ButtonCreated()
+    check (not (sync true) && List.ofSeq registered=[IntPtr(2)] && List.ofSeq previews=strip) "Did not repair just the lost tab"
+    previews.Clear()
+    refuse <- true
+    check (sync true && sync false && not (sync false) && status="failed 0/4 RegisterTab=0x80004005") "Registration retries did not stop"
+    check (sync true) "A new event did not restart recovery"
+    refuse <- false
+    check (not (sync false) && List.ofSeq previews=strip && status="ok 4/4") "Delayed recovery failed"
+    check (not (TaskbarPreview.needsBadgeSource "CabinetWClass") &&
+           not (TaskbarPreview.needsBadgeSource "ExploreWClass") &&
+           TaskbarPreview.needsBadgeSource "Chrome_WidgetWin_1")
+        "Explorer registered duplicate native previews or other apps lost their notification badges"
     let changes = ResizeArray<IntPtr * bool>()
     let mutable shell = IntPtr(1)
     let visibility = TaskbarVisibility(changes.Add,shellIdentity=(fun () -> shell))
@@ -81,6 +120,15 @@ let main() =
     check (drawn.Width=60 && drawn.Height=40) (sprintf "A drag image set while showing was not drawn: %dx%d" drawn.Width drawn.Height)
     // A desktop origin must be subtracted before drawing into the preview canvas.
     let origin = Pt(300,200)
+    let anchor = Rect(Pt(300,220),Sz(640,480))
+    let parked = Rect(Pt(5000,220),Sz(1920,1080))
+    check (TaskbarPreview.contentBounds true anchor parked = Rect(anchor.location,parked.size) &&
+           TaskbarPreview.contentBounds false anchor parked = parked) "Parking coordinates clipped a taskbar preview"
+    let visibleTab = Rect(Pt(1200,100),Sz(320,200))
+    let independent = TaskbarPreview.usesOwnFrame false true GroupLayout.Single false
+    check (TaskbarPreview.contentBounds independent anchor visibleTab = Rect(anchor.location,visibleTab.size) &&
+           not (TaskbarPreview.usesOwnFrame false true GroupLayout.Single true))
+          "A visible independent background window was drawn outside its taskbar thumbnail"
     let location = TaskbarPreview.relativeLocation (Rect(origin,Sz(64,52))) (Rect(Pt(300,220),Sz(64,32)))
     use positioned = (TaskbarPreview.compose (Sz(64,52)) location Point.Empty
                         (fun () -> colored Color.CornflowerBlue (Sz(64,32)))
@@ -188,26 +236,14 @@ let main() =
         check (pixels.Width=32 && pixels.Height=32) (sprintf "Badged taskbar icon is %dx%d" pixels.Width pixels.Height)
         check (isAppColour(pixels.GetPixel(4,4)) && isAppColour(pixels.GetPixel(28,4)) && isAppColour(pixels.GetPixel(4,28))) "Badge covered more than the bottom right of the app's icon"
         check (not(isAppColour(pixels.GetPixel(24,24)))) "Taskbar icon has no badge at the bottom right"
-        // ICO frame selection changes the antialiased edge; compare the badge's
-        // overall position instead of requiring one edge pixel to be untouched.
-        use unshifted = new Bitmap(solid)
-        do
-            use graphics = Graphics.FromImage(unshifted)
-            graphics.InterpolationMode <- Drawing2D.InterpolationMode.HighQualityBicubic
-            use badgeIcon = Services.openIcon("Bemo.ico")
-            use badge = badgeIcon.ToBitmap()
-            graphics.DrawImage(badge,Rectangle(14,14,18,18))
-        let centreX (bitmap:Bitmap) =
-            let mutable total,weighted = 0.0,0.0
-            for y in 0..bitmap.Height-1 do
-                for x in 0..bitmap.Width-1 do
-                    let color = bitmap.GetPixel(x,y)
-                    let weight = float(abs(int color.R-200)+int color.G+int color.B)
-                    total <- total+weight
-                    weighted <- weighted+float x*weight
-            check (total>0.0) "Taskbar icon has no visible group badge"
-            weighted/total
-        check (centreX pixels-centreX unshifted>1.0) "Taskbar badge was not shifted towards the right edge"
+        // A tray icon with less padding must not grow across the main app's centre.
+        for side in [32;48;64] do
+            use composed = GroupIconImage.compose side solid []
+            let changed = [for y in 2..side-3 do
+                               for x in 2..side-3 do
+                                   if not(isAppColour(composed.GetPixel(x,y))) then yield x,y]
+            check (not changed.IsEmpty) "Taskbar icon has no visible group badge"
+            check (changed |> List.forall(fun (x,y) -> x>side/2 && y>side/2)) "Group badge covers the main app's centre"
     finally pixels.Dispose()
     let handle = badged.icon.Handle
     (badged :> IDisposable).Dispose()
@@ -282,6 +318,38 @@ let main() =
         use blankImage = (solidImage (Sz(64,48)) Color.Black).bitmap
         use drawnImage = (drawn (Sz(64,48))).bitmap
         check (TabCaptures.isBlank blankImage && not(TabCaptures.isBlank drawnImage)) "Blank captures are not told from drawn ones"
+        use g = Graphics.FromImage(blankImage)
+        g.FillRectangle(Brushes.Gray,0,0,64,4)
+        check (not(TabCaptures.isBlank blankImage)) "An editor with only a toolbar was replaced by its icon"
+        use tall = (solidImage (Sz(640,1200)) Color.Black).bitmap
+        use title = Graphics.FromImage(tall)
+        title.FillRectangle(Brushes.Gray,0,0,640,30)
+        check (not(TabCaptures.isBlank tall)) "A tall window with a single title row was mistaken for a blank capture"
+        use wide = (solidImage (Sz(1600,400)) Color.White).bitmap
+        use sidebar = Graphics.FromImage(wide)
+        sidebar.FillRectangle(Brushes.Gray,1570,0,30,400)
+        check (not(TabCaptures.isBlank wide)) "A window with only a narrow side panel lost its preview"
+    do
+        let mutable time = 0L
+        use cache = new TabCaptures(now=(fun () -> time))
+        let request = cache.bind (IntPtr 42) (Size(64,48)) false false (fun () -> solidImage (Sz(64,48)) Color.Gray)
+        let mutable prints = 0
+        let capture() =
+            prints <- prints+1
+            if prints=1 then solidImage (Sz(64,48)) Color.Black else drawn (Sz(64,48))
+        (request capture None).bitmap.Dispose()
+        time <- 4999L
+        (request capture None).bitmap.Dispose()
+        check (prints=1) "Repeated requests retried a blank background window too soon"
+        use ready = new Threading.AutoResetEvent(false)
+        let refresh() = (request capture (Some(fun () -> ready.Set() |> ignore))).bitmap.Dispose()
+        time <- 5000L
+        refresh()
+        check (ready.WaitOne(3000) && prints=2 && cache.count=1) "A background tab stayed blank after it resumed drawing"
+        // Explorer closed the flyout without requesting the completed image.
+        time <- 8000L
+        refresh()
+        check (ready.WaitOne(3000) && prints=3) "A missed publication suppressed the next flyout's capture"
     // A picture chosen for a group's button: a picture comes square and whole, a program gives
     // its icon, and a file that is gone gives none.
     do
@@ -300,6 +368,13 @@ let main() =
             icon.Dispose()
             check (shown.Width=shown.Height && middle.R>200uy && middle.A=255uy && corner.A=0uy)
                   (sprintf "A wide picture did not come square and whole: %dx%d middle %A corner %A" shown.Width shown.Height middle corner)
+            let item = TaskWindowItem(IntPtr.Zero,Some(GroupPicture wide))
+            for size in [32;64] do
+                use expected = GroupIconImage.compose size shown []
+                use actual = (TaskWindowIcons.item item size).Value
+                for y in size/2..size-1 do
+                    for x in size/2..size-1 do
+                        check (actual.GetPixel(x,y)=expected.GetPixel(x,y)) "Custom switcher icon lost its taskbar group badge"
         | None -> check false "A picture could not be used as a group's taskbar icon"
         let program = Diagnostics.Process.GetCurrentProcess().MainModule.FileName
         check (GroupIconFile.load program |> Option.exists(fun icon -> let ok = icon.Width>0 in icon.Dispose(); ok)) "A program's icon could not be used for a group"
@@ -307,12 +382,16 @@ let main() =
     let captures = new TabCaptures()
     let picturesBefore = ResourceCounters.captureByteCount()
     let hwnd = IntPtr(0x1234)
+    check (not (captures.needsFrontCapture hwnd)) "A tab nobody previewed requested a front capture"
     let size = Size(1600,1000)
+    let mutable bound = captures.bind hwnd
+    let preview size minimized front placeholder capture = bound size minimized front placeholder capture None
+    let unexpectedPlaceholder() = failwith "Unexpected preview placeholder"
     let mutable printed = 0
     let print (image:unit -> Img) = fun () -> printed <- printed + 1; image()
     // In front, the live capture is shown and kept, smaller than the window.
     let front = drawn (Sz(1600,1000))
-    let shown = captures.preview hwnd size false true (print (fun () -> front))
+    let shown = preview size false true unexpectedPlaceholder (print (fun () -> front))
     check (obj.ReferenceEquals(shown.bitmap, front.bitmap) && captures.count = 1) "A capture from the front was not shown and kept"
     // Kept compressed: as pixels, each tab of every group held over a megabyte.
     let pixelBytes = int64(TabCaptures.maxSide * TabCaptures.maxSide * 1000 / 1600 * 4)
@@ -323,37 +402,82 @@ let main() =
     shown.bitmap.Dispose()
     // Hidden and printing black, the kept capture comes back at the window's size.
     let black = solidImage (Sz(1600,1000)) Color.Black
-    let standIn = captures.preview hwnd size false false (print (fun () -> black))
+    let standIn = preview size false false unexpectedPlaceholder (print (fun () -> black))
     check (disposed black.bitmap) "A blank capture was kept instead of released"
     check (standIn.bitmap.Width = 1600 && standIn.bitmap.GetPixel(800,500).ToArgb() = Color.SeaGreen.ToArgb()) "A blank hidden tab did not show its last capture"
     standIn.bitmap.Dispose()
     // Known to print blank, it is not printed again while hidden.
+    check (captures.needsFrontCapture hwnd) "A blank background preview did not request a refreshed picture"
     let before = printed
-    let again = captures.preview hwnd size false false (print (fun () -> failwith "printed a tab known to print blank"))
+    let again = preview size false false unexpectedPlaceholder (print (fun () -> failwith "printed a tab known to print blank"))
     check (printed = before && again.bitmap.Width = 1600) "A tab known to print blank was printed again"
     again.bitmap.Dispose()
     // Minimized, the last capture stands in for the placeholder.
-    let placeholder = drawn (Sz(400,250))
-    let minimized = captures.preview hwnd (Size(400,250)) true false (fun () -> placeholder)
-    check (disposed placeholder.bitmap && minimized.bitmap.GetPixel(200,125).ToArgb() = Color.SeaGreen.ToArgb()) "A minimized tab did not show its last capture"
+    let placeholder() = failwith "A minimized tab ignored its saved image"
+    let minimized = preview (Size(400,250)) true false placeholder (fun () -> failwith "Printed a minimized tab")
+    check (minimized.bitmap.GetPixel(200,125).ToArgb() = Color.SeaGreen.ToArgb()) "A minimized tab did not show its last capture"
     minimized.bitmap.Dispose()
     // Back in front, it is printed again; a window that left takes its capture with it.
     captures.shown hwnd
-    let printedAgain = captures.preview hwnd size false false (print (fun () -> drawn (Sz(1600,1000))))
+    let printedAgain = preview size false false unexpectedPlaceholder (print (fun () -> drawn (Sz(1600,1000))))
     check (printed = before + 1) "A tab that was in front again was not printed"
     printedAgain.bitmap.Dispose()
     captures.forget hwnd
+    bound <- captures.bind hwnd
     let unknown = solidImage (Sz(64,48)) Color.Black
-    let withoutCapture = captures.preview hwnd (Size(64,48)) false false (fun () -> unknown)
-    check (obj.ReferenceEquals(withoutCapture.bitmap, unknown.bitmap) && captures.count = 0) "A forgotten tab kept its capture"
+    let placeholder() = drawn (Sz(64,48))
+    let beforeBlank = printed
+    for attempt in 1..3 do
+        let result = preview (Size(64,48)) false false placeholder (print (fun () -> unknown))
+        use bitmap = result.bitmap
+        check (bitmap.GetPixel(32,24).ToArgb()=Color.SeaGreen.ToArgb()) "A first blank capture had no fallback"
+    check (printed=beforeBlank+1 && disposed unknown.bitmap && captures.count=0 && captures.needsFrontCapture hwnd)
+          "An uncached blank tab was printed repeatedly or lost its refresh"
     check (ResourceCounters.captureByteCount()=picturesBefore) "The resources still counted a forgotten tab's capture"
-    withoutCapture.bitmap.Dispose()
     (captures :> IDisposable).Dispose()
+    // While PrintWindow is blocked, both DWM requests return immediately. A late result
+    // belongs to the membership that started it, even when the HWND rejoins the same group.
+    for closeGroup in [false;true] do
+        use cache = new TabCaptures()
+        use started = new Threading.ManualResetEventSlim()
+        use release = new Threading.ManualResetEventSlim()
+        let mutable calls = 0
+        let mutable notified = 0
+        let slow() =
+            Threading.Interlocked.Increment(&calls) |> ignore
+            started.Set()
+            if not (release.Wait(3000)) then failwith "A preview blocked the requesting thread"
+            drawn (Sz(64,48))
+        let old = cache.bind hwnd
+        let ready() = Threading.Interlocked.Increment(&notified) |> ignore
+        let request() = old (Size(64,48)) false true placeholder slow (Some ready)
+        try
+            (request()).bitmap.Dispose()
+            check (started.Wait(1000)) "The background capture did not start"
+            (request()).bitmap.Dispose()
+            let overlap = old (Size(64,48)) false true placeholder slow None
+            overlap.bitmap.Dispose()
+            check (calls=1) "Concurrent requests printed the slow window again"
+            if closeGroup then (cache :> IDisposable).Dispose() else cache.forget hwnd
+            if not closeGroup then
+                let next = cache.bind hwnd
+                (next (Size(64,48)) false true placeholder (fun () -> drawn (Sz(64,48))) None).bitmap.Dispose()
+        finally release.Set()
+        // Use a synchronous in-flight capture to check completion without relying on sleeps.
+        let cache2 = new TabCaptures()
+        let bound2 = cache2.bind hwnd
+        let during() =
+            if closeGroup then (cache2 :> IDisposable).Dispose() else cache2.forget hwnd
+            drawn (Sz(64,48))
+        (bound2 (Size(64,48)) false true placeholder during None).bitmap.Dispose()
+        check (cache2.count=0 && cache2.keptBytes=0) "A late capture repopulated released storage"
+        (cache2 :> IDisposable).Dispose()
+        check (notified=0 && cache.count=(if closeGroup then 0 else 1)) "An obsolete preview was published"
     // Captures still kept as their group closes leave the count with it.
     do
         use closing = new TabCaptures()
-        use picture = (drawn (Sz(400,300))).bitmap
-        closing.remember (IntPtr(0x5678)) picture
+        let picture = closing.bind (IntPtr(0x5678)) (Size(400,300)) false true unexpectedPlaceholder (fun () -> drawn (Sz(400,300))) None
+        picture.bitmap.Dispose()
         check (ResourceCounters.captureByteCount()>picturesBefore) "The resources did not count a second capture"
     check (ResourceCounters.captureByteCount()=picturesBefore) "The resources still counted a closed group's captures"
     printfn "PASS: preview ownership on success/failure, crop identity, composition, 400 native bitmap publications without forced GC, centred thumbnails, the badged taskbar icon and stand-in captures for hidden tabs."

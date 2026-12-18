@@ -3,11 +3,6 @@ open System
 open System.Windows.Forms
 open Bemo.Json
 
-/// A palette colour is kept by its place in the palette, so it follows the light or dark theme.
-type TabColorChoice =
-    | PaletteColor of int
-    | CustomColor of Drawing.Color
-
 /// A group across apps. `color` is a tab colour as `Theme.formatTabColor` writes it, or empty:
 /// every tab in the group takes it unless the tab was given a colour of its own.
 type AppGroupingTarget = { id:string; name:string; color:string }
@@ -18,6 +13,7 @@ type AppGroupingTarget = { id:string; name:string; color:string }
 type RuleField =
     | AppOnly
     | WindowTitle
+    | TabTitle
     | WindowClass
     | CommandLine
 
@@ -27,6 +23,8 @@ type AppGroupingRule = {
     processPath: string
     /// The pattern a window's `field` is matched against; empty for the app's every window.
     title: string
+    /// Additional patterns for the same field and match method. Any one can match.
+    alternatives: string list
     /// How `title` is matched (`WindowTitleMatcher` kinds); -1 for the app's every window.
     matchType: int
     field: RuleField
@@ -46,12 +44,12 @@ type SettingsRec = {
     hideInactiveTabs: bool
     /// Tabs without titles, in every group until a group's tab menu chooses otherwise.
     showIconsOnly: bool
+    showGroupBorders: bool
+    groupBorderStyle: GroupBorderStyle
     enableTabbingByDefault: bool
     replaceAltTab: bool
+    switcherShortcuts: bool
     groupWindowsInSwitcher: bool
-    /// The Support page's resource sampler, off unless a report asks for it: it walks
-    /// every process on the machine every ten seconds.
-    resourceHistory: bool
     enableCtrlNumberHotKey: bool
     enableNumberLeader: bool
     appTabColors: Map<string,string>
@@ -69,17 +67,28 @@ type SettingsRec = {
     enableMouseGestures: bool
     /// A small note by the pointer while drawing says what the stroke will do.
     showGestureHint: bool
+    /// Draws the stroke line on screen while drawing a gesture.
+    showGestureTrail: bool
     mouseGestures: MouseGestureTable
+    freehandSimilarity: int
+    /// Dwell delay in milliseconds before a hot corner fires.
+    hotCornerDelay: int
+    mouseTriggers: MouseTriggerTable
+    globalGestureOrder: string list
     combineIconsInTaskbar: bool
     enableHoverActivate: bool
     /// Which tab titles are bold: "Never", "Active" or "All".
     tabTextWeight: string
     /// Where tabs show a close button: "ActiveAndHover", "Active" or "Never".
+    tabAddButton: string
+    activeTabIndicator: string
     tabCloseButton: string
     /// Percent the tabs are solid while the pointer is elsewhere.
     tabOpacity: int
     /// "Never", "Maximized" or "Always".
     autoHideMode: string
+    autoHideStyle: string
+    singleTabMode: string
     /// A window dragged by its title bar onto tabs joins them, or splits at an edge: "Always",
     /// only while "Shift" or "Ctrl" is held, or "Off".
     titleBarDrop: string
@@ -93,15 +102,23 @@ type SettingsRec = {
     enableMiddleClickClose: bool
     /// A picture of a tab's window while the pointer rests on the tab.
     tabHoverPreview: bool
+    groupEditorPreviews: bool
+    workspaceIncludeIndependent: bool
+    workspaceLaunchMissing: bool
     /// While a full-screen app is in front, shortcuts let go of their keys and notices wait.
     pauseInFullScreen: bool
+    /// The Support page's charts: a reading every five seconds in the background, kept in memory.
+    automaticUpdates: bool
+    prereleaseUpdates: bool
+    ignoredReleaseTag: string
+    recordResources: bool
     /// "Icons" (large icons in a row) or "List" (window titles in a column).
     switcherStyle: string
     tabSearchScope: string
     alignment: string
     tabPosition: string
     tabColumnWidth: int
-    /// "system", "en", "zh" or "ja".
+    /// "system" or a code from Localization.languages, such as "en", "zh", "ja", "ar" or "ko".
     language: string
     }
 
@@ -109,6 +126,7 @@ type ISettings =
     abstract member setValue: (string * obj) -> unit
     abstract member getValue: string -> obj
     abstract member notifyValue: string -> (obj -> unit) -> IDisposable
+    abstract member saveGestureActions: MouseGestureTable * MouseTriggerTable * string list -> unit
     abstract member appearance: AppearancePreferences
     abstract member updateAppearance: (AppearancePreferences -> AppearancePreferences) -> unit
     abstract member root : JObject with get,set
@@ -151,13 +169,29 @@ type IManagerView =
     abstract member show : SettingsViewType -> unit
     /// Opens the window on the page of a setting, scrolled to it, as choosing it in the search does.
     abstract member showSetting : string -> unit
+    abstract member editGestureAction : string -> GestureAction option -> (GestureAction option -> unit) -> unit
 
-/// Which rows the palette lists: the active group's tabs, every window, or one of its pages.
+/// What has a shortcut key already: its name, its settings key for a command or a key of the
+/// lists, and how to take the key from it, and give it back when the key cannot be taken.
+type ShortcutHolder = { name:string; key:string; release:unit -> unit; restore:unit -> unit }
+
+/// Which rows the palette lists: the active group's tabs, every window, every group, or one of its pages.
 type PaletteScope =
     | GroupTabs
     | AllTabs
+    /// Open window groups, to switch to or bind a shortcut to.
+    | GroupScope
     /// The commands and the settings, as one list.
     | ActionScope
+
+type AutoGroupingState =
+    { selected:bool; editable:bool }
+    member state.effective = state.selected && state.editable
+
+type TabMenuState = { newTabKey:int; splitNextKey:int; renameTabKey:int; closeTabKey:int; tabsEnabled:bool; autoGroup:AutoGroupingState }
+
+[<RequireQualifiedAccess>]
+type GroupRestoreStatus = Remembered | SharedTitle | Temporary | Unidentified
 
 type IProgram =
     abstract member version : string
@@ -170,6 +204,8 @@ type IProgram =
     abstract member shutdown : unit -> unit
     abstract member setWindowNameOverride : (IntPtr * Option<string>) -> unit
     abstract member getWindowNameOverride : IntPtr -> Option<string>
+    abstract member getTabIcon : IntPtr -> string option
+    abstract member setTabIcon : IntPtr * string option -> unit
     abstract member getTabColorOverride : IntPtr -> TabColorChoice option
     abstract member setTabColorOverride : (IntPtr * TabColorChoice option) -> unit
     abstract member getTabColor : IntPtr * IntPtr list -> TabColorChoice option
@@ -187,10 +223,9 @@ type IProgram =
     /// path last seen running, else the executable name), titles and, for a window that is open,
     /// its handle (zero when closed).
     /// Each group made by hand: its open windows as the strip has them, then the closed ones
-    /// it keeps to take back, as (app, title, window or zero when closed, whether it comes back
-    /// after a restart).
+    /// it keeps to take back, as (app, title, window or zero when closed, restore status).
     /// With each group, the colour its tabs take, as `Theme.formatTabColor` writes it, or empty.
-    abstract member handMadeGroups : unit -> (int * string * (string * string * IntPtr * bool) list) list
+    abstract member handMadeGroups : unit -> (int * string * (string * string * IntPtr * GroupRestoreStatus) list) list
     /// Forgets a group made by hand and takes its open windows apart, to be grouped as rules say.
     abstract member ungroupHandMade : int -> unit
     /// The picture chosen for the taskbar button of the group a window is in, if any.
@@ -200,10 +235,11 @@ type IProgram =
     abstract member appWindows : List2<IntPtr>
     /// Raised after discovery looked at the desktop, so apps may have opened, closed or changed windows.
     abstract member appWindowsChanged: IEvent<unit>
-    abstract member getAutoGroupingEnabled : string -> bool
+    abstract member autoGroupingForApp : string -> AutoGroupingState
     abstract member setAutoGroupingEnabled : string -> bool -> unit
     abstract member tabAppearanceInfo : TabAppearanceInfo
     abstract member setHotKey: string -> int -> bool
+    abstract member tabMenuState: string -> TabMenuState
     abstract member getHotKey: string -> int
     /// Starts the tab's program again. Posted to the UI thread; returns before the work runs.
     abstract member newTab : IntPtr -> unit
@@ -212,11 +248,17 @@ type IProgram =
     abstract member suspendTabMonitoring : unit -> unit
     abstract member resumeTabMonitoring : unit -> unit
     abstract member llMouse : IEvent<int32 * IntPtr>
-    /// Windows an empty pane can take, on this desktop: handle, tab name and program.
-    abstract member paneCandidates : unit -> (IntPtr * string * string) list
+    /// Windows on this desktop. With a destination strip, offer only windows that can join it.
+    abstract member windowCandidates : targetGroup:IntPtr option -> (IntPtr * string * string) list
     /// Opens the palette on a scope, the windows when none is given, or closes it when it is
     /// open on that scope already; open on another, it switches. Posted to the UI thread.
+    abstract member switchGroupWindows : IntPtr -> unit
     abstract member toggleSearch : PaletteScope option -> unit
+    /// Template actions are posted to the main STA, which owns launch tracking and settings.
+    /// A zero handle opens the group picker instead of saving a specific window's group.
+    abstract member saveGroupTemplate : IntPtr -> unit
+    abstract member openGroupTemplate : string -> unit
+    abstract member editGroupTemplate : string -> unit
     /// Saves the windows as a new workspace, as the Save workspace button does. Posted to the UI thread.
     abstract member saveWorkspace : unit -> unit
     /// Brings back the workspace last saved or restored. Posted to the UI thread.
@@ -224,6 +266,7 @@ type IProgram =
     /// Brings back the workspace of that name. Posted to the UI thread.
     abstract member restoreWorkspaceNamed : string -> unit
     /// Takes a tab out of its group into a group of its own, as dragging it out does.
+    abstract member moveTabTargets : IntPtr -> (string * IntPtr list * (unit -> unit)) list
     abstract member detachTab : IntPtr -> unit
     /// The group editor over the group of the window; open already, it closes.
     abstract member editGroups : IntPtr -> unit
@@ -232,6 +275,25 @@ type IProgram =
     /// Gives a window its key, or with a code of 0 takes it away; false when another program
     /// holds the key.
     abstract member setWindowShortcut : WindowShortcut -> bool
+    /// User-defined programs and commands that can be launched from shortcuts or the palette.
+    abstract member customCommands : unit -> CustomCommand list
+    /// Adds or updates a custom command and its global shortcut; false when another program holds the key.
+    abstract member saveCustomCommand : CustomCommand -> bool
+    /// Removes a custom command and unregisters its shortcut.
+    abstract member deleteCustomCommand : string -> unit
+    /// The keys given to groups from Switch groups.
+    abstract member groupShortcuts : unit -> GroupShortcut list
+    /// Gives a group its key, or with a code of 0 takes it away; false when another program
+    /// holds the key.
+    abstract member setGroupShortcut : GroupShortcut -> bool
+    /// The window or group shortcut currently holding `code`, if any, releasing only that single key.
+    abstract member shortcutHolder : int -> ShortcutHolder option
+
+module TabMenuState =
+    let read (program:IProgram) (filter:IFilterService) path =
+        {newTabKey=program.getHotKey "newTab"; splitNextKey=program.getHotKey "splitWithNext"
+         renameTabKey=program.getHotKey "rename-tab"; closeTabKey=program.getHotKey "closeTab"; tabsEnabled=filter.getIsTabbingEnabledForProcess path
+         autoGroup=program.autoGroupingForApp path}
 
 /// Whether a group set to combine its taskbar icons has its one button, and if not, why its
 /// windows keep their own: else the setting looked on while nothing was combined.
@@ -250,13 +312,20 @@ module TaskbarCombineStates =
     let private states = Collections.Concurrent.ConcurrentDictionary<IntPtr,TaskbarCombineState>()
     let set (group:IntPtr) state = states.[group] <- state
     let tryGet (group:IntPtr) = match states.TryGetValue group with | true,state -> Some state | _ -> None
-    let remove (group:IntPtr) = states.TryRemove(group) |> ignore
+    let private previews = Collections.Concurrent.ConcurrentDictionary<IntPtr,string>()
+    let setPreviews group status = previews.[group] <- status
+    let tryPreviews group = match previews.TryGetValue group with | true,status -> Some status | _ -> None
+    let clearPreviews (group:IntPtr) = previews.TryRemove(group) |> ignore
+    let remove (group:IntPtr) =
+        clearPreviews group
+        states.TryRemove(group) |> ignore
     /// Not combined although the group should be, for a reason the user can act on.
     let isBlocked = function DifferentPermissions | DesktopUnknown | PlacementFailed -> true | Combined | SingleWindow -> false
 
 /// What the tab menu does, asked for from outside the group, such as from the palette or a
 /// hotkey; the window is the tab's, where one is needed.
 type GroupCommand =
+    | ActivateTabAt of index:int
     | RenameTab of IntPtr
     | ResetTabName of IntPtr
     | CloseOtherTabs of IntPtr
@@ -265,6 +334,7 @@ type GroupCommand =
     /// Every tab of the window's program.
     | CloseAppTabs of IntPtr
     | CloseAllTabs
+    | AddExistingWindow
     | SortTabs
     /// By that many places along the strip, backwards when negative.
     | MoveTab of IntPtr * int
@@ -273,9 +343,23 @@ type GroupCommand =
     /// The strip's order: the windows named, in that order, then any not named in the order
     /// they had; the pinned ones kept first either way.
     | SetTabOrder of IntPtr list
+    | SetActiveTabIcon of string option
+    | SetTabIcon of IntPtr * string option
     | SetTabColor of IntPtr * TabColorChoice option
     | SetTabPinned of IntPtr * bool
     | ToggleIconsOnly
+    | ToggleGroupTopmost
+    | SetGroupBorderWidth of int
+    | SetGroupBorderRadius of int
+    | SetGroupBorder of GroupBorderStyle
+    | UseGlobalBorder
+    | SetGroupBorderColor of TabColorChoice option
+    | SetGroupBorderOpacity of int
+    | ToggleGroupBorder
+    | ToggleBorderTabs
+    | ToggleBorderActiveOnly
+    | ToggleKeepWindowSizes
+    | ToggleInactiveOffScreen
     | SetTabDock of TabDock
     | SetTabAlignment of Bemo.TabAlignment
     /// "Never", "Maximized" or "Always", for this group.
@@ -318,6 +402,7 @@ type IDesktop =
     abstract member adoptIntoPane: IntPtr * IntPtr * PanePath -> unit
     /// Puts a window, grouped elsewhere or not at all, beside the partner tab of the group whose
     /// strip is given, as the drop says.
+    abstract member addExistingWindow: IntPtr * IntPtr -> unit
     abstract member adoptBeside: IntPtr * IntPtr * LayoutDrop * IntPtr -> unit
 
 type IPlugin =

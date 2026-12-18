@@ -6,14 +6,6 @@ open System.Text
 open System.Windows.Forms
 open Bemo.Json
 
-/// Whether the Support page keeps its resource history at all: the sampler walks
-/// every process on the machine every ten seconds, so the page asks for it by name,
-/// and says so where the figures would be.
-module ResourceHistorySetting =
-    let enabled() = Services.settings.getValue("resourceHistory") :?> bool
-    let collectingText() =
-        tr (if enabled() then Strings.Diagnostics.collecting else Strings.Diagnostics.collectingOff)
-
 /// The settings file's own actions, from the Support page or the command palette.
 module SettingsFile =
     type Location = Portable | AppData | WorkingDirectory
@@ -25,7 +17,7 @@ module SettingsFile =
         else WorkingDirectory
 
     /// Keys only a WindowTabs settings file has; an import needs at least one of them.
-    let private knownKeys = ["version";"tabAppearance";"includedPaths";"excludedPaths";"runAtStartup";"alignment";"workspaces"]
+    let private knownKeys = ["version";"tabAppearance";"includedPaths";"excludedPaths";"runAtStartup";"alignment";"workspaces";"groupTemplates"]
 
     /// The file selected in a File Explorer window.
     let showInFolder() =
@@ -55,7 +47,7 @@ module SettingsFile =
     /// Replaces every setting with the file's.
     let import (owner:IWin32Window) =
         // .txt is the name older versions give the settings file, and still opens here.
-        use dialog = new OpenFileDialog(Filter=sprintf "%s (*.json;*.txt)|*.json;*.txt|All files (*.*)|*.*" (tr Strings.General.settingsFile))
+        use dialog = new OpenFileDialog(Filter=Localization.plain Strings.General.settingsImportFiles)
         if dialog.ShowDialog(owner)=DialogResult.OK then
             let imported =
                 try
@@ -76,7 +68,7 @@ module SettingsFile =
                 (tr Strings.General.resetConfirm) (tr Strings.General.resetAlsoClear)
                 // Named and marked as in the sidebar, so it is clear which pages lose their lists.
                 [Some SettingsViewType.ProgramSettings,tr Strings.Pages.appRules
-                 Some SettingsViewType.LayoutSettings,tr Strings.Pages.workspaces]
+                 Some SettingsViewType.LayoutSettings,tr Strings.Pages.workspaces + " + " + tr Strings.GroupTemplates.title]
         match answer with
         | Some [clearAppRules;clearWorkspaces] ->
             let fresh = SettingsCatalog.resetRoot Services.settings.root clearAppRules clearWorkspaces
@@ -87,50 +79,94 @@ module ResourceFormat =
     let value metric (value:float32) =
         match metric with
         | Cpu -> sprintf "%.1f%%" value
-        | PrivateMemory | WorkingSet | ManagedHeap -> sprintf "%.1f MB" value
+        | PrivateMemory | PhysicalMemory | ManagedHeap -> sprintf "%.1f MB" value
         | TabPictures -> if value>=1024.0f then sprintf "%.1f MB" (value/1024.0f) else sprintf "%.0f KB" value
         | _ -> sprintf "%.0f" value
+    /// From lowest to highest with the unit once, "70.0–88.0 MB"; "" where it did not move.
+    let range metric (low:float32) (high:float32) =
+        let number,unit =
+            match metric with
+            | Cpu -> (fun (v:float32) -> sprintf "%.1f" v),"%"
+            | PrivateMemory | PhysicalMemory | ManagedHeap -> (fun v -> sprintf "%.1f" v)," MB"
+            | TabPictures when high>=1024.0f -> (fun v -> sprintf "%.1f" (v/1024.0f))," MB"
+            | TabPictures -> (fun v -> sprintf "%.0f" v)," KB"
+            | _ -> (fun v -> sprintf "%.0f" v),""
+        let low,high = number low,number high
+        if low=high then "" else sprintf "%s–%s%s" low high unit
 
 /// The Support page's resources at a glance, as they are now: private memory as a bar of what it
 /// holds with a line for each part, then each other figure on its own line. What an item is shows
 /// at the foot while it is pointed at.
 type ResourceOverview() as this =
     inherit Control()
-    let timer = new Timer(Interval=ResourceMonitor.intervalMs)
+    /// Its own readings, taken only while it can be seen: nothing is read for it in the background.
+    let timer = new Timer(Interval=ResourceMonitor.liveIntervalMs)
+    let clock = ResourceMonitor.CpuClock()
+    let mutable latest : ResourceSample option = None
+    let mutable reading = false
+    let current() = latest
     let figures =
         [Cpu,Strings.Diagnostics.cpu,Strings.Diagnostics.cpuMeaning
-         WorkingSet,Strings.Diagnostics.workingSet,Strings.Diagnostics.workingSetMeaning
-         Threads,Strings.Diagnostics.threads,Strings.Diagnostics.threadsMeaning
+         PhysicalMemory,Strings.Diagnostics.physicalMemory,Strings.Diagnostics.physicalMemoryMeaning
          Handles,Strings.Diagnostics.handles,Strings.Diagnostics.handlesMeaning
          GdiObjects,Strings.Diagnostics.gdiObjects,Strings.Diagnostics.gdiObjectsMeaning
          UserObjects,Strings.Diagnostics.userObjects,Strings.Diagnostics.userObjectsMeaning
+         Threads,Strings.Diagnostics.threads,Strings.Diagnostics.threadsMeaning
          EventHooks,Strings.Diagnostics.eventHooks,Strings.Diagnostics.eventHooksMeaning
          DesktopHooks,Strings.Diagnostics.desktopHooks,Strings.Diagnostics.desktopHooksMeaning
          Groups,Strings.Diagnostics.groups,Strings.Diagnostics.groupsMeaning
          Tabs,Strings.Diagnostics.tabs,Strings.Diagnostics.tabsMeaning]
-    let partCount = 7
+    let memoryLabels =
+        [Strings.Diagnostics.dotNetObjects,Strings.Diagnostics.dotNetObjectsMeaning
+         Strings.Diagnostics.heapFree,Strings.Diagnostics.heapFreeMeaning
+         Strings.Diagnostics.tabPictures,Strings.Diagnostics.tabPicturesMeaning
+         Strings.Diagnostics.compiledCode,Strings.Diagnostics.compiledCodeMeaning
+         Strings.Diagnostics.libraryData,Strings.Diagnostics.libraryDataMeaning
+         Strings.Diagnostics.threadStacks,Strings.Diagnostics.threadStacksMeaning
+         Strings.Diagnostics.otherMemory,Strings.Diagnostics.otherMemoryMeaning]
     // Logical pixels, scaled where they are used.
-    let rowHeight,headerHeight,barHeight,columnGap,columnWidth = 26,52,8,48,300
-    let twoColumns width = width >= Dpi.scale(2*columnWidth+columnGap)
-    let memoryHeight = headerHeight+barHeight+10+partCount*rowHeight
+    let rowHeight,headerHeight,barHeight,columnGap = 26,52,8,48
+    let labelLeft,percentWidth,valueWidth = 22,52,90
+    /// Leave room for the longest translated label beside the figures. A language change
+    /// rebuilds the page and moving to another DPI changes the font.
+    let mutable measuredFont : Font = null
+    let mutable minimumWidth = 0
+    let twoColumnWidth() =
+        let font = SettingsUi.rowFont()
+        if not (obj.ReferenceEquals(measuredFont,font)) then
+            let measure caption =
+                TextRenderer.MeasureText(tr caption,font,Size(Int32.MaxValue,Int32.MaxValue),
+                                         TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine).Width
+            let memory = memoryLabels |> List.map (fst >> measure) |> List.max
+            let other = figures |> List.map(fun (_,caption,_) -> measure caption) |> List.max
+            let reserved = Dpi.scale labelLeft+Dpi.scale percentWidth+Dpi.scale valueWidth
+            let column = max (Dpi.scale 300) (max (memory+reserved) (other+Dpi.scale 100))
+            minimumWidth <- 2*column+Dpi.scale columnGap
+            measuredFont <- font
+        minimumWidth
+    let twoColumns width = width >= twoColumnWidth()
+    let memoryHeight = headerHeight+barHeight+10+memoryLabels.Length*rowHeight
     /// Room for what an item is: two lines where the page is narrow, so the longest still fits.
     let footHeight width = if twoColumns width then rowHeight else 2*rowHeight
+    /// Room round the content, so a pointed-at item's shading has some on every side.
+    let pad = 8
     let heightFor width =
+        let inner = width-Dpi.scale(2*pad)
         let figuresHeight = figures.Length*rowHeight
-        let body = if twoColumns width then max memoryHeight figuresHeight else memoryHeight+16+figuresHeight
-        Dpi.scale(body+12+footHeight width)
+        let body = if twoColumns inner then max memoryHeight figuresHeight else memoryHeight+16+figuresHeight
+        Dpi.scale(body+12+footHeight inner+2*pad)
     /// The colour of each part, told apart in either theme; in high contrast, Windows' own.
     let colors (p:SettingsPalette) =
         let dark = ThemeService.currentIsDark()
         let pick (light:int) (darkColor:int) = Color.FromRGB(if dark then darkColor else light)
         if SystemInformation.HighContrast then
-            [SystemColors.Highlight;SystemColors.HotTrack;SystemColors.InactiveCaption;SystemColors.ActiveCaption
+            [SystemColors.Highlight;SystemColors.InactiveCaption;SystemColors.HotTrack;SystemColors.ActiveCaption
              SystemColors.ControlDark;SystemColors.WindowText;SystemColors.GrayText]
         else
             // The objects' own colour, lighter: room on the same heap.
             let mix (a:byte) (b:byte) = (int a*3+int b*2)/5
             let faded = Color.FromArgb(mix p.accent.R p.surface.R,mix p.accent.G p.surface.G,mix p.accent.B p.surface.B)
-            [p.accent;pick 0xD9622B 0xF0955F;faded;pick 0x1E9E8F 0x3FBFAE;pick 0xC29A1F 0xE0BE4A;pick 0xC2577E 0xDB7A9E;pick 0xA0A0A0 0x8A8A8A]
+            [p.accent;faded;pick 0xD9622B 0xF0955F;pick 0x1E9E8F 0x3FBFAE;pick 0xC29A1F 0xE0BE4A;pick 0xC2577E 0xDB7A9E;pick 0xA0A0A0 0x8A8A8A]
     /// Private memory's parts in megabytes, in the bar's order. Tab pictures are kept on the .NET
     /// heap, so they come out of its objects; what no part accounts for is the native heaps.
     let parts (s:ResourceSample) =
@@ -139,20 +175,15 @@ type ResourceOverview() as this =
         let heap = max s.memory.heapMB s.managedMB
         let free = max 0.0f (heap-s.managedMB)
         let measured = heap+s.memory.codeMB+s.memory.libraryDataMB+s.memory.stacksMB
-        [Strings.Diagnostics.dotNetObjects,Strings.Diagnostics.dotNetObjectsMeaning,objects
-         Strings.Diagnostics.tabPictures,Strings.Diagnostics.tabPicturesMeaning,pictures
-         Strings.Diagnostics.heapFree,Strings.Diagnostics.heapFreeMeaning,free
-         Strings.Diagnostics.compiledCode,Strings.Diagnostics.compiledCodeMeaning,s.memory.codeMB
-         Strings.Diagnostics.libraryData,Strings.Diagnostics.libraryDataMeaning,s.memory.libraryDataMB
-         Strings.Diagnostics.threadStacks,Strings.Diagnostics.threadStacksMeaning,s.memory.stacksMB
-         Strings.Diagnostics.otherMemory,Strings.Diagnostics.otherMemoryMeaning,max 0.0f (s.privateMB-measured)]
+        let sizes = [objects;free;pictures;s.memory.codeMB;s.memory.libraryDataMB;s.memory.stacksMB;max 0.0f (s.privateMB-measured)]
+        List.map2 (fun (caption,meaning) size -> caption,meaning,size) memoryLabels sizes
     /// Where each item was drawn last, with what it is, for the pointer.
     let mutable regions : (Rectangle * LocalizedText) list = []
     let mutable hovered : int option = None
     let describe() =
         this.AccessibleDescription <-
-            match ResourceMonitor.history.latest with
-            | None -> ResourceHistorySetting.collectingText()
+            match current() with
+            | None -> tr Strings.Diagnostics.collecting
             | Some s ->
                 let memory = parts s |> List.map(fun (caption,_,mb) -> sprintf "%s %.1f MB" (tr caption) mb)
                 let others = figures |> List.map(fun (metric,caption,_) -> tr caption + " " + ResourceFormat.value metric (s.value metric))
@@ -163,16 +194,50 @@ type ResourceOverview() as this =
         this.AccessibleRole <- AccessibleRole.Grouping
         this.AccessibleName <- tr Strings.Diagnostics.resourcesTitle
         this.Margin <- Padding(0,Dpi.scale 8,0,Dpi.scale 4)
-        timer.Tick.Add(fun _ -> if this.Visible then this.Invalidate(); describe())
+        timer.Tick.Add(fun _ -> if this.Visible then this.Read())
         describe()
+    member this.Redraw() =
+        describe()
+        this.Invalidate()
+    /// A reading, shown once taken. Groups and tabs are counted here, on the thread that owns
+    /// them; the rest is read on the pool, as the history's readings are. One at a time.
+    member this.Read() =
+        if not reading && this.IsHandleCreated then
+            reading <- true
+            let counted =
+                try
+                    let groups = Services.desktop.groups
+                    groups.count,groups.collect(fun group -> group.windows).count
+                with _ -> 0,0
+            Threading.ThreadPool.QueueUserWorkItem(fun _ ->
+                let sample = try Some(ResourceMonitor.readWith clock counted) with _ -> None
+                try
+                    this.BeginInvoke(Action(fun () ->
+                        reading <- false
+                        if sample.IsSome then
+                            latest <- sample
+                            this.Redraw())) |> ignore
+                // Closed meanwhile.
+                with _ -> reading <- false) |> ignore
+    /// Read only while it can be seen: shown, its page open, its section unfolded.
+    override this.OnVisibleChanged(e) =
+        base.OnVisibleChanged(e)
+        if this.Visible && this.IsHandleCreated then
+            this.Read()
+            timer.Start()
+        else timer.Stop()
     override this.OnHandleCreated(e) =
         base.OnHandleCreated(e)
-        timer.Start()
+        if this.Visible then
+            this.Read()
+            timer.Start()
     override this.OnSizeChanged(e) =
         base.OnSizeChanged(e)
         let height = heightFor this.ClientSize.Width
         if this.Height<>height then this.Height <- height
     override this.GetPreferredSize(proposed) = Size(proposed.Width,heightFor proposed.Width)
+    /// The narrowest the foot is while it has one line for what an item is, for a test.
+    member _.OneLineFootWidth = twoColumnWidth()
     override this.OnMouseMove(e) =
         base.OnMouseMove(e)
         let over = regions |> List.tryFindIndex(fun (bounds,_) -> bounds.Contains(e.Location))
@@ -194,26 +259,34 @@ type ResourceOverview() as this =
         g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
         let rowFont = SettingsUi.rowFont()
         let captionFont = SettingsUi.font (SettingsUi.uiFamily()) 9.5f FontStyle.Regular
-        let totalFont = SettingsUi.font (SettingsUi.uiSemiboldFamily()) 16.0f FontStyle.Regular
-        let flags = TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine ||| TextFormatFlags.EndEllipsis ||| TextFormatFlags.VerticalCenter
-        let width = this.ClientSize.Width
+        let totalFont = SettingsUi.emphasizedFont 16.0f
+        // Everything below is drawn inside the padding, moved there once.
+        let inset = Dpi.scale pad
+        g.TranslateTransform(float32 inset,float32 inset)
+        let flags = TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine ||| TextFormatFlags.EndEllipsis ||| TextFormatFlags.VerticalCenter |||
+                    TextFormatFlags.PreserveGraphicsTranslateTransform
+        let width = this.ClientSize.Width-2*inset
+        let height = this.ClientSize.Height-2*inset
         let two = twoColumns width
         let memoryWidth = if two then (width-Dpi.scale columnGap)/2 else width
         let text (s:string) font color (bounds:Rectangle) right =
             TextRenderer.DrawText(g,s,font,bounds,color,flags ||| (if right then TextFormatFlags.Right else TextFormatFlags.Left))
         let found = ResizeArray<Rectangle * LocalizedText>()
-        /// A row the pointer can ask about; the one it is over is shaded, as a list's row is.
+        /// A row the pointer can ask about; the one it is over is shaded, as a list's row is, out
+        /// into the padding on each side.
         let item (bounds:Rectangle) meaning =
+            let shaded = Rectangle.Inflate(bounds,inset,Dpi.scale 2)
             if hovered=Some found.Count then
                 use shade = new SolidBrush(p.hover)
-                use shape = SettingsShapes.rounded (RectangleF(float32 bounds.X-float32(Dpi.scale 6),float32 bounds.Y,float32 bounds.Width+float32(Dpi.scale 12),float32 bounds.Height)) (float32(Dpi.scale 4))
+                use shape = SettingsShapes.rounded (RectangleF.op_Implicit shaded) (float32(Dpi.scale 4))
                 g.FillPath(shade,shape)
-            found.Add(bounds,meaning)
-        match ResourceMonitor.history.latest with
-        | None -> text (ResourceHistorySetting.collectingText()) rowFont p.description (Rectangle(0,0,width,Dpi.scale rowHeight)) false
+            found.Add(Rectangle(shaded.X+inset,shaded.Y+inset,shaded.Width,shaded.Height),meaning)
+        match current() with
+        | None -> text (tr Strings.Diagnostics.collecting) rowFont p.description (Rectangle(0,0,width,Dpi.scale rowHeight)) false
         | Some s ->
             // Private memory: its total, the bar of its parts and a line for each.
-            let header = Rectangle(0,0,memoryWidth,Dpi.scale(headerHeight+barHeight))
+            // To a little below the bar, so its shading has room under the bar too.
+            let header = Rectangle(0,0,memoryWidth,Dpi.scale(headerHeight+barHeight+4))
             item header Strings.Diagnostics.privateMemoryMeaning
             text (tr Strings.Diagnostics.privateMemory) captionFont p.description (Rectangle(0,0,memoryWidth,captionFont.Height)) false
             text (ResourceFormat.value PrivateMemory s.privateMB) totalFont p.text (Rectangle(0,captionFont.Height+Dpi.scale 2,memoryWidth,totalFont.Height)) false
@@ -237,7 +310,7 @@ type ResourceOverview() as this =
                     x <- x+w)
                 g.Clip <- clip
             let swatch = float32(Dpi.scale 10)
-            let percentWidth,valueWidth = Dpi.scale 52,Dpi.scale 90
+            let labelLeft,percentWidth,valueWidth = Dpi.scale labelLeft,Dpi.scale percentWidth,Dpi.scale valueWidth
             List.zip memory palette |> List.iteri(fun index ((caption,meaning,mb),color) ->
                 let top = Dpi.scale(headerHeight+barHeight+10)+index*Dpi.scale rowHeight
                 let row = Rectangle(0,top,memoryWidth,Dpi.scale rowHeight)
@@ -245,7 +318,6 @@ type ResourceOverview() as this =
                 use brush = new SolidBrush(color)
                 use chip = SettingsShapes.rounded (RectangleF(0.0f,float32 top+(float32 row.Height-swatch)/2.0f,swatch,swatch)) (float32(Dpi.scale 2))
                 g.FillPath(brush,chip)
-                let labelLeft = int swatch+Dpi.scale 12
                 text (tr caption) rowFont p.text (Rectangle(labelLeft,top,memoryWidth-labelLeft-percentWidth-valueWidth,row.Height)) false
                 text (sprintf "%.1f MB" mb) rowFont p.description (Rectangle(memoryWidth-percentWidth-valueWidth,top,valueWidth,row.Height)) true
                 text (sprintf "%.0f%%" (mb/total*100.0f)) rowFont p.text (Rectangle(memoryWidth-percentWidth,top,percentWidth,row.Height)) true)
@@ -260,63 +332,121 @@ type ResourceOverview() as this =
                 text (tr caption) rowFont p.text (Rectangle(row.X,row.Y,row.Width-Dpi.scale 100,row.Height)) false
                 text (ResourceFormat.value metric (s.value metric)) rowFont p.text (Rectangle(row.Right-Dpi.scale 100,row.Y,Dpi.scale 100,row.Height)) true)
             // At the foot, what the item pointed at is, or how to find out.
-            let foot = Rectangle(0,this.ClientSize.Height-Dpi.scale(footHeight width),width,Dpi.scale(footHeight width))
+            let foot = Rectangle(0,height-Dpi.scale(footHeight width),width,Dpi.scale(footHeight width))
             g.DrawLine(separator,0,foot.Top-Dpi.scale 6,width,foot.Top-Dpi.scale 6)
             let meaning = hovered |> Option.bind(fun index -> if index<found.Count then Some(snd found.[index]) else None)
             TextRenderer.DrawText(g,tr (defaultArg meaning Strings.Diagnostics.pointForMeaning),captionFont,foot,p.description,
-                                  TextFormatFlags.NoPrefix ||| TextFormatFlags.WordBreak ||| TextFormatFlags.VerticalCenter ||| TextFormatFlags.EndEllipsis)
+                                  TextFormatFlags.NoPrefix ||| TextFormatFlags.WordBreak ||| TextFormatFlags.VerticalCenter ||| TextFormatFlags.EndEllipsis |||
+                                  TextFormatFlags.PreserveGraphicsTranslateTransform)
         regions <- List.ofSeq found
 
 /// The Support page's resources: a tile for each, with its value now, its lowest and highest over
 /// the range shown and a line across that range. Pointing at a line shows that moment instead.
 type ResourceCharts() as this =
     inherit Control()
-    let tiles =
-        [Cpu,Strings.Diagnostics.cpu; PrivateMemory,Strings.Diagnostics.privateMemory; WorkingSet,Strings.Diagnostics.workingSet
-         ManagedHeap,Strings.Diagnostics.managedHeap; TabPictures,Strings.Diagnostics.tabPictures; Threads,Strings.Diagnostics.threads
-         Handles,Strings.Diagnostics.handles; GdiObjects,Strings.Diagnostics.gdiObjects; UserObjects,Strings.Diagnostics.userObjects
-         EventHooks,Strings.Diagnostics.eventHooks; DesktopHooks,Strings.Diagnostics.desktopHooks
-         Groups,Strings.Diagnostics.groups; Tabs,Strings.Diagnostics.tabs]
-    let mutable day = false
+    /// By what they tell, most telling first, each group from a row of its own under its name:
+    /// what a report is about, then what WindowTabs holds of Windows', then what it listens to,
+    /// then how many groups and tabs all that is for.
+    let groups =
+        [Strings.Diagnostics.chartsCpuMemory,
+            [Cpu,Strings.Diagnostics.cpu; PrivateMemory,Strings.Diagnostics.privateMemory; PhysicalMemory,Strings.Diagnostics.physicalMemory
+             ManagedHeap,Strings.Diagnostics.managedHeap; TabPictures,Strings.Diagnostics.tabPictures]
+         Strings.Diagnostics.chartsSystemObjects,
+            [Handles,Strings.Diagnostics.handles; GdiObjects,Strings.Diagnostics.gdiObjects
+             UserObjects,Strings.Diagnostics.userObjects; Threads,Strings.Diagnostics.threads]
+         Strings.Diagnostics.chartsWindowEvents,
+            [EventHooks,Strings.Diagnostics.eventHooks; DesktopHooks,Strings.Diagnostics.desktopHooks]
+         Strings.Diagnostics.chartsGroupsTabs,
+            [Groups,Strings.Diagnostics.groups; Tabs,Strings.Diagnostics.tabs]]
+    let tiles = groups |> List.collect snd
+    let mutable ranged : string -> unit = ignore
     let mutable pointer : Point option = None
-    let timer = new Timer(Interval=ResourceMonitor.intervalMs)
-    let samples() = if day then ResourceMonitor.history.minutes else ResourceMonitor.history.recent
-    let span() = if day then TimeSpan.FromHours(24.0) else TimeSpan.FromHours(1.0)
+    let mutable picked : DateTime option = None
+    /// Looks for a new reading each second, so the first shows as soon as the charts are switched
+    /// on; redrawn only when there is one.
+    let timer = new Timer(Interval=1000)
+    let mutable drawn : DateTime option = None
+    /// A line is not stretched over less: the first readings come in from the right.
+    let leastSpan = TimeSpan.FromMinutes(5.0)
+    /// All that was recorded, however long: reading by reading while the hour kept that way
+    /// reaches back to the first, a minute at a time once it no longer does. With them, whether
+    /// by the minute, when they start and how long they run to the latest.
+    let recorded() =
+        let history = ResourceMonitor.history
+        let recent,minutes = history.recent,history.minutes
+        let byMinute = recent.Length>0 && minutes.Length>0 && recent.[0].time-minutes.[0].time>=TimeSpan.FromMinutes(1.0)
+        let samples = if byMinute then minutes else recent
+        let now = if recent.Length>0 then recent.[recent.Length-1].time else DateTime.UtcNow
+        let first = if samples.Length>0 then samples.[0].time else now
+        samples,byMinute,first,(if now-first>leastSpan then now-first else leastSpan)
     let format = ResourceFormat.value
     // Sizes in logical pixels, scaled where they are used.
-    let tileWidth,tileHeight,gap = 180,96,16
+    let tileWidth,tileHeight,gap,headingHeight = 180,96,16,28
     let columns width = max 1 ((width+Dpi.scale gap)/(Dpi.scale tileWidth+Dpi.scale gap))
-    let heightFor width =
-        let rows = (tiles.Length+columns width-1)/columns width
-        rows*Dpi.scale tileHeight + (rows-1)*Dpi.scale gap + Dpi.scale 8
-    let tileBounds index =
-        let count = columns this.ClientSize.Width
-        let width = (this.ClientSize.Width-(count-1)*Dpi.scale gap)/count
-        Rectangle((index%count)*(width+Dpi.scale gap),(index/count)*(Dpi.scale tileHeight+Dpi.scale gap),width,Dpi.scale tileHeight)
+    /// Where each group's name and each tile go at a width, and the height they take.
+    let layout width =
+        let count = columns width
+        let tile = (width-(count-1)*Dpi.scale gap)/count
+        let headings = ResizeArray<LocalizedText * Rectangle>()
+        let placed = ResizeArray<ResourceMetric * LocalizedText * Rectangle>()
+        let mutable y = 0
+        groups |> List.iteri(fun index (title,items) ->
+            if index>0 then y <- y+Dpi.scale gap
+            headings.Add(title,Rectangle(0,y,width,Dpi.scale headingHeight))
+            y <- y+Dpi.scale headingHeight
+            items |> List.iteri(fun i (metric,caption) ->
+                placed.Add(metric,caption,Rectangle((i%count)*(tile+Dpi.scale gap),y+(i/count)*(Dpi.scale tileHeight+Dpi.scale gap),tile,Dpi.scale tileHeight)))
+            let rows = (items.Length+count-1)/count
+            y <- y+rows*Dpi.scale tileHeight+(rows-1)*Dpi.scale gap)
+        List.ofSeq headings,List.ofSeq placed,y+Dpi.scale 8
+    let heightFor width = let _,_,height = layout width in height
     let chartBounds (tile:Rectangle) =
         Rectangle(tile.X,tile.Bottom-Dpi.scale 40,tile.Width,Dpi.scale 36)
-    /// A screen reader reads the values now, as the tiles show them.
+    /// A screen reader reads the values now, as the tiles show them; the heading says since when,
+    /// as they always run to now.
     let describe() =
+        let samples,_,first,_ = recorded()
+        ranged (if samples.Length>0 then tr (Strings.Diagnostics.chartsSince (first.ToLocalTime().ToString("HH:mm"))) else "")
         this.AccessibleDescription <-
             match ResourceMonitor.history.latest with
-            | None -> ResourceHistorySetting.collectingText()
+            | None -> tr Strings.Diagnostics.collecting
             | Some latest -> tiles |> List.map(fun (metric,caption) -> tr caption + " " + format metric (latest.value metric)) |> String.concat "; "
     do
         this.SetStyle(ControlStyles.AllPaintingInWmPaint ||| ControlStyles.OptimizedDoubleBuffer ||| ControlStyles.UserPaint ||| ControlStyles.ResizeRedraw,true)
         this.AccessibleRole <- AccessibleRole.Chart
         this.AccessibleName <- tr Strings.Diagnostics.resourcesTitle
         this.Margin <- Padding(0,Dpi.scale 8,0,Dpi.scale 8)
-        timer.Tick.Add(fun _ -> if this.Visible then this.Invalidate(); describe())
+        timer.Tick.Add(fun _ ->
+            if this.Visible then
+                let newest = ResourceMonitor.history.latest |> Option.map(fun s -> s.time)
+                if newest<>drawn then
+                    drawn <- newest
+                    this.Invalidate()
+                    describe())
         describe()
 
-    /// The last 24 hours, a minute at a time, instead of the last hour.
-    member _.Day
-        with get() = day
-        and set value = day <- value; this.Invalidate()
+    /// Told since when the charts run, as each reading comes; "" while there is none.
+    member _.Ranged with set value = ranged <- value; describe()
+    /// How long a time the charts cover.
+    member _.Span = let _,_,_,span = recorded() in span
+    /// The charts in their order, for a test.
+    member _.Order = tiles |> List.map fst
+    /// When the reading the pointer picked was taken, as last drawn; None where it is over none.
+    member _.Picked = picked
+    /// Where each chart's line is drawn, in their order, for a test.
+    member this.ChartBounds = let _,placed,_ = layout this.ClientSize.Width in placed |> List.map(fun (_,_,tile) -> chartBounds tile)
 
+    /// Watched only while they can be seen.
+    override this.OnVisibleChanged(e) =
+        base.OnVisibleChanged(e)
+        if this.Visible && this.IsHandleCreated then
+            describe()
+            this.Invalidate()
+            timer.Start()
+        else timer.Stop()
     override this.OnHandleCreated(e) =
         base.OnHandleCreated(e)
-        timer.Start()
+        if this.Visible then timer.Start()
     override this.OnSizeChanged(e) =
         base.OnSizeChanged(e)
         let height = heightFor this.ClientSize.Width
@@ -341,33 +471,42 @@ type ResourceCharts() as this =
         g.Clear(this.BackColor)
         g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
         let captionFont = SettingsUi.font (SettingsUi.uiFamily()) 9.5f FontStyle.Regular
-        let valueFont = SettingsUi.font (SettingsUi.uiSemiboldFamily()) 14.0f FontStyle.Regular
+        let valueFont = SettingsUi.emphasizedFont 14.0f
+        let headingFont = SettingsUi.subsectionFont()
         let flags = TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine ||| TextFormatFlags.EndEllipsis
-        let all = samples()
+        let all,byMinute,_,span = recorded()
         let now = match ResourceMonitor.history.latest with Some latest -> latest.time | None -> DateTime.UtcNow
-        let start = now-span()
+        let start = now-span
         let shown = all |> Array.filter(fun s -> s.time>=start)
-        tiles |> List.iteri(fun index (metric,caption) ->
-            let tile = tileBounds index
+        let headings,placed,_ = layout this.ClientSize.Width
+        picked <- None
+        for title,bounds in headings do
+            TextRenderer.DrawText(g,tr title,headingFont,bounds,p.text,flags ||| TextFormatFlags.VerticalCenter)
+        for metric,caption,tile in placed do
             let chart = chartBounds tile
             let values = shown |> Array.map(fun s -> s.value metric)
-            let xOf (time:DateTime) = float32 chart.Left + float32((time-start).TotalMilliseconds/(span()).TotalMilliseconds)*float32 chart.Width
-            // The sample under the pointer, when it is over this tile.
+            let xOf (time:DateTime) = float32 chart.Left + float32((time-start).TotalMilliseconds/span.TotalMilliseconds)*float32 chart.Width
+            // The reading under the pointer: only where there is one, not the nearest from
+            // anywhere, so left of the first reading, or across a gap, nothing is picked.
             let hovered =
                 match pointer with
                 | Some point when tile.Contains(point) && shown.Length>0 ->
-                    Some(shown |> Array.minBy(fun s -> abs(xOf s.time-float32 point.X)))
+                    let nearest = shown |> Array.minBy(fun s -> abs(xOf s.time-float32 point.X))
+                    if abs(xOf nearest.time-float32 point.X) <= float32(Dpi.scale 6) then Some nearest else None
                 | _ -> None
+            hovered |> Option.iter(fun s -> picked <- Some s.time)
             let captionHeight = captionFont.Height
             let rangeText,valueText =
                 match hovered,ResourceMonitor.history.latest with
-                | Some s,_ -> s.time.ToLocalTime().ToString(if day then "HH:mm" else "HH:mm:ss"),format metric (s.value metric)
+                | Some s,_ -> s.time.ToLocalTime().ToString(if byMinute then "HH:mm" else "HH:mm:ss"),format metric (s.value metric)
                 | None,Some latest when values.Length>0 ->
                     // The range only where the figure moved, as shown.
-                    let low,high = format metric (Array.min values),format metric (Array.max values)
-                    (if low=high then "" else sprintf "%s – %s" low high),format metric (latest.value metric)
-                | _ -> "",ResourceHistorySetting.collectingText()
-            let rangeWidth = TextRenderer.MeasureText(g,rangeText,captionFont,Size(Int32.MaxValue,Int32.MaxValue),flags).Width
+                    ResourceFormat.range metric (Array.min values) (Array.max values),format metric (latest.value metric)
+                | _ -> "",tr Strings.Diagnostics.collecting
+            let measure text = TextRenderer.MeasureText(g,text,captionFont,Size(Int32.MaxValue,Int32.MaxValue),flags).Width
+            // The name comes first: where both do not fit, the range is left out.
+            let rangeText = if measure (tr caption)+Dpi.scale 8+measure rangeText>tile.Width then "" else rangeText
+            let rangeWidth = measure rangeText
             TextRenderer.DrawText(g,tr caption,captionFont,Rectangle(tile.X,tile.Y,tile.Width-rangeWidth-Dpi.scale 8,captionHeight),p.description,flags)
             TextRenderer.DrawText(g,rangeText,captionFont,Rectangle(tile.Right-rangeWidth,tile.Y,rangeWidth,captionHeight),p.description,flags)
             TextRenderer.DrawText(g,valueText,valueFont,Rectangle(tile.X,tile.Y+captionHeight+Dpi.scale 2,tile.Width,valueFont.Height),p.text,flags)
@@ -407,7 +546,7 @@ type ResourceCharts() as this =
                     g.DrawLine(marker,x,float32 chart.Top,x,float32 chart.Bottom)
                     use dot = new SolidBrush(line)
                     let r = float32(Dpi.scale 3)
-                    g.FillEllipse(dot,x-r,yOf(s.value metric)-r,2.0f*r,2.0f*r)))
+                    g.FillEllipse(dot,x-r,yOf(s.value metric)-r,2.0f*r,2.0f*r))
 
 type DiagnosticsView() =
     let view = new SettingsTextView()
@@ -415,7 +554,7 @@ type DiagnosticsView() =
     do text.Font <- SettingsUi.font "Consolas" 10.5f FontStyle.Regular
     // Buttons are built before the page, which owns their dialogs.
     let mutable owner : IWin32Window = null
-    let includeWindows = new SettingsIconButton(WindowListIcon,tr Strings.Diagnostics.includeWindowsHelp,toggle=true)
+    let includeWindows = new SettingsIconButton(WindowDetailsIcon,tr Strings.Diagnostics.includeWindowsHelp,toggle=true)
     /// What decides whether each visible window of another program gets tabs. Program names,
     /// window classes and styles only: never titles or paths, so the report stays safe to share.
     let windowDetails() =
@@ -464,18 +603,24 @@ type DiagnosticsView() =
                     | Some DesktopUnknown -> "not combined: virtual desktop unknown"
                     | Some PlacementFailed -> "not combined: placement on the virtual desktop failed"
                     | None -> "off"
-                JObject(JProperty("windows",group.windows.count),JProperty("taskbar",state)) |> box) |> List.toArray)
+                let entry = JObject(JProperty("windows",group.windows.count),JProperty("taskbar",state))
+                TaskbarCombineStates.tryPreviews group.hwnd
+                |> Option.iter(fun status -> entry.["lastPreviewSync"] <- JValue(status))
+                box entry) |> List.toArray)
         // The longest part, and optional, comes last.
         if includeWindows.Checked then result.["windows"] <- windowDetails()
         result
-    let refresh() = text.Text <- (report()).ToString()
+    let mutable showSummary : JObject -> unit = ignore
+    let refresh() =
+        let snapshot = report()
+        showSummary snapshot
+        text.Text <- snapshot.ToString()
     let guarded action =
         try action()
         with error -> Alert.show AlertKind.Warning (tr Strings.Common.operationFailed) error.Message
-    // The report's tools float at its top-right corner, just left of its scrollbar.
     let tools =
         let strip = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,
-                                        Margin=Padding.Empty,Padding=Padding.Empty,Tag="surface")
+                                        Margin=Padding.Empty,Padding=Padding.Empty)
         // A short note left of the icons confirms a click, then goes.
         let feedback = new Label(AutoSize=true,Visible=false,Tag="muted",UseMnemonic=false,Anchor=AnchorStyles.Left,
                                  Margin=Padding(0,0,Dpi.scale 6,0))
@@ -492,21 +637,16 @@ type DiagnosticsView() =
             let button = new SettingsIconButton(icon,help,Margin=Padding(Dpi.scale 2,0,0,0))
             button.Click.Add(fun _ -> guarded action)
             strip.Controls.Add(button)
-        tool RefreshIcon (tr Strings.Diagnostics.refreshReport) (fun () ->
-            refresh()
-            confirm (tr Strings.Diagnostics.reportRefreshed))
         tool CopyIcon (tr Strings.Diagnostics.copyReport) (fun () ->
             refresh()
             Clipboard.SetText(text.Text)
             confirm (tr Strings.Diagnostics.reportCopied))
+        tool RefreshIcon (tr Strings.Diagnostics.refreshReport) (fun () ->
+            refresh()
+            confirm (tr Strings.Diagnostics.reportRefreshed))
         includeWindows.Margin <- Padding(Dpi.scale 2,0,0,0)
         includeWindows.CheckedChanged.Add(fun _ -> guarded refresh)
         strip.Controls.Add(includeWindows)
-        view.Controls.Add(strip)
-        strip.BringToFront()
-        let place() = strip.Location <- Point(view.ClientSize.Width-strip.Width-Dpi.scale 20,Dpi.scale 6)
-        view.Resize.Add(fun _ -> place())
-        strip.SizeChanged.Add(fun _ -> place())
         strip
     let repository = AssemblyInfo.repository
     /// The page, once built, and how to fold its report: the report's card is the page's list.
@@ -516,6 +656,8 @@ type DiagnosticsView() =
     // the report itself follow.
     let fileSection =
         let table = new TableLayoutPanel(ColumnCount=1,Margin=Padding.Empty,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink)
+        // Laid out once, when all of it is there, instead of again as each part is added.
+        table.SuspendLayout()
         table.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
         let card = SettingsUi.sectionCardWithHelp table (tr Strings.General.settingsFile) (tr Strings.General.settingsFileHelp)
         let run action = fun _ ->
@@ -536,8 +678,9 @@ type DiagnosticsView() =
         reset.Click.Add(run SettingsFile.reset)
         SettingsUi.settingRow card "settings-reset" reset
         /// A heading that folds what follows it: its name and a chevron, either clicked, and a
-        /// control at its right end shown only while open. `set` folds or opens it.
-        let folding (caption:string) (font:Font) (top:int) (right:Control option) (changed:bool -> unit) =
+        /// control at its right end shown only while open, then one shown folded too. `set` folds
+        /// or opens it.
+        let folding (caption:string) (font:Font) (top:int) (help:LocalizedText option) (pinned:Control option) (changed:bool -> unit) =
             let expander = new SettingsExpanderButton(AccessibleName=caption,Anchor=AnchorStyles.Left,Margin=Padding(Dpi.scale 4,0,0,0))
             let label = new Label(Text=caption,AutoSize=true,Font=font,Anchor=AnchorStyles.Left,Margin=Padding.Empty,Cursor=Cursors.Hand)
             let heading = new TableLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=3,RowCount=1,
@@ -549,57 +692,161 @@ type DiagnosticsView() =
             titled.Controls.Add(label)
             titled.Controls.Add(expander)
             heading.Controls.Add(titled,0,0)
-            right |> Option.iter(fun control ->
-                control.Anchor <- AnchorStyles.Right
-                heading.Controls.Add(control,2,0)
-                // As tall as the control, shown or not, so opening moves nothing.
-                heading.MinimumSize <- Size(0,control.Height))
+            let notes = help |> Option.map(fun text -> new Label(Text=tr text,AutoSize=true,Tag="muted") :> Control)
+            let ends = Option.toList notes @ Option.toList pinned
+            if not ends.IsEmpty then
+                let side = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,
+                                               Margin=Padding.Empty,Anchor=AnchorStyles.Right)
+                ends |> List.iteri(fun index control ->
+                    control.Anchor <- AnchorStyles.None
+                    control.Margin <- Padding((if index=0 then 0 else Dpi.scale 12),0,0,0)
+                    side.Controls.Add(control))
+                heading.Controls.Add(side,2,0)
+                // As tall as the tallest, shown or not, so opening moves nothing.
+                heading.MinimumSize <- Size(0,ends |> List.map(fun control -> control.Height) |> List.max)
             SettingsUi.add table heading
             let set opened =
-                expander.Open <- opened
-                right |> Option.iter(fun control -> control.Visible <- opened)
-                changed opened
+                // Laid out once for all that shows or goes, not once for each part.
+                table.SuspendLayout()
+                try
+                    expander.Open <- opened
+                    changed opened
+                finally table.ResumeLayout(true)
             expander.Click.Add(fun _ -> set (not expander.Open))
             label.Click.Add(fun _ -> set (not expander.Open))
             set
-        // What WindowTabs uses, open at first: at a glance now, then, opened, a chart for each over
-        // the last hour or day. Folded, nothing in it is drawn. The section heading carries the
-        // sampler's switch, so the off state and its control sit together.
-        let resourceToggle = SettingsBindings.settingToggle "resourceHistory"
-        resourceToggle.AccessibleName <- tr Strings.Settings.resourceHistory.caption
+        // What WindowTabs uses, open at first: at a glance now, read while it shows, then, once
+        // switched on, a chart for each over the last hour or day. Folded, nothing in it is read
+        // or drawn.
         let resourceParts = ResizeArray<Control>()
-        let chartsOpen = ref false
+        let resourcesOpen = ref true
         let chartsCard = new SettingsCard()
-        let showResources = folding (tr Strings.Diagnostics.resourcesTitle) (SettingsUi.sectionFont()) 24 (Some resourceToggle) (fun opened ->
+        let chartsOpen = ref false
+        /// The charts' own parts, which show only while both sections are open.
+        let showChartParts : (unit -> unit) ref = ref ignore
+        let showResources = folding (tr Strings.Diagnostics.resourcesTitle) (SettingsUi.sectionFont()) 24 (Some Strings.Diagnostics.resourcesHelp) None (fun opened ->
+            resourcesOpen.Value <- opened
             for part in resourceParts do part.Visible <- opened
-            chartsCard.Visible <- opened && chartsOpen.Value)
-        let note = new Label(Text=tr Strings.Diagnostics.resourcesHelp,AutoSize=true,Tag="muted",Margin=Padding(0,0,0,Dpi.scale 12))
-        SettingsUi.add table note
+            showChartParts.Value())
         let overview = new SettingsCard()
         SettingsUi.add table overview
         SettingsUi.add overview (new ResourceOverview())
         let charts = new ResourceCharts()
-        let range = SettingsUi.choice [|tr Strings.Diagnostics.lastHour;tr Strings.Diagnostics.lastDay|]
-        range.AccessibleName <- tr Strings.Diagnostics.charts
-        range.SelectedIndex <- 0
-        range.SelectedIndexChanged.Add(fun _ -> charts.Day <- range.SelectedIndex=1)
-        let showCharts = folding (tr Strings.Diagnostics.charts) (SettingsUi.subsectionFont()) 12 (Some(range :> Control)) (fun opened ->
+        // Since when the charts run: all that was recorded, a day at most, to now.
+        let range = new Label(AutoSize=true,Tag="muted",UseMnemonic=false)
+        charts.Ranged <- fun text -> if range.Text<>text then range.Text <- text
+        // Folded like the rest, their switch at the heading's right end either way: off, nothing
+        // is read in the background. Opened, what the switch does, then, while it is on, the
+        // charts, with since when they run under the switch, at the right end of that note.
+        let definition = SettingsCatalog.find "record-resources"
+        let recording = SettingsBindings.settingToggle (SettingsCatalog.toggleKey definition.id)
+        recording.Name <- definition.id
+        recording.AccessibleName <- tr definition.text.caption
+        recording.AccessibleDescription <- tr definition.text.description
+        let chartsNote = new TableLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,
+                                              Margin=Padding(0,0,0,Dpi.scale 12))
+        chartsNote.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
+        chartsNote.ColumnStyles.Add(ColumnStyle(SizeType.AutoSize)) |> ignore
+        range.Anchor <- AnchorStyles.Right
+        range.Margin <- Padding(Dpi.scale 12,0,0,0)
+        chartsNote.Controls.Add(range,1,0)
+        let showCharts() =
+            chartsNote.Visible <- resourcesOpen.Value && chartsOpen.Value && recording.Checked
+            chartsCard.Visible <- resourcesOpen.Value && chartsOpen.Value && recording.Checked
+            range.Visible <- recording.Checked
+        showChartParts.Value <- showCharts
+        let foldCharts = folding (tr Strings.Diagnostics.charts) (SettingsUi.subsectionFont()) 12 (Some Strings.Diagnostics.chartsHelp) (Some(recording :> Control)) (fun opened ->
             chartsOpen.Value <- opened
-            chartsCard.Visible <- opened)
+            showCharts())
         let chartsHeading = table.Controls.[table.Controls.Count-1]
+        SettingsUi.add table chartsNote
         SettingsUi.add table chartsCard
         SettingsUi.add chartsCard charts
-        resourceParts.AddRange([note :> Control;overview;chartsHeading])
-        showCharts false
+        // A part of the resources, inset as a dependent setting is; the switch stays at the right edge.
+        for part in [chartsHeading;chartsNote :> Control;chartsCard] do
+            part.Margin <- Padding(Dpi.scale 20,part.Margin.Top,part.Margin.Right,part.Margin.Bottom)
+        // Switched on, they open; switched off, only their note is left.
+        recording.CheckedChanged.Add(fun _ -> foldCharts (chartsOpen.Value || recording.Checked))
+        resourceParts.AddRange([overview;chartsHeading])
+        // Open at first where they are on.
+        foldCharts recording.Checked
         showResources true
         // The report, folded at first: its card is the page's list.
         let reportNote = new Label(Text=tr Strings.Diagnostics.description,AutoSize=true,Tag="muted",Margin=Padding(0,0,0,Dpi.scale 12))
-        let showReport = folding (tr Strings.Diagnostics.reportTitle) (SettingsUi.sectionFont()) 24 None (fun opened ->
+        let summary = new TableLayoutPanel(ColumnCount=1,AutoSize=true,Margin=Padding.Empty)
+        summary.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
+        let mutable rawHeading : Control = null
+        let mutable setRaw : bool -> unit = ignore
+        let showReport = folding (tr Strings.Diagnostics.reportTitle) (SettingsUi.sectionFont()) 24 None None (fun opened ->
             reportNote.Visible <- opened
-            listPage |> Option.iter(fun (page:SettingsListPage) -> page.ListShown <- opened))
+            summary.Visible <- opened
+            rawHeading.Visible <- opened
+            if opened then guarded refresh else setRaw false)
         reportNote.MaximumSize <- Size(Dpi.scale 550,0)
         SettingsUi.add table reportNote
+        SettingsUi.add table summary
+        let row caption =
+            let line = new TableLayoutPanel(ColumnCount=2,AutoSize=true,Margin=Padding.Empty)
+            let toggle = new SettingsExpanderButton(AccessibleName=tr caption,Anchor=AnchorStyles.Left)
+            let value = new Label(AutoSize=true,UseMnemonic=false,Anchor=AnchorStyles.Left)
+            line.Controls.Add(toggle,0,0)
+            line.Controls.Add(value,1,0)
+            line.ColumnStyles.Add(ColumnStyle(SizeType.Absolute,float32(Dpi.scale 32))) |> ignore
+            line.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
+            SettingsUi.add summary line
+            let detail = new Label(AutoSize=true,UseMnemonic=false,Tag="muted",Margin=Padding(Dpi.scale 32,0,0,Dpi.scale 6))
+            SettingsUi.add summary detail
+            let toggleDetails() =
+                if detail.Text.Length>0 then
+                    toggle.Open <- not toggle.Open
+                    detail.Visible <- toggle.Open
+            toggle.Click.Add(fun _ -> toggleDetails())
+            value.Click.Add(fun _ -> toggleDetails())
+            fun brief (lines:string list) ->
+                line.Visible <- brief<>"" || not lines.IsEmpty
+                value.Text <- tr caption + "   " + brief
+                detail.Text <- String.concat Environment.NewLine lines
+                toggle.Visible <- not lines.IsEmpty
+                value.Cursor <- if lines.IsEmpty then Cursors.Default else Cursors.Hand
+                detail.Visible <- toggle.Open && not lines.IsEmpty
+        let runtime = row Strings.Diagnostics.environmentTitle
+        let monitors = row Strings.Diagnostics.displays
+        let taskbar = row Strings.Diagnostics.taskbarSummary
+        let crashes = row Strings.Diagnostics.recentCrashes
+        showSummary <- fun snapshot ->
+            let groups = snapshot.getObjectArray("taskbarGroups").Value.list
+            let status (group:JObject) = string group.["taskbar"]
+            let combined = groups |> List.filter(fun group -> status group="combined") |> List.length
+            taskbar (tr (if groups.IsEmpty then Strings.Diagnostics.noGroups else Strings.Diagnostics.combinedCount combined groups.Length))
+                (groups |> List.mapi(fun index group ->
+                    let state =
+                        match status group with
+                        | "combined" -> Strings.Diagnostics.combined
+                        | "single window" -> Strings.Diagnostics.singleWindow
+                        | "not combined: different permissions" -> Strings.TabMenu.combineBlockedPermissions
+                        | "not combined: virtual desktop unknown" -> Strings.TabMenu.combineBlockedDesktop
+                        | "not combined: placement on the virtual desktop failed" -> Strings.TabMenu.combineBlockedPlacement
+                        | _ -> Strings.TitleBarDrop.off
+                    tr (Strings.Diagnostics.groupLine (index+1) (group.getInt32("windows").Value)) + " · " + tr state))
+            let screens = snapshot.getObjectArray("monitors").Value.list
+            let display index = tr (Strings.Diagnostics.display (index+1))
+            monitors (screens |> List.mapi(fun index screen ->
+                let scale = string screen.["scale"]
+                display index + " " + (if scale="unknown" then tr Strings.Diagnostics.unknown else scale)) |> String.concat " · ")
+                (screens |> List.mapi(fun index screen ->
+                    let bounds = (string screen.["bounds"]).Replace(" at "," @ ")
+                    display index + " · " + bounds + (if screen.getBool("primary").Value then " · " + tr Strings.Diagnostics.primary else "")))
+            runtime (sprintf "WindowTabs %O · %O · .NET %O" snapshot.["version"] snapshot.["os"] snapshot.["dotNet"]) []
+            let recent = snapshot.getObject("crashes") |> Option.map(fun log -> log.getObjectArray("latest").Value.list) |> Option.defaultValue []
+            match recent with
+            | [] -> crashes "" []
+            | latest::_ ->
+                crashes (string latest.["time"]) (recent |> List.map(fun entry -> sprintf "%O · %O · %O" entry.["time"] entry.["exception"] entry.["source"]))
+        setRaw <- folding (tr Strings.Diagnostics.rawReport) (SettingsUi.subsectionFont()) 8 None (Some tools) (fun opened ->
+            listPage |> Option.iter(fun page -> page.ListShown <- opened))
+        rawHeading <- table.Controls.[table.Controls.Count-1]
         foldReport <- showReport
+        table.ResumeLayout(true)
         table :> Control
     let panel =
         // No page title: the sidebar names the page, and its two sections carry their own headings.
@@ -618,8 +865,6 @@ type DiagnosticsView() =
         owner <- panel
         listPage <- Some panel
         foldReport false
-        panel.HandleCreated.Add(fun _ -> guarded refresh)
-        tools |> ignore
     interface ISettingsView with
         member _.key = DiagnosticsSettings
         member _.title = tr Strings.Pages.diagnostics

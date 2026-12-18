@@ -12,9 +12,10 @@ open Bemo.Json
 let check condition message = if not condition then failwith message
 /// Checks the state it saw rather than asking again, which can catch a later change.
 let pumpUntil description predicate =
+    let timeoutMs = if TestInit.isCoverage then 20000L else 5000L
     let clock = Diagnostics.Stopwatch.StartNew()
     let mutable satisfied = predicate()
-    while not satisfied && clock.ElapsedMilliseconds < 5000L do
+    while not satisfied && clock.ElapsedMilliseconds < timeoutMs do
         Application.DoEvents()
         Thread.Sleep(5)
         satisfied <- predicate()
@@ -24,7 +25,70 @@ let pumpUntilShowing description (state:unit -> string) predicate =
     try pumpUntil description predicate
     with _ -> failwithf "%s: %s" description (state())
 
+let checkSnapDispatch() =
+    let queued = SnapShortcut.message + 1
+    let received = ResizeArray<int>()
+    use proxy =
+        { new Form() with
+            override this.WndProc(message) =
+                if message.Msg=queued || message.Msg=SnapShortcut.message then received.Add message.Msg
+                else base.WndProc(&message) }
+    use app = new Form(Owner=proxy)
+    let owner,hwnd = proxy.Handle,app.Handle
+    TaskbarProxies.add owner
+    try
+        WinUserApi.PostMessage(owner,queued,IntPtr.Zero,IntPtr.Zero) |> ignore
+        let sender = Thread(ThreadStart(fun () -> TaskbarProxies.prepareSnap hwnd))
+        sender.Start()
+        // Join on an STA can pump sent messages, hiding a blocking send.
+        check (SpinWait.SpinUntil((fun () -> not sender.IsAlive),2000)) "Snap blocked the input thread"
+        pumpUntil "Snap did not reach the preview owner" (fun () -> received.Count>=2)
+        check (received.[0]=SnapShortcut.message) "Snap waited behind ordinary queued messages"
+    finally TaskbarProxies.remove owner
+
 let main() =
+    checkSnapDispatch()
+    let burst = TemplateAttention()
+    let noisy,quiet = IntPtr(41),IntPtr(42)
+    burst.Start noisy
+    burst.Start quiet
+    check (burst.Suppress(noisy,0L)) "A startup pulse escaped"
+    burst.Finish 501L
+    check (not (burst.Suppress(quiet,502L))) "A new alert on a quiet startup tab was suppressed"
+    for at in [613L;1667L;2730L;3792L;4855L] do
+        check (burst.Suppress(noisy,at)) "The startup flash sequence resumed after the batch ended"
+    check (not (burst.Suppress(noisy,5918L))) "A repeating alert was muted indefinitely"
+    burst.Start noisy
+    burst.Suppress(noisy,6000L) |> ignore
+    burst.Finish 6100L
+    check (not (burst.Suppress(noisy,8000L))) "A separate alert after a quiet interval was lost"
+    do
+        let area = Rect(Pt(-800,20),Sz(800,600))
+        let over x y = TitleBarHover.contains (Dpi.scaleAt 144) area (Pt(x,y))
+        check (over -400 60 && not (over -400 68) && not (over -100 40)) "Title hover ignored DPI or included caption buttons"
+        let changes = ResizeArray<IntPtr>()
+        let hover = TitleBarHover.Tracker(changes.Add)
+        hover.move 1n
+        check (List.ofSeq changes=[1n]) "Entering a title bar did not reveal tabs immediately"
+        hover.move 1n
+        hover.move 2n
+        hover.move 0n
+        check (List.ofSeq changes=[1n;2n;0n]) "Caption moves repeated or missed a hover transition"
+    check (SwitchActivation.shouldRetry 1n 2n 1n) "An unchanged foreground should allow one switcher retry"
+    check (not(SwitchActivation.shouldRetry 1n 2n 2n)) "A completed activation must not be repeated"
+    check (not(SwitchActivation.shouldRetry 1n 2n 3n)) "A switcher retry must not steal focus from another window"
+    check ((GroupSnapshot.mergeOrder (List2([1n;2n])) (List2([1n])) ((=) 2n)).list = [1n;2n])
+          "An earlier tab's order update hid a pending optimistic add"
+    check ((GroupSnapshot.mergeOrder (List2([1n;2n])) (List2([1n])) (fun _ -> false)).list = [1n])
+          "A non-pending tab survived an authoritative order update"
+    check ((GroupSnapshot.mergeOrder (List2([1n;2n])) (List2([2n;1n])) ((=) 2n)).list = [2n;1n])
+          "Merging pending adds duplicated a tab already in the group's order"
+    let press = POINT(100,100)
+    check (BrowserTabDrag.moved press (POINT(450,200))) "A completed browser drag lost its displacement"
+    check (not (BrowserTabDrag.moved press press)) "A browser click looked like a drag"
+    let browserDrag = Program.DiscoveryEvents.isBrowserTearOff "Chrome_WidgetWin_1" (IntPtr 2)
+    check (browserDrag (IntPtr 1) IntPtr.Zero) "Dragging from a Chromium window lost the tear-off"
+    check (not (browserDrag IntPtr.Zero IntPtr.Zero)) "An ordinary browser window looked like a tear-off"
     // Explorer windows 1 and 3 are on desktop 1, window 4 on desktop 2; window 5's desktop is unknown.
     let desk1, desk2 = Guid.NewGuid(), Guid.NewGuid()
     let pathOf (hwnd:IntPtr) = if hwnd = IntPtr(2) then "chrome.exe" else "explorer.exe"
@@ -33,12 +97,13 @@ let main() =
     let chromeGroup, explorerGroup = List2([IntPtr(2)]), List2([IntPtr(1)])
     let pickFrom groups (hwnd:int) =AutoGroup.pick id (fun _ -> false) pathOf deskOf (List2(groups)) (IntPtr(hwnd))
     let picked expected result = match result with Some g -> obj.ReferenceEquals(g, expected) | None -> false
-    // A group made by hand that holds an Explorer window, in front, is passed over for the
-    // automatic one; with no automatic group the window starts its own.
+    // A manual group is never a fallback destination for automatic placement.
     let handMade = List2([IntPtr(1);IntPtr(2)])
-    let handPick groups = AutoGroup.pick id (fun g -> obj.ReferenceEquals(g,handMade)) pathOf deskOf (List2(groups)) (IntPtr(3))
-    check (picked explorerGroup (handPick [handMade; explorerGroup]) && handPick [handMade] = None)
-          "Auto-grouping put a new window into a group made by hand"
+    let handPick groups (hwnd:int) =AutoGroup.pick id (fun g -> obj.ReferenceEquals(g,handMade)) pathOf deskOf (List2(groups)) (IntPtr(hwnd))
+    check (picked explorerGroup (handPick [handMade; explorerGroup] 3))
+          "Auto-grouping put a new window into a group made by hand ahead of its app's own group"
+    check ((handPick [handMade] 3).IsNone && handPick [handMade] 4 = None)
+          "Auto-grouping added a new window to a manual group"
     check (pickFrom [chromeGroup; explorerGroup] 4 = None) "Auto-grouping joined a window to a group on another virtual desktop"
     check (picked explorerGroup (pickFrom [chromeGroup; explorerGroup] 3)) "Auto-grouping missed a group on the same virtual desktop"
     let installedPath hwnd = if hwnd=IntPtr(1) then @"C:\Windows\explorer.exe" else @"D:\Updated\EXPLORER.exe"
@@ -80,6 +145,8 @@ let main() =
             member _.shutdown() = ()
             member _.setWindowNameOverride _ = ()
             member _.getWindowNameOverride _ = None
+            member _.getTabIcon _ = None
+            member _.setTabIcon(_,_) = ()
             member _.getTabColorOverride _ = None
             member _.setTabColorOverride _ = ()
             member _.getTabColor(_,_) = None
@@ -91,27 +158,39 @@ let main() =
             member _.ungroupHandMade _ = ()
             member _.groupIcon _ = None
             member _.setGroupIcon(_,_) = ()
+            member _.appWindowsChanged = (Event<unit>()).Publish
             member _.appWindows = workspaceWindows
-            member _.appWindowsChanged = (new Event<unit>()).Publish
-            member _.getAutoGroupingEnabled _ = autoGroupingOn.Value
+            member _.autoGroupingForApp _ = { selected=autoGroupingOn.Value; editable=true }
             member _.setAutoGroupingEnabled _ _ = ()
             member _.tabAppearanceInfo = ThemeService.currentAppearance()
             member _.setHotKey _ _ = true
+            member self.tabMenuState path = TabMenuState.read self Services.filter path
             member _.getHotKey _ = 0
             member _.newTab _ = ()
             member _.activateWindow _ = ()
             member _.suspendTabMonitoring() = ()
             member _.resumeTabMonitoring() = ()
             member _.llMouse = mouse.Publish
-            member _.paneCandidates() = []
+            member _.windowCandidates _ = []
+            member _.switchGroupWindows _ = ()
             member _.toggleSearch _ = ()
+            member _.saveGroupTemplate _ = ()
+            member _.openGroupTemplate _ = ()
+            member _.editGroupTemplate _ = ()
             member _.saveWorkspace() = ()
             member _.restoreWorkspace() = ()
             member _.restoreWorkspaceNamed _ = ()
+            member _.moveTabTargets _ = []
             member _.detachTab _ = ()
             member _.editGroups _ = ()
             member _.windowShortcuts() = []
-            member _.setWindowShortcut _ = true})
+            member _.setWindowShortcut _ = true
+            member _.customCommands() = []
+            member _.saveCustomCommand _ = true
+            member _.deleteCustomCommand _ = ()
+            member _.groupShortcuts() = []
+            member _.setGroupShortcut _ = true
+            member _.shortcutHolder _ = None})
         let desktop = Desktop({new IDesktopNotification with
                                 member _.dragDrop _ = ()
                                 member _.dragEnd() = ()}, api, InvokerService.invoker :> IDispatcher,
@@ -123,26 +202,55 @@ let main() =
                         |> Array.find(fun field -> field.FieldType=typeof<Cell<Map2<IntPtr,IDragDropTarget>>>)
             let targets = field.GetValue(Services.dragDrop) :?> Cell<Map2<IntPtr,IDragDropTarget>>
             targets.value.find hwnd
+        let baselineHooks = ResourceCounters.globalHookCount()
         let source = desktopApi.createGroup(false) :?> GroupInfo
         let target = desktopApi.createGroup(false) :?> GroupInfo
         let combined = desktopApi.createGroup(true) :?> GroupInfo
+        check (ResourceCounters.globalHookCount()=baselineHooks+1) "Groups did not share one foreground hook"
         let onGroup (info:GroupInfo) action =
             let mutable result = None
             info.invokeGroup(fun () ->
                 result <- Some(try Choice1Of2(action info.group) with error -> Choice2Of2 error))
             pumpUntil "Group dispatcher did not complete" (fun () -> result.IsSome)
             match result.Value with Choice1Of2 value -> value | Choice2Of2 error -> raise error
+        // Discovery and a retiring source can both see focus changes with no tabs.
+        for info in [source;combined] do
+            onGroup info (fun group ->
+                let previous = group.foreground
+                group.foreground <- if previous=IntPtr.Zero then 1n else IntPtr.Zero
+                check (group.foreground<>previous && group.zorder.value.isEmpty) "Empty group missed the foreground event"
+                group.foreground <- previous)
         // The setting reaches every group at once and new ones start with it; a group's menu choice
         // holds until the setting changes again.
         let iconOnly info = onGroup info (fun group -> group.ts.isIconOnly)
         check (not(iconOnly source)) "Missing icons-only setting hid tab titles"
+        check (not (api.getValue("borderIncludesTabs") :?> bool)) "Including tabs should be opt-in"
+        api.setValue("borderIncludesTabs",box true)
+        api.setValue("showGroupBorders",box true)
         api.setValue("showIconsOnly",box true)
         settings.Flush() |> ignore
         settings.clearCaches()
+        check (api.getValue("showGroupBorders") :?> bool) "Group borders did not survive reload"
+        check (api.getValue("borderIncludesTabs") :?> bool) "Including tabs did not survive reload"
+        api.setValue("borderIncludesTabs",box false)
+        pumpUntil "Existing group missed the global border preference" (fun () -> onGroup source (fun group -> group.groupBordersEnabled))
         check (api.getValue("showIconsOnly") :?> bool) "Icons-only setting did not survive reload"
         pumpUntil "Showing icons only did not reach an existing group" (fun () -> iconOnly source)
         let iconDefaults = desktopApi.createGroup(false) :?> GroupInfo
         try
+            check (onGroup iconDefaults (fun group -> group.groupBordersEnabled && group.borderStyle.width=2)) "New groups should inherit 2 px borders"
+            let custom = {visibility=None;width=6;radius=14;includeTabs=true;activeOnly=true;opacity=83;color=Theme.parseTabColor "#884CF2"}
+            onGroup iconDefaults (fun group -> group.run(SetGroupBorderWidth 5))
+            api.setValue("groupBorderStyle",box custom)
+            settings.Flush() |> ignore
+            settings.clearCaches()
+            check ((api.getValue "groupBorderStyle" :?> GroupBorderStyle)=custom) "The global border style did not survive reload"
+            pumpUntil "The default border did not reach an existing group" (fun () -> onGroup source (fun group -> group.borderStyle=custom))
+            check (onGroup iconDefaults (fun group -> group.borderStyle.width=5)) "Global edits replaced an override"
+            onGroup iconDefaults (fun group -> group.run UseGlobalBorder)
+            check (onGroup iconDefaults (fun group -> group.borderStyle=custom && group.tabLayout.border.IsNone)) "Returning to global style left an override"
+            api.setValue("groupBorderStyle",box GroupBorderStyle.Default)
+            api.setValue("showGroupBorders",box false)
             check (iconOnly iconDefaults) "New group ignored the icons-only setting"
             onGroup iconDefaults (fun group -> group.ts.isIconOnly <- false)
             check (not(iconOnly iconDefaults)) "Group could not show titles over the setting"
@@ -164,6 +272,66 @@ let main() =
             pumpUntil "Icon-default fixture did not exit" (fun () -> iconDefaults.isExited)
         let nativeOrder info = onGroup info (fun group -> group.lorder.list)
         let publicOrder (info:GroupInfo) = (info :> IGroup).windows.list
+        // An earlier tab's publishOrder must not hide a second window still queued on the group STA.
+        do
+            let pendingGroup = desktopApi.createGroup(false) :?> GroupInfo
+            use firstWin = new Form(ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=Drawing.Point(-20000,-20000))
+            use secondWin = new Form(ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=Drawing.Point(-20000,-20000))
+            use entered = new ManualResetEventSlim(false)
+            use release = new ManualResetEventSlim(false)
+            use afterFirst = new ManualResetEventSlim(false)
+            use releaseSecond = new ManualResetEventSlim(false)
+            try
+                pendingGroup.invokeGroup(fun () ->
+                    entered.Set()
+                    release.Wait(5000) |> ignore)
+                pumpUntil "Pending-add fixture did not reach the STA gate" (fun () -> entered.IsSet)
+                (pendingGroup :> IGroup).addWindow(firstWin.Handle,false)
+                pendingGroup.invokeGroup(fun () ->
+                    afterFirst.Set()
+                    releaseSecond.Wait(5000) |> ignore)
+                (pendingGroup :> IGroup).addWindow(secondWin.Handle,false)
+                release.Set()
+                pumpUntil "Pending-add fixture did not finish the first add" (fun () -> afterFirst.IsSet)
+                // Pump firstWin's posted publishOrder([firstWin]) while secondWin is still blocked behind releaseSecond.
+                for _ in 1..20 do Application.DoEvents(); Thread.Sleep(5)
+                check (publicOrder pendingGroup = [firstWin.Handle;secondWin.Handle])
+                      (sprintf "publishOrder dropped a pending add: %A" (publicOrder pendingGroup))
+                releaseSecond.Set()
+                pumpUntil "Pending-add fixture did not attach both windows" (fun () ->
+                    nativeOrder pendingGroup = [firstWin.Handle;secondWin.Handle] &&
+                    publicOrder pendingGroup = [firstWin.Handle;secondWin.Handle])
+                // A stalled source must not make the destination's other tabs fail.
+                use third = new Form(ShowInTaskbar=false)
+                use unblock = new ManualResetEventSlim(false)
+                let slow = desktopApi.createGroup(false) :?> GroupInfo
+                try
+                    (slow :> IGroup).addWindow(third.Handle,false)
+                    pumpUntil "Slow source did not acquire its tab" (fun () -> nativeOrder slow=[third.Handle])
+                    slow.invokeGroup(fun () -> unblock.Wait(12000) |> ignore)
+                    pendingGroup.addAfterDetaching(slow,third.Handle)
+                    let placed =
+                        [firstWin;secondWin;third] |> List.mapi(fun i form ->
+                            WorkspaceWindow(name=string i) :> Dynamic,form.Handle,Some pendingGroup)
+                    let result = {WorkspaceRestoreResult.Of("Slow transfer",3,[],[]) with placed=placed}
+                    let mutable confirmed = None
+                    result.confirm(fun reply -> confirmed <- Some reply)
+                    let clock = Diagnostics.Stopwatch.StartNew()
+                    while confirmed.IsNone && clock.ElapsedMilliseconds<8000L do
+                        Application.DoEvents()
+                        Thread.Sleep(10)
+                    check (confirmed |> Option.exists(fun reply -> reply.restored=2 && List.map fst reply.failed=["2"]))
+                          "A stalled transfer hid confirmed tabs or counted an optimistic add"
+                    unblock.Set()
+                    pumpUntil "Late transfer did not finish" (fun () -> nativeOrder pendingGroup |> List.contains third.Handle)
+                finally
+                    unblock.Set()
+                    if not slow.isExited then (slow :> IGroup).destroy()
+            finally
+                release.Set()
+                releaseSecond.Set()
+                (pendingGroup :> IGroup).destroy()
+                pumpUntil "Pending-add fixture did not exit" (fun () -> pendingGroup.isExited)
         let checkStripOwner info =
             onGroup info (fun group ->
                 let owner = WinUserApi.GetWindow(group.hwnd, GetWindowConstants.GW_OWNER)
@@ -197,8 +365,101 @@ let main() =
         let snapped = Rect(Pt(work.Left+work.Width/2,work.Top),Sz(work.Width/2,work.Height))
         sourceWindow.move(snapped)
         sourceWindow.setForeground(false)
-        let snapForeground = WinUserApi.GetForegroundWindow()
         check (WinUserApi.GetActiveWindow()=snapSource.Handle) "Snap fixture did not activate its source"
+        do
+            use fixedForm = new Form(FormBorderStyle=FormBorderStyle.FixedSingle,MinimizeBox=true,MaximizeBox=false)
+            fixedForm.Show()
+            let fixedWindow = OS().windowFromHwnd fixedForm.Handle
+            let filter = FilterService()
+            check (filter.isAppWindowStyle fixedWindow) "An independent minimize-only window was filtered out"
+            use tool = new Form(FormBorderStyle=FormBorderStyle.FixedToolWindow,MinimizeBox=true,MaximizeBox=false)
+            check (not (filter.isAppWindowStyle (OS().windowFromHwnd tool.Handle))) "A tool window passed the app style filter"
+            // Shell progress uses its own class, not the ordinary #32770 dialog class.
+            let instance = WinBaseApi.GetModuleHandle(IntPtr.Zero)
+            let proc = WNDPROC(fun hwnd msg wp lp -> WinUserApi.DefWindowProc(hwnd,msg,wp,lp))
+            let mutable wc = WNDCLASS()
+            wc.lpfnWndProc <- proc
+            wc.hInstance <- instance
+            wc.lpszClassName <- "OperationStatusWindow"
+            check (WinUserApi.RegisterClass(ref wc)) "Could not register the Shell progress fixture"
+            try
+                let style = WindowsStyles.WS_OVERLAPPEDWINDOW &&& ~~~WindowsStyles.WS_MAXIMIZEBOX
+                let progress = WinUserApi.CreateWindowEx(0,wc.lpszClassName,"Copying files",style,
+                                                        0,0,400,200,IntPtr.Zero,IntPtr.Zero,instance,IntPtr.Zero)
+                check (progress<>IntPtr.Zero) "Could not create the Shell progress fixture"
+                try
+                    let window = OS().windowFromHwnd progress
+                    check (window.hasStyle WindowsStyles.WS_MINIMIZEBOX && not(window.hasStyle WindowsStyles.WS_MAXIMIZEBOX))
+                          "The progress fixture did not reproduce the relaxed style filter"
+                    check (not(filter.isAppWindowStyle window)) "Shell file progress was admitted as a tabbing candidate"
+                    check (filter.isAppWindowStyle fixedWindow) "Excluding Shell progress also excluded independent fixed-size windows"
+                finally WinUserApi.DestroyWindow(progress) |> ignore
+            finally
+                WinUserApi.UnregisterClass(wc.lpszClassName,instance) |> ignore
+                GC.KeepAlive(proc)
+            let size = fixedWindow.bounds.size
+            let owner = obj()
+            FollowerPlacement.queue.claim(owner,fixedForm.Handle)
+            try
+                for cmd in [ShowWindowCommands.SW_SHOWNORMAL;ShowWindowCommands.SW_SHOWMAXIMIZED] do
+                    let request = FollowerPlacement.request fixedForm.Handle snapped {normalPlacement with showCmd=cmd}
+                    FollowerPlacement.queue.submit(owner,fixedForm.Handle,request)
+                    pumpUntil "Fixed window placement did not settle" (fun () -> FollowerPlacement.queue.isIdle owner)
+                    check (fixedWindow.bounds=Rect(snapped.location,size) && not fixedWindow.isMaximized) "A fixed-size follower lost its dimensions"
+            finally FollowerPlacement.queue.release(owner,fixedForm.Handle)
+            let anchor = fixedWindow.bounds.location
+            IndependentWindowParking.park fixedWindow anchor
+            check (IndependentWindowParking.parked fixedForm.Handle && Mon.fromHwnd(fixedForm.Handle).IsNone) "The inactive fixed window remained on a display"
+            IndependentWindowParking.restore fixedForm.Handle
+            check (fixedWindow.bounds=Rect(anchor,size) && not (IndependentWindowParking.parked fixedForm.Handle)) "Recovery lost a parked window"
+            let work = Screen.FromHandle(fixedForm.Handle).WorkingArea
+            let corner = Pt(work.Right-1,work.Bottom-1)
+            IndependentWindowParking.park fixedWindow corner
+            IndependentWindowParking.restore fixedForm.Handle
+            check (work.Contains(fixedForm.Bounds) && fixedWindow.bounds.size=size)
+                  "Restoring a tab at a one-pixel corner left its title bar off screen"
+            let overhang = Pt(work.Right-size.width/2,work.Bottom-size.height/2)
+            IndependentWindowParking.park fixedWindow overhang
+            IndependentWindowParking.restore fixedForm.Handle
+            check (fixedWindow.bounds=Rect(overhang,size)) "A reachable window was moved away from its chosen edge position"
+            do
+                use stranded = new Form()
+                stranded.Show()
+                let window = OS().windowFromHwnd stranded.Handle
+                let bounds = window.bounds
+                IndependentWindowParking.park window bounds.location
+                let outside = window.bounds.location
+                // Simulate a window left behind by a version which forgot both coordinates.
+                for key in ["WindowTabs.ParkedX.v1"; "WindowTabs.ParkedY.v1"] do
+                    WinUserApi.RemoveProp(stranded.Handle,key) |> ignore
+                WindowGroupToken.recoverAfterRestart window
+                check (window.bounds.location=outside) "Startup moved an unrelated off-screen window"
+                WindowGroupToken.save stranded.Handle (WindowGroupToken.fresh())
+                WindowGroupToken.recoverAfterRestart window
+                check (window.mon.IsSome && window.bounds.size=bounds.size) "Startup left a grouped tab in the parking column"
+                IndependentWindowParking.park window bounds.location
+                IndependentWindowParking.restore stranded.Handle
+                // A queued move was accepted but the window ended up parked anyway.
+                IndependentWindowParking.move stranded.Handle outside |> ignore
+                WindowGroupToken.recoverAfterRestart window
+                check (window.bounds=bounds) "Startup forgot the destination of an uncompleted restore"
+            use maximized = new Form(WindowState=FormWindowState.Maximized)
+            maximized.Show()
+            let maxWindow = OS().windowFromHwnd maximized.Handle
+            let area = Screen.FromHandle(maximized.Handle).WorkingArea
+            for y in [area.Top; area.Top + 160] do
+                fixedForm.Location <- Drawing.Point(area.Left + 90,y)
+                let visibleOffset = fixedWindow.visibleBounds.top - fixedWindow.bounds.top
+                let target = (IndependentWindowParking.returnPoint 30 maxWindow fixedWindow).Value
+                check (target.y=max y (area.Top + 30 - visibleOffset))
+                      "A maximized neighbour changed the window's height on screen beyond what the strip needed"
+            fixedForm.Height <- area.Height
+            fixedForm.Location <- Drawing.Point(area.Left + 90,area.Top + 160)
+            check (fixedForm.Bottom>area.Bottom && fixedForm.Top=area.Top+160)
+                  "The tall window fixture did not extend below the work area"
+            check (IndependentWindowParking.returnPoint 30 maxWindow fixedWindow=Some fixedWindow.bounds.location)
+                  "Switching to a maximized neighbour pulled a full-height restored window to the top"
+            snapSource.Activate()
         let snapQueueOwner = obj()
         FollowerPlacement.queue.claim(snapQueueOwner,snapFollower.Handle)
         // A window under a hidden owner that went to the top on its own (Windows raises a window by
@@ -243,6 +504,10 @@ let main() =
                       (sprintf "Windows with different borders were aligned by their window bounds: %A vs %A" follower.visibleBounds source.visibleBounds)
             finally FollowerPlacement.queue.release(frameOwner,narrow.Handle)
         try
+            // Disposing the preceding fixture windows can clear this thread's active window.
+            WinUserApi.SetActiveWindow(snapSource.Handle)
+            check (WinUserApi.GetActiveWindow()=snapSource.Handle) "Snap fixture did not reactivate its source"
+            let snapForeground = WinUserApi.GetForegroundWindow()
             FollowerPlacement.queue.submit(snapQueueOwner,snapFollower.Handle,
                 FollowerPlacement.request snapFollower.Handle snapped normalPlacement)
             pumpUntil "Snapped follower placement did not finish" (fun () -> FollowerPlacement.queue.isIdle(snapQueueOwner))
@@ -260,6 +525,33 @@ let main() =
             check followerWindow.isMaximized "A follower did not maximize"
             check (sourceWindow.zorder<followerWindow.zorder) "A maximized follower covered the originating tab"
             check (WinUserApi.GetActiveWindow()=snapSource.Handle) "Maximizing a follower changed the active tab"
+            // Another placement can supersede the one that restored the follower before its
+            // stacking correction. The new request already has the right frame.
+            followerWindow.insertAfter(WindowHandleTypes.HWND_TOP)
+            check (followerWindow.zorder<sourceWindow.zorder) "The fixture did not raise the synchronized follower"
+            FollowerPlacement.queue.submit(snapQueueOwner,snapFollower.Handle,
+                FollowerPlacement.alignBelowRequest snapFollower.Handle sourceWindow.bounds sourceWindow.placement snapSource.Handle)
+            pumpUntil "Repeated placement did not finish" (fun () -> FollowerPlacement.queue.isIdle(snapQueueOwner))
+            check (sourceWindow.zorder<followerWindow.zorder) "An already-sized follower stayed over the selected tab"
+            // hideOffScreen must place windows strictly past every display (even with staggered
+            // multi-monitor layouts) and must not rely on SetWindowPlacement clamping them back.
+            let staggered = [Rect(Pt(0,0),Sz(1920,1080)); Rect(Pt(1920,400),Sz(1920,1080))]
+            let offStaggered = Window.offScreenPoint staggered
+            check (staggered |> List.forall(fun r -> offStaggered.x>r.right && offStaggered.y>r.bottom))
+                  "Off-screen point overlapped a staggered secondary display"
+            let leftSecondary = [Rect(Pt(-2048,0),Sz(2048,1152)); Rect(Pt(0,0),Sz(2048,1152))]
+            let offLeft = Window.offScreenPoint leftSecondary
+            check (leftSecondary |> List.forall(fun r -> offLeft.x>r.right && offLeft.y>r.bottom))
+                  "Off-screen point overlapped a display with a left secondary monitor"
+            followerWindow.hideOffScreen(None)
+            check (Mon.fromHwnd(snapFollower.Handle).IsNone) "hideOffScreen left a maximized follower on a display"
+            check (OffScreenHiding.isHidden snapFollower.Handle followerWindow.bounds.location)
+                  "hideOffScreen did not mark the hidden window for discovery"
+            FollowerPlacement.queue.submit(snapQueueOwner,snapFollower.Handle,
+                FollowerPlacement.alignBelowRequest snapFollower.Handle sourceWindow.bounds sourceWindow.placement snapSource.Handle)
+            pumpUntil "Restoring an off-screen maximized follower did not finish" (fun () -> FollowerPlacement.queue.isIdle(snapQueueOwner))
+            check (Mon.fromHwnd(snapFollower.Handle).IsSome && followerWindow.isMaximized)
+                  "AlignWindow left an off-screen maximized follower off screen"
             // Combined Peek uses one preview owner per tab, below a common taskbar root.
             use sourcePreview = new Form(ShowInTaskbar=false)
             use followerPreview = new Form(ShowInTaskbar=false)
@@ -269,13 +561,19 @@ let main() =
             followerPreviewWindow.setOwner(snapOwnerWindow)
             sourceWindow.setOwner(sourcePreviewWindow)
             followerWindow.setOwner(followerPreviewWindow)
+            let mutable resizedWithoutOccluding = false
+            use resizeSubscription = snapFollower.Resize.Subscribe(fun _ ->
+                resizedWithoutOccluding <- followerWindow.hasStyleEx WindowsExtendedStyles.WS_EX_TRANSPARENT)
             for command in [ShowWindowCommands.SW_SHOWNOACTIVATE;ShowWindowCommands.SW_SHOWMAXIMIZED;ShowWindowCommands.SW_SHOWNOACTIVATE] do
                 sourceWindow.showWindow(command)
                 sourceWindow.setForeground(false)
                 let focused = WinUserApi.GetForegroundWindow()
+                resizedWithoutOccluding <- false
                 FollowerPlacement.queue.submit(snapQueueOwner,snapFollower.Handle,
                     FollowerPlacement.alignBelowRequest snapFollower.Handle sourceWindow.bounds sourceWindow.placement snapSource.Handle)
                 pumpUntil "Separate preview-owner placement did not finish" (fun () -> FollowerPlacement.queue.isIdle(snapQueueOwner))
+                check resizedWithoutOccluding "The resizing follower could occlude the foreground browser"
+                check (not(followerWindow.hasStyleEx WindowsExtendedStyles.WS_EX_TRANSPARENT)) "Placement left the follower transparent"
                 check (sourceWindow.zorder<followerWindow.zorder) "A follower with its own Peek owner covered the originating tab"
                 check (WinUserApi.GetForegroundWindow()=focused && WinUserApi.GetActiveWindow()=snapSource.Handle)
                       "A follower with its own Peek owner changed activation"
@@ -323,7 +621,12 @@ let main() =
         // ownership, and compatible membership can resume combining without losing tabs.
         use permissionFirst = new Form(ShowInTaskbar=false)
         use permissionSecond = new Form(ShowInTaskbar=false)
-        let permissionHandles = [permissionFirst.Handle;permissionSecond.Handle]
+        let first,second = permissionFirst.Handle,permissionSecond.Handle
+        let permissionHandles = [first;second]
+        let exStyle hwnd = WinUserApi.GetWindowLong(hwnd,WindowLongFieldOffset.GWL_EXSTYLE).ToInt64()
+        let appBit = int64 WindowsExtendedStyles.WS_EX_APPWINDOW
+        let hasBit hwnd = exStyle hwnd &&& appBit<>0L
+        WinUserApi.SetWindowLong(first,WindowLongFieldOffset.GWL_EXSTYLE,IntPtr(exStyle first ||| appBit)) |> ignore
         let permissionStyles = permissionHandles |> List.map(fun hwnd -> WinUserApi.GetWindowLong(hwnd,WindowLongFieldOffset.GWL_EXSTYLE))
         let permissionProbe = desktopApi.createGroup(false) :?> GroupInfo
         let mutable compatible = true
@@ -340,6 +643,59 @@ let main() =
                 permissionHandles |> List.forall TaskbarProxies.ownsWindow)
             let stateOf (group:GroupInfo) = TaskbarCombineStates.tryGet (group :> IGroup).hwnd
             check (stateOf permissionProbe=Some Combined) "A combined group did not report itself combined"
+            let combinedBadges() =
+                let badgeId = Win32Helper.GetWindowAppId(owner (owner first))
+                not(String.IsNullOrEmpty badgeId) &&
+                permissionHandles |> List.forall(fun hwnd -> Win32Helper.GetWindowAppId(hwnd)=badgeId)
+            pumpUntil "Combining the group did not automatically register badges" combinedBadges
+            pumpUntil "Badge registration did not release the borrowed APPWINDOW style" (fun () -> not(hasBit second))
+            pumpUntil "A duplicate native thumbnail remained before Explorer requested previews" (fun () -> not(hasBit first))
+            check (combinedBadges()) "Settling registration detached a native overlay source from its group"
+            let preview = owner first
+            let refresh released foreground active =
+                TaskbarPreview.shouldRefreshActive released first foreground preview active
+            check (refresh false first preview && not(refresh false second preview) &&
+                   not(refresh true first preview) && not(refresh false first (owner second)))
+                  "Snap cleanup must mark only the still-active foreground preview"
+            let badgeId = Win32Helper.GetWindowAppId first
+            for arrow in [Keys.Left;Keys.Right;Keys.Up;Keys.Down] do
+                check (SnapShortcut.matches (int arrow) true false false) "A native Snap shortcut was skipped"
+            for key,win,ctrl,alt in [Keys.LWin,true,false,false;Keys.E,true,false,false;Keys.D,true,false,false
+                                     Keys.Left,true,true,false;Keys.Up,false,false,false;Keys.Right,true,false,true] do
+                check (not(SnapShortcut.matches (int key) win ctrl alt)) "An unrelated key prepared a Snap window"
+            // Cover both a native APPWINDOW and an app that borrowed the flag for registration.
+            for target,other in [first,second;second,first] do
+                onGroup permissionProbe (fun _ ->
+                    use snap = new TaskbarSnap(TaskbarProxies.ownsWindow,ignore)
+                    snap.prepare(target,other,false)
+                    snap.prepare(target,target,true)
+                    check (not(hasBit target)) "A stale request or visible flyout changed the taskbar"
+                    snap.prepare(target,target,false)
+                    check (hasBit target && not(hasBit other)) "Win+Arrow did not prepare just the requested window"
+                    check (snap.settle target && hasBit target) "Badge registration interrupted Snap"
+                    snap.previewOpened()
+                    check (not(hasBit target)) "A preview kept the temporary native button"
+                    snap.prepare(target,target,false))
+                pumpUntil "Snap left a duplicate native thumbnail or lost the overlay registration" (fun () ->
+                    not(hasBit target) && Win32Helper.GetWindowAppId(target)=badgeId && combinedBadges())
+            // An app's own count remains part of its title and does not take over the tab icon.
+            let title = "[3 unread] A"
+            permissionFirst.Text <- title
+            pumpUntil "The app's unread title did not reach the tab" (fun () ->
+                onGroup permissionProbe (fun group -> (group.ts.tabInfo(Tab first)).text=title))
+            check (combinedBadges()) "A title change detached a native badge source"
+            permissionFirst.Text <- "A"
+            // The shell flashes the button and owns its notification overlay.
+            onGroup permissionProbe (fun group ->
+                let hwnd = permissionHandles.[1]
+                let button = owner (owner hwnd)
+                let icon() = Win32Helper.GetWindowIcon(button,IconTypeCodes.ICON_BIG)
+                let before = icon()
+                check (before<>IntPtr.Zero) "The combined taskbar icon is missing"
+                group.flashTab(Tab(hwnd),true)
+                check (icon()=before) "Flashing replaced the combined taskbar icon"
+                group.flashTab(Tab(hwnd),false)
+                check (icon()=before) "Stopping a flash replaced the combined taskbar icon")
             let cloakTarget = onGroup permissionProbe (fun group -> group.topWindow)
             let mutable cloak = 1
             check (DwmApi.DwmSetWindowAttribute(cloakTarget,13,&cloak,4)=0) "Could not cloak input-isolation fixture"
@@ -351,7 +707,12 @@ let main() =
                 DwmApi.DwmSetWindowAttribute(cloakTarget,13,&cloak,4) |> ignore
             onGroup permissionProbe (fun group -> group.main(cloakTarget,WinEvent.EVENT_OBJECT_UNCLOAKED))
             pumpUntil "An uncloaked application did not restore its tab strip" (fun () -> onGroup permissionProbe (fun group -> group.ts.visible))
+            Win32Helper.SetWindowAppId(first,"WindowTabs.Tests.Changed")
             onGroup permissionProbe (fun _ -> compatible <- false;permissionPlugin.onZorderChanged())
+            check (hasBit first && isNull(Win32Helper.GetWindowAppId second))
+                  "Separating buttons did not restore the app style and clear the borrowed AppID"
+            check (Win32Helper.GetWindowAppId(first)="WindowTabs.Tests.Changed") "Separating buttons erased a replacement AppID"
+            Win32Helper.ClearWindowAppId first
             check (permissionHandles |> List.forall(fun hwnd -> owner hwnd=IntPtr.Zero)) "Incompatible input queues retained taskbar proxy owners"
             check (nativeOrder permissionProbe=permissionHandles) "Taskbar input isolation changed tab membership"
             // #84: the tab menu and the diagnostics report say why the windows keep their buttons.
@@ -362,10 +723,29 @@ let main() =
                   "Repeated incompatible-group notifications kept adding already-visible taskbar buttons"
             onGroup permissionProbe (fun _ -> compatible <- true;permissionPlugin.onZorderChanged())
             check (permissionHandles |> List.forall TaskbarProxies.ownsWindow) "Compatible input queues did not resume taskbar combining"
+            pumpUntil "Recombining the group did not resume badges" combinedBadges
+            // Unowned extra handles must not prevent owned members from keeping their badge group.
+            use third = new Form(ShowInTaskbar=false)
+            onGroup permissionProbe (fun _ ->
+                let field = typeof<SuperBarPlugin>.GetField("taskbarButton",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic)
+                let button = field.GetValue(permissionPlugin) :?> TaskBarButton
+                button.startBadges(set [first;second;third.Handle]))
+            check (combinedBadges()) "An unowned extra member cleared badges for owned members"
+            onGroup permissionProbe (fun group -> group.alwaysOnTop <- true)
+            check (permissionHandles |> List.forall(fun hwnd -> GroupTopmost.marked hwnd && (OS().windowFromHwnd hwnd).isTopMost))
+                  "Pinning a combined group missed a member"
+            let leaving = permissionFirst.Handle
+            onGroup permissionProbe (fun group ->
+                // A final native restack while detaching the taskbar owner can raise the window.
+                group.removed.Add(fun hwnd -> (OS().windowFromHwnd hwnd).makeTopMost())
+                group.removeDraggedWindow leaving)
+            check (not(GroupTopmost.marked leaving || (OS().windowFromHwnd leaving).isTopMost))
+                  "Dragging a window out left it pinned after its taskbar owner was released"
         finally
             (permissionProbe :> IGroup).destroy()
             pumpUntil "Permission probe did not exit" (fun () -> permissionProbe.isExited)
         check ((TaskbarCombineStates.tryGet (permissionProbe :> IGroup).hwnd).IsNone) "An exited group kept its taskbar state"
+        check (permissionHandles |> List.forall(fun hwnd -> isNull(Win32Helper.GetWindowAppId hwnd))) "A separated window kept a badge AppID"
         check (permissionHandles |> List.forall(fun hwnd -> WinUserApi.GetWindow(hwnd,GetWindowConstants.GW_OWNER)=IntPtr.Zero)) "Taskbar isolation probe left an owner after shutdown"
         check (permissionHandles |> List.map(fun hwnd -> WinUserApi.GetWindowLong(hwnd,WindowLongFieldOffset.GWL_EXSTYLE)) = permissionStyles)
               "Taskbar exit registration changed the application's original window styles"
@@ -422,6 +802,196 @@ let main() =
                 (fixture :> IGroup).destroy()
                 pumpUntil "Isolated fixture did not exit" (fun () -> fixture.isExited)
 
+        do
+            use fixedForm = new Form(FormBorderStyle=FormBorderStyle.FixedSingle,MaximizeBox=false)
+            use other = new Form()
+            fixedForm.Show()
+            other.Show()
+            let a,b = fixedForm.Handle,other.Handle
+            let fixture = desktopApi.createGroup(false) :?> GroupInfo
+            try
+                for h in [a;b] do (fixture :> IGroup).addWindow(h,false)
+                for selected,background in [a,b;b,a;a,b] do
+                    onGroup fixture (fun group -> group.tabActivate(Tab(selected),true))
+                    pumpUntil "Switching did not park only the background tab" (fun () ->
+                        IndependentWindowParking.parked background && Mon.fromHwnd(background).IsNone &&
+                        not (IndependentWindowParking.parked selected) && Mon.fromHwnd(selected).IsSome)
+                onGroup fixture (fun group -> group.tabActivate(Tab(b),true))
+                other.WindowState <- FormWindowState.Maximized
+                pumpUntil "The maximized tab did not park its fixed-size neighbour" (fun () -> IndependentWindowParking.parked a && other.WindowState=FormWindowState.Maximized)
+                onGroup fixture (fun group -> group.tabActivate(Tab(a),true))
+                pumpUntil "The fixed-size tab returned outside the work area" (fun () ->
+                    not (IndependentWindowParking.parked a) && Screen.FromHandle(a).WorkingArea.Contains(fixedForm.Bounds))
+                let stripAbove = onGroup fixture (fun group -> group.tabAppearance.tabHeight - group.tabAppearance.tabHeightOffset)
+                let front = OS().windowFromHwnd b
+                let follower = OS().windowFromHwnd a
+                pumpUntil "The maximized background remained visible" (fun () -> IndependentWindowParking.parked b && Mon.fromHwnd(b).IsNone)
+                check (IndependentWindowParking.returnPoint stripAbove front follower=Some follower.bounds.location)
+                      "An off-screen maximized tab changed its neighbour's return point"
+                onGroup fixture (fun group -> group.tabActivate(Tab(b),true))
+                pumpUntil "The maximized tab did not return to its monitor" (fun () -> Mon.fromHwnd(b).IsSome && front.isMaximized && not (IndependentWindowParking.parked b))
+                onGroup fixture (fun group -> group.tabActivate(Tab(a),true))
+                pumpUntil "The maximized tab was not parked again" (fun () -> IndependentWindowParking.parked b)
+                onGroup fixture (fun group -> group.removeWindow b)
+                pumpUntil "Detached window stayed parked" (fun () -> Mon.fromHwnd(b).IsSome && not (IndependentWindowParking.parked b))
+            finally
+                (fixture :> IGroup).destroy()
+                pumpUntil "Independent fixture did not exit" (fun () -> fixture.isExited)
+
+        do
+            use terminal = new Form(Opacity=0.6)
+            use browser = new Form(Opacity=0.6)
+            terminal.Show()
+            browser.Show()
+            let a,b = terminal.Handle,browser.Handle
+            let fixture = desktopApi.createGroup(false) :?> GroupInfo
+            try
+                for hwnd in [a;b] do (fixture :> IGroup).addWindow(hwnd,false)
+                onGroup fixture (fun group -> group.tabActivate(Tab(a),true))
+                pumpUntil "The translucent window did not come to the front" (fun () ->
+                    onGroup fixture (fun group -> group.topWindow=a && group.isPlacementIdle))
+                onGroup fixture (fun group -> group.transparentMode <- true)
+                let switched front back = Mon.fromHwnd(front).IsSome && Mon.fromHwnd(back).IsNone && IndependentWindowParking.parked back
+                pumpUntil "The browser remained behind the translucent window" (fun () -> switched a b)
+                terminal.WindowState <- FormWindowState.Maximized
+                pumpUntil "The terminal did not maximize" (fun () -> onGroup fixture (fun group -> group.isMaximized.value))
+                let select hwnd = onGroup fixture (fun group -> group.tabActivate(Tab(hwnd),true))
+                select b
+                pumpUntil "Transparency alone lost the shared maximized state" (fun () -> switched b a && browser.WindowState=FormWindowState.Maximized)
+                let mutable overlap = None
+                let observe _ =
+                    if overlap.IsNone && Mon.fromHwnd(a).IsSome && Mon.fromHwnd(b).IsSome then
+                        overlap <- Some(terminal.Bounds,browser.Bounds,IndependentWindowParking.parked a,IndependentWindowParking.parked b)
+                let observers = [terminal.LocationChanged.Subscribe observe; browser.LocationChanged.Subscribe observe]
+                try
+                    for front,back in [a,b; b,a; a,b; b,a] do
+                        select front
+                        pumpUntil "The two maximized translucent tabs did not exchange places" (fun () ->
+                            switched front back && onGroup fixture (fun group -> group.topWindow=front && group.isPlacementIdle))
+                    check overlap.IsNone (sprintf "Both translucent tabs were on screen during the switch: %A" overlap)
+                finally
+                    observers |> List.iter(fun observer -> observer.Dispose())
+                browser.WindowState <- FormWindowState.Normal
+                browser.Size <- Drawing.Size(580,390)
+                pumpUntil "The shared frame did not follow the browser" (fun () ->
+                    onGroup fixture (fun group -> group.layoutFrame=(OS().windowFromHwnd b).visibleBounds))
+                select a
+                pumpUntilShowing "Transparency alone lost the restored shared size" (fun () ->
+                    sprintf "%A %A, bounds %A / %A, parked %b / %b" terminal.WindowState browser.WindowState terminal.Bounds browser.Bounds
+                        (IndependentWindowParking.parked a) (IndependentWindowParking.parked b)) (fun () ->
+                    switched a b && terminal.WindowState=FormWindowState.Normal && terminal.Size=browser.Size &&
+                    onGroup fixture (fun group -> group.topWindow=a && group.isPlacementIdle))
+                onGroup fixture (fun group ->
+                    group.keepWindowSizes <- true
+                    check (group.layoutFrame=(OS().windowFromHwnd a).visibleBounds)
+                          "Enabling independent mode did not use the front window frame")
+                let browserSize = browser.Size
+                terminal.WindowState <- FormWindowState.Maximized
+                pumpUntil "The independent terminal did not maximize" (fun () -> onGroup fixture (fun group -> group.isMaximized.value))
+                for front,back in [b,a; a,b] do
+                    onGroup fixture (fun group -> group.tabActivate(Tab(front),true))
+                    pumpUntil "Both choices did not preserve independent states" (fun () ->
+                        switched front back &&
+                        terminal.WindowState=FormWindowState.Maximized && browser.WindowState=FormWindowState.Normal && browser.Size=browserSize)
+                select b
+                pumpUntil "The restored tab did not appear" (fun () -> switched b a)
+                pumpUntil "Independent switching left the strip at the previous window frame" (fun () ->
+                    onGroup fixture (fun group -> group.bounds.value=Some((OS().windowFromHwnd b).visibleBounds)))
+                let work = Screen.FromHandle(b).WorkingArea
+                let location = Drawing.Point(work.Left + 90, work.Top + 160)
+                browser.Height <- work.Height
+                browser.Location <- location
+                pumpUntil "The strip did not follow the moved window" (fun () ->
+                    onGroup fixture (fun group -> group.layoutFrame=(OS().windowFromHwnd b).visibleBounds))
+                for _ in 1..2 do
+                    select a
+                    pumpUntil "The maximized tab did not return" (fun () -> switched a b)
+                    select b
+                    pumpUntil "Switching back pulled the restored tab up to the screen edge" (fun () ->
+                        switched b a && browser.Location=location)
+                browser.Size <- browserSize
+                select a
+                pumpUntil "The maximized tab did not park its neighbour" (fun () -> switched a b)
+                onGroup fixture (fun group -> group.transparentMode <- false)
+                check (switched a b && onGroup fixture (fun group -> group.keepWindowSizes && not group.transparentMode))
+                      "Clearing always-hide exposed an independent window or changed the size switch"
+                select b
+                pumpUntil "Size alone changed one of the window states" (fun () ->
+                    onGroup fixture (fun group -> group.topWindow=b) &&
+                    browser.Size=browserSize && browser.WindowState=FormWindowState.Normal && terminal.WindowState=FormWindowState.Maximized && switched b a)
+                select a
+                pumpUntil "The maximized terminal did not return" (fun () -> onGroup fixture (fun group -> group.topWindow=a && group.isMaximized.value))
+                terminal.WindowState <- FormWindowState.Normal
+                pumpUntil "The terminal did not restore" (fun () -> onGroup fixture (fun group -> not group.isMaximized.value))
+                onGroup fixture (fun group -> group.keepWindowSizes <- false)
+                pumpUntil "Turning off independent mode left the browser parked" (fun () ->
+                    Mon.fromHwnd(b).IsSome && not (IndependentWindowParking.parked b) &&
+                    (OS().windowFromHwnd b).visibleBounds=(OS().windowFromHwnd a).visibleBounds)
+                onGroup fixture (fun group -> group.keepWindowSizes <- true)
+                pumpUntil "Independent frames should park the other window without checking always-hide" (fun () ->
+                    switched a b && onGroup fixture (fun group -> not group.transparentMode && not group.tabLayout.transparentMode))
+                onGroup fixture (fun group -> group.keepWindowSizes <- false)
+                pumpUntil "Returning to a shared frame left the other window off-screen" (fun () ->
+                    Mon.fromHwnd(b).IsSome && not (IndependentWindowParking.parked b) &&
+                    onGroup fixture (fun group -> not group.transparentMode && group.isPlacementIdle))
+                onGroup fixture (fun group ->
+                    group.transparentMode <- true
+                    group.keepWindowSizes <- true
+                    group.keepWindowSizes <- false
+                    check group.transparentMode "Turning off independent sizing cleared always-hide")
+                pumpUntil "Always-hide did not survive returning to a shared frame" (fun () -> switched a b)
+                onGroup fixture (fun group ->
+                    group.keepWindowSizes <- true
+                    group.transparentMode <- false
+                    let saved = group.tabLayout
+                    group.keepWindowSizes <- false
+                    group.applyTabLayout saved
+                    check (group.keepWindowSizes && not group.transparentMode) "Restoring independent frames checked always-hide")
+            finally
+                (fixture :> IGroup).destroy()
+                pumpUntil "Translucent window fixture did not exit" (fun () -> fixture.isExited)
+
+        do
+            use first = new Form()
+            use second = new Form()
+            use third = new Form()
+            let forms = [first;second;third]
+            let fixture = desktopApi.createGroup(false) :?> GroupInfo
+            try
+                for form in forms do form.Show()
+                onGroup fixture (fun group -> group.keepWindowSizes <- true)
+                for form in forms do (fixture :> IGroup).addWindow(form.Handle,false)
+                let select (form:Form) =
+                    onGroup fixture (fun group -> group.tabActivate(Tab(form.Handle),true))
+                    pumpUntil "The independent window did not return" (fun () ->
+                        Mon.fromHwnd(form.Handle).IsSome && onGroup fixture (fun group -> group.topWindow=form.Handle))
+                let area = Screen.FromHandle(first.Handle).WorkingArea
+                let frames = forms |> List.mapi(fun i form ->
+                    select form
+                    let frame = Drawing.Rectangle(area.Left+40+i*90,area.Top+70+i*60,320+i*35,240+i*20)
+                    form.Bounds <- frame
+                    pumpUntil "The strip did not follow its moved window" (fun () ->
+                        onGroup fixture (fun group -> group.layoutFrame=(OS().windowFromHwnd form.Handle).visibleBounds))
+                    form,frame)
+                for form,frame in frames @ List.rev frames do
+                    select form
+                    check (form.Bounds=frame) "Switching independent tabs replaced the window's own size or position"
+                let carried = third.Handle
+                let afterDrop = onGroup fixture (fun group ->
+                    TitleBarJoin.settle group [carried] carried 0
+                    group.topWindow,group.layoutFrame)
+                check (afterDrop=(carried,(OS().windowFromHwnd carried).visibleBounds))
+                      "A title-bar drop selected the carried window but left its tabs at the previous window's frame"
+                select first
+                first.Left <- first.Left + 35
+                onGroup fixture (fun group -> group.onExitMoveSize())
+                for form,frame in frames.Tail do
+                    select form
+                    check (form.Bounds=frame) "Dragging an independent tab moved another window"
+            finally
+                (fixture :> IGroup).destroy()
+                pumpUntil "Independent position fixture did not exit" (fun () -> fixture.isExited)
+
         // Maximized, the group's frame is the work area itself, where the window shows: a pixel up
         // and left, the tab shown faded out off its place and a split from it left a pixel of
         // desktop along its right and bottom.
@@ -463,8 +1033,44 @@ let main() =
                 pumpUntil "The attention fixture did not show its first tab" (fun () -> onGroup fixture (fun group -> group.topWindow=first.Handle))
                 let colour() = onGroup fixture (fun group -> group.ts.attentionColor(Tab(second.Handle)))
                 let attention = onGroup fixture (fun group -> group.tabAppearance.tabFlashBgColor)
-                onGroup fixture (fun group -> group.shellEvents(second.Handle,ShellEvent.HSHELL_FLASH))
-                pumpUntil "A flashing window's tab did not take the attention colour" (fun () -> colour()=Some attention)
+                let mutable changes = []
+                onGroup fixture (fun group ->
+                    let watch = group.flash.Subscribe(fun (Tab hwnd,active) ->
+                        if hwnd=second.Handle then changes <- active::changes)
+                    let redraw() = group.shellEvents(second.Handle,ShellEvent.HSHELL_REDRAW)
+                    redraw()
+                    redraw()
+                    group.shellEvents(second.Handle,ShellEvent.HSHELL_FLASH)
+                    redraw()
+                    redraw()
+                    group.invokeAsync(fun () -> watch.Dispose()))
+                let observed = onGroup fixture (fun _ -> List.rev changes)
+                check (observed=[false;true;false]) (sprintf "Redraw batching lost shell event order: %A" observed)
+                onGroup fixture (fun group ->
+                    group.flashTab(Tab second.Handle,true)
+                    group.quietTemplateStart second.Handle
+                    group.shellEvents(second.Handle,ShellEvent.HSHELL_FLASH)
+                    group.shellEvents(first.Handle,ShellEvent.HSHELL_FLASH))
+                pumpUntil "A template launch muted another tab's attention" (fun () ->
+                    onGroup fixture (fun group -> group.ts.attentionColor(Tab first.Handle)=Some attention))
+                check (colour()=None) "A template tab flashed during startup"
+                onGroup fixture (fun group ->
+                    group.flashTab(Tab first.Handle,false)
+                    group.shellEvents(second.Handle,ShellEvent.HSHELL_FLASH)
+                    group.finishTemplateLaunch()
+                    group.shellEvents(second.Handle,ShellEvent.HSHELL_FLASH)
+                    group.shellEvents(first.Handle,ShellEvent.HSHELL_FLASH))
+                pumpUntil "Post-launch shell events did not drain" (fun () ->
+                    onGroup fixture (fun group -> group.ts.attentionColor(Tab first.Handle)=Some attention))
+                check (colour()=None) "A queued startup flash coloured the tab after launch"
+                OS().windowFromHwnd(second.Handle).setForeground(false)
+                onGroup fixture (fun group -> group.main(second.Handle,WinEvent.EVENT_SYSTEM_FOREGROUND))
+                OS().windowFromHwnd(first.Handle).setForeground(false)
+                onGroup fixture (fun group -> group.main(first.Handle,WinEvent.EVENT_SYSTEM_FOREGROUND))
+                onGroup fixture (fun group ->
+                    group.flashTab(Tab first.Handle,false)
+                    group.shellEvents(second.Handle,ShellEvent.HSHELL_FLASH))
+                pumpUntil "A template tab stayed muted after startup" (fun () -> colour()=Some attention)
                 OS().windowFromHwnd(second.Handle).setForeground(false)
                 onGroup fixture (fun group -> group.main(second.Handle,WinEvent.EVENT_SYSTEM_FOREGROUND))
                 pumpUntil "A tab brought to the front kept asking for attention" (fun () -> colour()=None)
@@ -588,6 +1194,14 @@ let main() =
                 pumpUntil "Owner handoff fixtures did not settle" (fun () ->
                     nativeOrder oldGroup=[a;b;c] && nativeOrder newGroup=[d;e] && (handles |> List.forall TaskbarProxies.ownsWindow))
                 let oldOwner = owner a
+                // Native ownership can be absent while the replacement prepares its previews.
+                // The runtime group claim must still keep a stale source refresh out.
+                FollowerPlacement.queue.claim(obj(),a)
+                WinUserApi.SetWindowLong(a,WindowLongFieldOffset.GWL_HWNDPARENT,IntPtr.Zero) |> ignore
+                forms.Head.Text <- "Claimed by the replacement group"
+                pumpUntil "The old group did not refresh the claimed window" (fun () ->
+                    onGroup oldGroup (fun group -> group.ts.tabInfo(Tab a).text.Contains("Claimed by the replacement group")))
+                check (owner a=IntPtr.Zero) "A stale group adopted a window claimed by its replacement while it had no native owner"
                 (newGroup :> IGroup).addWindow(a,false)
                 pumpUntil "Replacement group did not adopt the window" (fun () ->
                     nativeOrder newGroup=[d;e;a] && owner a<>oldOwner && TaskbarProxies.ownsWindow a)
@@ -637,10 +1251,15 @@ let main() =
                     oldGroup.isExited && nativeOrder newGroup=[d;e;a;b;c] && WinUserApi.IsWindow c)
                 // A window gone before it could attach is reported so, on the group's thread: a
                 // rebuilt group waits for every transfer to be settled before it restores its split.
+                let gone =
+                    use closed = new Form()
+                    closed.Handle
                 let outcome = ref None
-                newGroup.addAfterDetaching(oldGroup,IntPtr 0x5555,afterAdd=(fun added -> outcome.Value <- Some added))
-                pumpUntil "A transfer of a window that is gone was never reported" (fun () -> outcome.Value.IsSome)
-                check (outcome.Value=Some false && nativeOrder newGroup=[d;e;a;b;c] && not((newGroup :> IGroup).windows.contains((=) (IntPtr 0x5555))))
+                newGroup.addAfterDetaching(oldGroup,gone,afterAdd=(fun added -> outcome.Value <- Some added))
+                // The group reports the result on its STA and posts membership cleanup to the desktop.
+                pumpUntil "A transfer of a window that is gone did not settle" (fun () ->
+                    outcome.Value.IsSome && not newGroup.hasPendingAdds)
+                check (outcome.Value=Some false && nativeOrder newGroup=[d;e;a;b;c] && publicOrder newGroup=[d;e;a;b;c])
                       "A transfer of a window that is gone was reported as added or kept as a member"
             finally
                 releaseSource.Set() |> ignore
@@ -685,9 +1304,85 @@ let main() =
         let handles = forms |> List.map (fun form -> form.Handle)
         let a,b,c = handles.[0],handles.[1],handles.[2]
         try
+            forms.[0].Show()
+            let original = forms.[0].Bounds
+            let mutable sawToolStyle = false
+            use standalone =
+                { new Form(StartPosition=FormStartPosition.Manual,Bounds=original) with
+                    override this.WndProc(message) =
+                        // SetWindowLong sends WM_STYLECHANGED directly, bypassing WinForms.UpdateStyles.
+                        if message.Msg=0x7D && int message.WParam = -20 &&
+                           WinUserApi.GetWindowLong(this.Handle,WindowLongFieldOffset.GWL_EXSTYLE).ToInt64() &&& int64 WindowsExtendedStyles.WS_EX_TOOLWINDOW<>0L then
+                            sawToolStyle <- true
+                        base.WndProc(&message) }
+            standalone.Show()
+            let style() = WinUserApi.GetWindowLong(standalone.Handle,WindowLongFieldOffset.GWL_EXSTYLE)
+            let before = style(),standalone.Bounds,WinUserApi.GetForegroundWindow()
+            TaskbarRegistration.refresh standalone.Handle
+            check sawToolStyle "A standalone window did not refresh its shell style"
+            let after = style(),standalone.Bounds,WinUserApi.GetForegroundWindow()
+            check (standalone.Visible && after=before)
+                  (sprintf "Shell refresh changed the window: %A -> %A, visible=%b" before after standalone.Visible)
+            standalone.Owner <- forms.[0]
+            sawToolStyle <- false
+            TaskbarRegistration.refresh standalone.Handle
+            check (not sawToolStyle) "Shell registration repair touched an owned window"
+            standalone.Close()
+            for hwnd in [a;b] do BatchDragWindows.hide hwnd
+            check (not(WinUserApi.IsWindowVisible a)) "A dragged window was left visible"
+            for hwnd in [a;b] do WindowGroupToken.recoverAfterRestart (OS().windowFromHwnd hwnd)
+            check (WinUserApi.IsWindowVisible a && forms.[0].Bounds=original && not(WinUserApi.IsWindowVisible b))
+                  "Drag recovery moved a window or showed one that was already hidden"
+            forms.[0].Hide()
             let restored = Collections.Generic.List<IntPtr>()
             onGroup source (fun _ -> (TaskbarRestorePlugin(restored.Add) :> IPlugin).init())
-            for hwnd in handles do (source :> IGroup).addWindow(hwnd,false)
+            api.setValue("singleTabMode",box "Full")
+            pumpUntil "The first tab would flash before hiding" (fun () -> onGroup source (fun group -> group.ts.isShrunk && group.ts.hideCollapsedBar))
+            (source :> IGroup).addWindow(a,false)
+            pumpUntil "The single window did not join" (fun () -> nativeOrder source=[a])
+            check (onGroup source (fun group -> group.ts.isShrunk && group.ts.hideCollapsedBar)) "A single window kept its tab"
+            let titleHover value = onGroup source (fun group -> group.bb.write("titleBarHover",value))
+            let hidden() = onGroup source (fun group -> group.ts.isShrunk)
+            titleHover true
+            check (hidden()) "Title hover revealed a fully hidden single tab"
+            titleHover false
+            api.setValue("singleTabMode",box "Strip")
+            pumpUntil "Single-tab strip did not override Never" (fun () -> onGroup source (fun group -> group.ts.isShrunk && not group.ts.hideCollapsedBar))
+            titleHover true
+            check (hidden()) "Title hover opened a thin strip"
+            titleHover false
+            api.setValue("singleTabMode",box "Follow")
+            pumpUntil "Follow ignored Never" (fun () -> not (hidden()))
+            api.setValue("autoHideStyle",box "Full")
+            api.setValue("autoHideMode",box "Always")
+            pumpUntil "The single tab did not follow full auto-hide" (fun () -> onGroup source (fun group -> group.ts.isShrunk && group.ts.hideCollapsedBar))
+            titleHover true
+            check (hidden()) "Title hover revealed a single tab following full auto-hide"
+            titleHover false
+            api.setValue("autoHideMode",box "Never")
+            api.setValue("autoHideStyle",box "Strip")
+            api.setValue("singleTabMode",box "Full")
+            pumpUntil "Single tab did not hide again" hidden
+            api.setValue("titleBarDrop",box "Off")
+            onGroup source (fun group -> group.onEnterMoveSize())
+            check (onGroup source (fun group -> not group.ts.isShrunk)) "Moving a lone window did not reveal its tab with title-bar grouping off"
+            let released = Diagnostics.Stopwatch.StartNew()
+            onGroup source (fun group -> group.onExitMoveSize())
+            pumpUntil "The tab stayed open after moving a lone window" (fun () -> onGroup source (fun group -> group.ts.isShrunk))
+            check (released.ElapsedMilliseconds>=450L) "The tab hid before the pointer could reach it after a move"
+            let dropTarget = onGroup source (fun group -> dragTargetFor group.ts.hwnd)
+            dropTarget.dragBegin()
+            pumpUntil "A tab drag did not reveal the hidden drop target" (fun () -> onGroup source (fun group -> not group.ts.isShrunk))
+            dropTarget.dragEnd()
+            pumpUntil "A cancelled drag left the single tab visible" (fun () -> onGroup source (fun group -> group.ts.isShrunk))
+            onGroup source (fun group -> group.bb.write("renamingTab",true))
+            check (onGroup source (fun group -> not group.ts.isShrunk)) "Renaming did not reveal a hidden single tab"
+            onGroup source (fun group -> group.bb.write("renamingTab",false))
+            pumpUntil "Finishing a rename left the single tab open" (fun () -> onGroup source (fun group -> group.ts.isShrunk))
+            (source :> IGroup).addWindow(b,false)
+            pumpUntil "A second window did not restore the tab bar" (fun () -> onGroup source (fun group -> not group.ts.isShrunk && not group.ts.hideCollapsedBar))
+            (source :> IGroup).addWindow(c,false)
+            api.setValue("singleTabMode",box "Follow")
             pumpUntil "Native group did not acquire three windows" (fun () -> nativeOrder source = handles)
             pumpUntil "Desktop registry did not acquire three windows" (fun () -> publicOrder source = handles)
             checkStripOwner source
@@ -697,6 +1392,17 @@ let main() =
             api.setValue("autoHideMode",box "Always")
             onGroup source (fun group -> group.foreground <- IntPtr.Zero)
             pumpUntil "Automatic hiding did not collapse the group" (fun () -> onGroup source (fun group -> group.ts.isShrunk))
+            api.setValue("autoHideStyle",box "Full")
+            pumpUntil "Fully hidden group kept the strip" (fun () -> onGroup source (fun group -> group.ts.hideCollapsedBar))
+            titleHover true
+            check (not (hidden())) "Title hover did not reveal the group"
+            titleHover false
+            pumpUntil "Leaving the title kept the group open" hidden
+            api.setValue("autoHideStyle",box "Strip")
+            pumpUntil "Switching back did not restore the thin strip" (fun () -> onGroup source (fun group -> not group.ts.hideCollapsedBar))
+            titleHover true
+            check (hidden()) "Title hover opened a multi-window thin strip"
+            titleHover false
             onGroup source (fun group -> group.foreground <- a)
             check (onGroup source (fun group -> group.ts.isShrunk)) "Entering the group opened auto-hidden tabs"
             onGroup source (fun group -> group.foreground <- b)
@@ -715,7 +1421,7 @@ let main() =
             pumpUntil "Regrouping did not restore its window" (fun () -> nativeOrder source=handles)
             check (onGroup source (fun group -> group.ts.isShrunk)) "A background z-order change opened auto-hidden tabs"
             api.setValue("autoHideMode",box "Never")
-            let localLayout = {dock=TabDockRight;columnWidth=264;normalAlignment=TabRight;insideAlignment=TabCenter;iconOnly=false;position=None}
+            let localLayout = {border=None;dock=TabDockRight;columnWidth=264;normalAlignment=TabRight;insideAlignment=TabCenter;transparentMode=false;keepWindowSizes=false;iconOnly=false;position=None}
             onGroup source (fun group -> group.applyTabLayout localLayout)
             api.setValue("tabPosition",box "Left")
             pumpUntil "Global position did not replace the group's menu choice" (fun () ->
@@ -742,6 +1448,17 @@ let main() =
             onGroup source (fun group -> group.ts.moveTab(Tab(c),0))
             pumpUntil "Tab reorder did not reach desktop registry" (fun () -> publicOrder source = [c;a;b])
             check (nativeOrder source = [c;a;b]) "Native tab order differs from registry"
+
+            (source :> IGroup).removeWindow b
+            pumpUntil "Pinned insertion fixture did not detach" (fun () -> publicOrder source=[c;a])
+            PinnedTabs.set b true
+            try
+                (source :> IGroup).addWindow(b,false)
+                pumpUntil "Pinned insertion did not synchronize the full strip order" (fun () ->
+                    nativeOrder source=[b;c;a] && publicOrder source=[b;c;a])
+            finally PinnedTabs.set b false
+            onGroup source (fun group -> group.ts.moveTab(Tab(b),2))
+            pumpUntil "Pinned insertion fixture did not restore order" (fun () -> publicOrder source=[c;a;b])
 
             // The detach completion is observed before attaching to the other STA.
             (source :> IGroup).removeWindow b
@@ -854,6 +1571,20 @@ let main() =
                 (fun () -> sprintf "top %A, foreground %A" (onGroup combined (fun group -> group.topWindow)) (WinUserApi.GetForegroundWindow()))
                 (fun () -> onGroup combined (fun group -> group.topWindow=a))
             checkStripOwner combined
+            let titleA,titleB = forms.[0].Text,forms.[1].Text
+            forms.[0].Text <- "Home - File Explorer"
+            forms.[1].Text <- "Home - File Explorer"
+            for target in [b;a;b;a] do
+                combined.activateFromSwitcher target
+                pumpUntil "Switcher activation did not raise the requested same-title window" (fun () ->
+                    onGroup combined (fun group -> group.topWindow=target))
+            // Finish the switcher's delayed foreground confirmation before testing unrelated placement.
+            let settled = Diagnostics.Stopwatch.StartNew()
+            while settled.ElapsedMilliseconds<200L do
+                Application.DoEvents()
+                Thread.Sleep(5)
+            forms.[0].Text <- titleA
+            forms.[1].Text <- titleB
             // From windows a user could have, on screen: these were made off screen, and Windows had
             // parked them a pixel inside the screen's corner, (1023,719) on a CI runner's small
             // screen, where maximizing the one in front did not hold.
@@ -866,6 +1597,25 @@ let main() =
                 (fun () ->
                     onGroup combined (fun group -> group.isPlacementIdle) &&
                     [a;b;d] |> List.forall (fun hwnd -> OS().windowFromHwnd(hwnd).bounds=start))
+            // A taskbar update while followers are aligning must not move a transiently raised
+            // follower's preview above the active tab's preview; settling restores stacking and previews.
+            do
+                let flags = Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic
+                let reconcileField = typeof<WindowGroup>.GetField("reconcilePlacementState", flags)
+                let finishMethod = typeof<WindowGroup>.GetMethod("finishPlacementReconciliation", flags)
+                let infoEvent = typeof<WindowGroup>.GetField("tabInfoChangedEvent", flags)
+                OS().windowFromHwnd(b).insertAfter(WindowHandleTypes.HWND_TOP)
+                try
+                    onGroup combined (fun group ->
+                        reconcileField.SetValue(group, true)
+                        (infoEvent.GetValue(group) :?> Event<IntPtr>).Trigger(b))
+                    check (OS().windowFromHwnd(owner a).zorder < OS().windowFromHwnd(owner b).zorder)
+                          "Updating the taskbar during follower placement moved a follower's preview above the active tab's preview"
+                finally
+                    onGroup combined (fun group -> finishMethod.Invoke(group, [||]) |> ignore)
+                check (keyboardSource.zorder < OS().windowFromHwnd(b).zorder &&
+                       OS().windowFromHwnd(owner a).zorder < OS().windowFromHwnd(owner b).zorder)
+                      "Settling follower placement did not restore the originating tab and its preview ahead of the follower"
             for attempt in 1..3 do
                 keyboardSource.showWindow(ShowWindowCommands.SW_SHOWMAXIMIZED)
                 let followerState() =
@@ -878,7 +1628,16 @@ let main() =
                 pumpUntilShowing "Combined followers did not maximize" followerState (fun () ->
                     onGroup combined (fun group -> group.isPlacementIdle) &&
                     [a;b;d] |> List.forall (fun hwnd -> OS().windowFromHwnd(hwnd).isMaximized))
-                check ([b;d] |> List.forall(fun hwnd -> keyboardSource.zorder<OS().windowFromHwnd(hwnd).zorder)) "Maximizing several owned followers covered the originating tab"
+                let stackingState() =
+                    let pa,pb,pd = owner a, owner b, owner d
+                    let strip = onGroup combined (fun g -> g.hwnd)
+                    [("a",a);("pa",pa);("b",b);("pb",pb);("d",d);("pd",pd);("strip",strip)]
+                    |> List.map(fun (name,h) -> sprintf "%s=%d" name (OS().windowFromHwnd(h).zorder))
+                    |> String.concat ", "
+                check ([b;d] |> List.forall(fun hwnd -> keyboardSource.zorder<OS().windowFromHwnd(hwnd).zorder))
+                      (sprintf "Maximizing several owned followers covered the originating tab (%s)" (stackingState()))
+                check ([b;d] |> List.forall(fun hwnd -> OS().windowFromHwnd(owner a).zorder<OS().windowFromHwnd(owner hwnd).zorder))
+                      (sprintf "Maximizing several owned followers left a follower's preview above the originating tab's preview (%s)" (stackingState()))
                 check (nativeOrder combined=tabsBeforeMove && onGroup combined (fun group -> group.topWindow=a)) "Returning from half-screen to maximized changed the active tab or tab positions"
                 check (WinUserApi.GetActiveWindow()=a) "Returning from half-screen to maximized activated a follower"
                 pumpUntil "Returning from half-screen to maximized left the strip hidden or behind its owner" (fun () ->
@@ -903,9 +1662,20 @@ let main() =
             onGroup combined (fun group -> group.minimizeAll())
             pumpUntil "A combined group did not minimize" (fun () -> before |> List.forall WinUserApi.IsIconic)
             pumpUntil "A minimized combined group lost its tab order" (fun () -> zorder() = before)
+            let groupCommand (command:int) =
+                onGroup combined (fun _ ->
+                    let host = owner(owner before.Head)
+                    check (TaskbarProxies.contains host) "Missing combined taskbar host"
+                    WinUserApi.SendMessage(host,WindowMessages.WM_SYSCOMMAND,IntPtr(command),IntPtr.Zero) |> ignore)
+            pumpUntil "Combined minimize did not finish" (fun () -> onGroup combined (fun group -> group.isPlacementIdle))
+            groupCommand SystemMenuCommandValues.SC_MINIMIZE
+            check (before |> List.forall WinUserApi.IsIconic) "A repeated taskbar minimize restored a grouped window"
             WinUserApi.ShowWindow(before.Head, ShowWindowCommands.SW_RESTORE) |> ignore
             pumpUntil "A combined group did not restore with its tab" (fun () -> before |> List.forall (WinUserApi.IsIconic >> not))
             pumpUntil (sprintf "Restoring a combined group changed its tab order: %A, was %A" (zorder()) before) (fun () -> zorder() = before)
+            pumpUntil "Combined restore did not finish" (fun () -> onGroup combined (fun group -> group.isPlacementIdle))
+            groupCommand SystemMenuCommandValues.SC_RESTORE
+            check (before |> List.forall (WinUserApi.IsIconic >> not)) "A repeated taskbar restore minimized a grouped window"
             // Windows lays an owned window out above the taskbar when minimized, as a small title bar.
             let minimizedBar = OS().windowFromHwnd d
             WinUserApi.ShowWindow(d, ShowWindowCommands.SW_SHOWMINNOACTIVE) |> ignore
@@ -927,9 +1697,15 @@ let main() =
                 let span = if drawn.IsEmpty then 0 else List.last drawn - List.head drawn + 1
                 check (side<64 || span>=side/2)
                       (sprintf "A minimized tab's thumbnail icon spans %d of %d pixels, not about %d" span stand.Width side)
-            WinUserApi.ShowWindow(d, ShowWindowCommands.SW_SHOWNOACTIVATE) |> ignore
+            pumpUntil "Combined minimize did not settle" (fun () -> onGroup combined (fun group -> group.isPlacementIdle))
             onGroup combined (fun group -> for hwnd in group.windows.items.list do group.removeWindow hwnd)
             pumpUntil "Taskbar proxies outlived their combined taskbar button" (fun () -> not(TaskbarProxies.contains proxy.Head))
+            for hwnd in [a;b;d] do
+                if (OS().windowFromHwnd hwnd).isMinimized then
+                    WinUserApi.ShowWindow(hwnd, ShowWindowCommands.SW_SHOWNOACTIVATE) |> ignore
+                    if (OS().windowFromHwnd hwnd).isMinimized then
+                        WinUserApi.ShowWindow(hwnd, ShowWindowCommands.SW_RESTORE) |> ignore
+            pumpUntil "Combined group left a window minimized" (fun () -> [a;b;d] |> List.forall(fun hwnd -> not (OS().windowFromHwnd hwnd).isMinimized))
             check ([a;b;d] |> List.forall WinUserApi.IsWindow) "Removing Peek proxies destroyed application windows"
             check ([a;b;d] |> List.forall(fun hwnd -> owner hwnd = IntPtr.Zero)) "Windows that left a combined group are still owned by its taskbar window"
 
@@ -952,7 +1728,7 @@ let main() =
             (remembered :> IGroup).addWindow(a,false)
             pumpUntil "Remembered group did not acquire its window" (fun () -> nativeOrder remembered=[a])
             // Icons only too, so a window leaving its group takes that choice to the next one.
-            let rememberedLayout = {dock=TabDockRight;columnWidth=308;normalAlignment=TabRight;insideAlignment=TabLeft;iconOnly=true;position=None}
+            let rememberedLayout = {border=None;dock=TabDockRight;columnWidth=308;normalAlignment=TabRight;insideAlignment=TabLeft;transparentMode=false;keepWindowSizes=false;iconOnly=true;position=None}
             onGroup remembered (fun group -> group.applyTabLayout rememberedLayout)
             check (WindowTabLayout.read a=Some rememberedLayout) "Menu layout was not saved immediately on its window"
             onGroup remembered (fun group -> group.removeWindow a)
@@ -1009,29 +1785,93 @@ let main() =
             // Save and restore the production workspace across group STAs, after defaults change.
             let left = desktopApi.createGroup(false) :?> GroupInfo
             let right = desktopApi.createGroup(false) :?> GroupInfo
-            let leftLayout = {dock=TabDockLeft;columnWidth=284;normalAlignment=TabRight;insideAlignment=TabCenter;iconOnly=true;position=None}
-            let rightLayout = {dock=TabDockRight;columnWidth=316;normalAlignment=TabLeft;insideAlignment=TabRight;iconOnly=false;position=None}
+            left.isTaskbarChosen <- true
+            let leftLayout = {border=None;dock=TabDockLeft;columnWidth=284;normalAlignment=TabRight;insideAlignment=TabCenter;transparentMode=false;keepWindowSizes=false;iconOnly=true;position=None}
+            let rightLayout = {border=Some {visibility=Some false;width=6;radius= -1;includeTabs=true;activeOnly=true;opacity=75;color=Some(PaletteColor 4)};dock=TabDockRight;columnWidth=316;normalAlignment=TabLeft;insideAlignment=TabRight;transparentMode=false;keepWindowSizes=false;iconOnly=false;position=None}
             for info,hwnd,layout in [left,a,leftLayout;right,b,rightLayout] do
                 onGroup info (fun group -> group.applyTabLayout layout)
                 (info :> IGroup).addWindow(hwnd,false)
             pumpUntil "Workspace groups did not acquire windows" (fun () -> nativeOrder left=[a] && nativeOrder right=[b])
-            workspaceWindows <- List2([a;b])
+            workspaceWindows <- List2([a;b;unrelated.Handle])
+            check (api.getValue "workspaceIncludeIndependent" :?> bool) "Workspace saves should include ungrouped windows by default"
+            api.setValue("workspaceIncludeIndependent",box false)
             let model = WorkspaceModel()
             model.init()
             model.create()
             model.create()
             pumpUntil "Workspace save did not collect group layouts" (fun () -> model.workspaces.length=1)
-            let saved = model.workspaces.head
-            check (saved.groups.list |> List.map(fun group -> group.cast<WorkspaceGroup>().tabLayout) |> Set.ofList = Set.ofList [Some leftLayout;Some rightLayout])
+            let groupsOnly = model.workspaces.head
+            let savedLayouts = groupsOnly.groups.list |> List.map(fun group -> group.cast<WorkspaceGroup>().tabLayout)
+            check (savedLayouts.Length=2 && List.contains (Some leftLayout) savedLayouts && List.contains (Some rightLayout) savedLayouts)
                   "Workspace snapshot lost different groups' layouts"
+            let reloaded = WorkspaceModel()
+            reloaded.init()
+            api.setValue("workspaceIncludeIndependent",box true)
+            model.create()
+            pumpUntil "The inclusive workspace was not saved" (fun () -> model.workspaces.length=2)
             api.setValue("tabPosition",box "Horizontal")
             api.setValue("tabColumnWidth",box 220)
             api.setValue("alignment",box "Left")
-            let reloaded = WorkspaceModel()
-            reloaded.init()
-            reloaded.selected <- reloaded.workspaces.head
+            reloaded.loadSettings()
+            let saved = List.last reloaded.workspaces.list
+            let independent = saved.groups.list |> List.filter(fun group -> (group :?> WorkspaceGroup).independent)
+            check (independent.Length=1) "The independent window was lost or a grouped window was saved twice"
+            let selectedGroup = reloaded.workspaces.head.groups.list |> List.map(fun group -> group :?> WorkspaceGroup) |> List.find(fun group -> group.tabLayout=Some leftLayout)
+            check (selectedGroup.taskbarChoice=Some false &&
+                   (reloaded.workspaces.head.groups.list |> List.exists(fun group -> (group :?> WorkspaceGroup).taskbarChoice.IsNone)))
+                  "Workspace save confused a group's explicit taskbar choice with the global default"
+            let untouchedBounds = OS().windowFromHwnd(b).bounds
+            let untouchedLayout = onGroup right (fun group -> group.tabLayout)
+            let workspaceBefore = reloaded.workspaces.head.serialize().ToString()
+            reloaded.selected <- selectedGroup
+            check reloaded.canRestore "A selected workspace group could not be restored"
+            workspaceWindows <- List2([b])
+            let absent = reloaded.restore().Value
+            check (absent.restored=0 && absent.pending.Length=1 && nativeOrder right=[b])
+                  "Restoring a closed group took a sibling window of the same application"
+            workspaceWindows <- List2([a;b;unrelated.Handle])
+            let single = reloaded.restore().Value
+            check (single.restored=1 && single.groups.Length=1 && single.pending.IsEmpty && single.failed.IsEmpty)
+                  (sprintf "Single-group restore included another group: %A" single)
+            check (obj.ReferenceEquals(fst single.groups.Head,selectedGroup) && single.workspace=selectedGroup.name)
+                  "Single-group restore did not identify the selected group"
+            let mutable verified = None
+            single.confirm(fun result -> verified <- Some result)
+            check verified.IsNone "A queued transfer was reported as a completed restoration"
+            pumpUntil "Single-group restore did not confirm its window" (fun () -> verified.IsSome)
+            check (verified.Value.restored=1 && nativeOrder (snd single.groups.Head :?> GroupInfo)=[a]) "Confirmed restore lacked its native tab"
+            let wrongGroup = {single with placed=single.placed |> List.map(fun (saved,hwnd,_) -> saved,hwnd,Some right)}
+            verified <- None
+            wrongGroup.confirm(fun result -> verified <- Some result)
+            pumpUntil "Failed membership check did not return" (fun () -> verified.IsSome)
+            check (verified.Value.restored=0 && verified.Value.windows.IsEmpty && verified.Value.failed.Length=1)
+                  "A window in another group was reported as successfully restored"
+            check ((snd single.groups.Head :?> GroupInfo).group.isManual) "Auto grouping could merge a manually restored group"
+            check ((snd single.groups.Head :?> GroupInfo).taskbarChoice=Some false) "Restore lost the group's taskbar choice"
+            check (nativeOrder right=[b] && OS().windowFromHwnd(b).bounds=untouchedBounds && onGroup right (fun group -> group.tabLayout)=untouchedLayout)
+                  "Restoring one saved group changed another live group's membership, placement or layout"
+            check (reloaded.workspaces.head.serialize().ToString()=workspaceBefore) "Restoring a single group changed the saved workspace"
+            let missing = WorkspaceWindow(name="Missing in selected group",title="Missing in selected group",processPath=OS().windowFromHwnd(b).pid.processPath,matchType=WorkspaceWindowTitleMatchType.ExactMatch)
+            selectedGroup.addWindow missing
+            let partial = reloaded.restore().Value
+            check (partial.pending.Length=1 && obj.ReferenceEquals(fst partial.pending.Head,selectedGroup))
+                  "A partial single-group restore included missing windows from another group"
+            // The UI confirms the transfer before offering a retry or another restore.
+            // Otherwise both the old and staged groups can still list a.
+            verified <- None
+            partial.confirm(fun result -> verified <- Some result)
+            pumpUntil "Partial restore did not confirm the matched window" (fun () -> verified.IsSome)
+            check (verified.Value.restored=1 && verified.Value.failed.IsEmpty && verified.Value.pending.Length=1)
+                  "Partial restore lost the matched window or its missing sibling"
+            let retried = reloaded.retry verified.Value
+            check (retried.restored=0 && retried.pending.Length=1 && retried.groups.Length=1 && nativeOrder right=[b])
+                  "Retrying a selected group restored another group"
+            selectedGroup.removeWindow missing
+            reloaded.selected <- selectedGroup.windows.head
+            check (not reloaded.canRestore && reloaded.restore().IsNone) "A saved window was treated as a restorable group"
+            reloaded.selected <- saved
             let result = reloaded.restore()
-            check (result |> Option.exists(fun result -> result.restored=2 && result.missing.IsEmpty)) (sprintf "Workspace restore result miscounted: %A" result)
+            check (result |> Option.exists(fun result -> result.restored=3 && result.missing.IsEmpty)) (sprintf "Workspace restore result miscounted: %A" result)
             // #82: the restore shortcut brings back the workspace last saved or restored, and the
             // newest one when that one is gone or renamed.
             check (reloaded.lastUsed |> Option.exists(fun ws -> ws.name=saved.name)) "A restored workspace was not the one the shortcut restores"
@@ -1044,9 +1884,17 @@ let main() =
                 match desktopApi.groups.list |> List.filter(fun group -> group.windows.contains((=)hwnd)) with
                 | [group] -> Some(group :?> GroupInfo)
                 | _ -> None
-            pumpUntil "Workspace restore did not transfer both windows" (fun () ->
-                restoredGroup a |> Option.exists(fun info -> info.hwnd<>left.hwnd) &&
-                restoredGroup b |> Option.exists(fun info -> info.hwnd<>right.hwnd))
+            // The single-group restore already moved a. Check the actual destinations
+            // of this restore, not the strip handles of groups that may have retired.
+            let expected = [a;b] |> List.map(fun hwnd ->
+                hwnd, result.Value.placed |> List.pick(fun (_,placed,target) -> if placed=hwnd then target else None))
+            pumpUntilShowing "Workspace restore did not transfer both windows"
+                (fun () -> expected |> List.map(fun (hwnd,target) ->
+                    hwnd,target.hwnd,restoredGroup hwnd |> Option.map(fun actual -> actual.hwnd)) |> sprintf "%A")
+                (fun () -> expected |> List.forall(fun (hwnd,target) ->
+                    restoredGroup hwnd |> Option.exists(fun actual -> obj.ReferenceEquals(actual,target))))
+            check ((restoredGroup unrelated.Handle).IsNone) "The independent window restored into a tab group"
+            unrelated.Hide()
             for hwnd,layout in [a,leftLayout;b,rightLayout] do
                 check (onGroup (restoredGroup hwnd).Value (fun group -> group.tabLayout)=layout)
                       "Workspace restore used new defaults instead of the saved tab layout"
@@ -1055,12 +1903,14 @@ let main() =
             // already went to, rather than starting another.
             use late = new Form(Text="Late window",ShowInTaskbar=false)
             let earlier = result.Value
+            let duplicate = reloaded.retry {earlier with pending=[fst earlier.groups.Head,missing]}
+            check (duplicate.restored=0 && duplicate.pending.Length=1) "A retry reused a window already placed by the full workspace restore"
             let savedGroup,target = earlier.groups |> List.find(fun (_,group) -> group.windows.contains((=)a))
             let lateSaved = WorkspaceWindow(name="late",title="Late window",processPath=OS().windowFromHwnd(a).pid.processPath,
                                             matchType=WorkspaceWindowTitleMatchType.ExactMatch)
             workspaceWindows <- List2([a;b;late.Handle])
             let again = reloaded.retry {earlier with pending=[savedGroup,lateSaved]}
-            check (again.restored=1 && again.missing.IsEmpty && (earlier.Then(again,[])).restored=3)
+            check (again.restored=1 && again.missing.IsEmpty && (earlier.Then(again,[])).restored=4)
                   (sprintf "Trying a workspace again miscounted: %A" again)
             pumpUntil "A window tried again did not join its saved group's restored group" (fun () ->
                 restoredGroup late.Handle |> Option.exists(fun info -> info.hwnd=target.hwnd))
@@ -1080,6 +1930,7 @@ let main() =
             let mutable preparations = 0
             let mutable exits = 0
             onGroup deferredExit (fun group ->
+                group.alwaysOnTop <- true
                 group.addExitPreparation(fun complete -> preparations <- preparations+1;exitContinuation <- Some complete)
                 group.addExitPreparation(fun complete -> preparations <- preparations+1;secondExitContinuation <- Some complete)
                 group.exited.Add(fun () -> exits <- exits+1))
@@ -1098,10 +1949,13 @@ let main() =
             exitContinuation.Value()
             pumpUntil "Second exit preparation did not start once" (fun () -> secondExitContinuation.IsSome && preparations=2)
             check (not deferredExit.isExited && WinUserApi.IsWindow retainedHwnd) "Repeated completion bypassed another pending exit preparation"
+            (OS().windowFromHwnd retainedMember).makeTopMost()
             secondExitContinuation.Value()
             secondExitContinuation.Value()
             pumpUntil "Prepared group did not finish exiting" (fun () -> deferredExit.isExited && exits=1 && not(WinUserApi.IsWindow retainedHwnd))
             check (exits=1 && not(WinUserApi.IsWindow retainedHwnd)) "Exit completion destroyed the group twice or retained native windows"
+            check (not(GroupTopmost.marked retainedMember || (OS().windowFromHwnd retainedMember).isTopMost))
+                  "A window raised during deferred group teardown stayed pinned after exit"
             let mutable captured : GroupTabLayout option option = None
             let mutable captures = 0
             (closing :> IGroup).destroy()
@@ -1114,14 +1968,35 @@ let main() =
             // changed order is sent again once settled.
             do
                 let previewRequests = ResizeArray<string * bool>()
-                let mutable previewActivations = 0
+                let previewActivations = ResizeArray<string>()
                 let tab text : string * TbButtonTab =
-                    text, { icon=Drawing.SystemIcons.Application; text=text; activate=(fun () -> previewActivations <- previewActivations+1); close=ignore
+                    text, { icon=Drawing.SystemIcons.Application; text=text; activate=(fun () -> previewActivations.Add text); close=ignore
                             preview=fun thumbnail -> previewRequests.Add(text,thumbnail); Some(Img(Sz(320,200))) }
                 let info texts : TbButton =
                     { icon=Drawing.SystemIcons.Application; otherIcons=[]; text="Order"; bounds=Rect(Pt(-20000,-20000),Sz(320,200))
-                      activate=ignore; toggleMinimizeRestore=ignore; close=ignore; tabs=List2(texts |> List.map tab) }
-                let button = new TaskBarButton(info ["a";"b"])
+                      activate=ignore; setMinimized=ignore; close=ignore; tabs=List2(texts |> List.map tab) }
+                let mutable popupVisible = false
+                let flyout after cls title =
+                    if cls<>"XamlExplorerHostIslandWindow" || title<>"TaskbarExtendedUIFlyout" then IntPtr.Zero
+                    elif after=IntPtr.Zero then IntPtr(11)
+                    elif after=IntPtr(11) then IntPtr(12)
+                    else IntPtr.Zero
+                let visible hwnd = hwnd=IntPtr(12) && popupVisible
+                check (not (TaskbarPreview.popupVisible 7 flyout (fun _ -> true) (fun _ -> 8)))
+                    "A flyout outside Explorer released the previews"
+                check (TaskbarPreview.liveFlyout 7 7 "XamlNewTaskbarHost" false false &&
+                       TaskbarPreview.liveFlyout 7 7 "NewShellFlyout" true true)
+                    "Live Peek depended on an exact popup title or window class"
+                for pid,cls,topmost,popup in
+                    [8,"XamlNewTaskbarHost",true,true; 7,"CabinetWClass",false,false
+                     7,"Shell_TrayWnd",true,true; 7,"Shell_SecondaryTrayWnd",true,true
+                     7,"#32768",true,true; 7,"tooltips_class32",true,true] do
+                    check (not (TaskbarPreview.liveFlyout 7 pid cls topmost popup))
+                        (sprintf "A non-preview window was treated as a taskbar flyout: %s" cls)
+                let mutable popupChecks = 0
+                let button = new TaskBarButton(info ["a";"b"], thumbnailPopupVisible=(fun () ->
+                    popupChecks <- popupChecks+1
+                    TaskbarPreview.popupVisible 7 flyout visible (fun _ -> 7)))
                 try
                     // The taskbar window owns the previews, so their windows keep to its virtual desktop.
                     let previewOwner key = WinUserApi.GetWindow((button.tryTabWindow key).Value.hwnd,GetWindowConstants.GW_OWNER)
@@ -1141,6 +2016,22 @@ let main() =
                         check (not (button.adoptWindow(goneHandle,false)) && not (button.ownsApplication goneHandle))
                             "A window that kept no owner is reported taken over"
                         WinUserApi.SetWindowLong(taken.Handle,WindowLongFieldOffset.GWL_HWNDPARENT,IntPtr.Zero) |> ignore
+                    // A refresh already past its plugin's ownership check must not take a
+                    // window back after another group's native adoption finishes.
+                    do
+                        use moved = new Form(ShowInTaskbar=false)
+                        let key = TaskBarButton.key moved.Handle
+                        use previous = new TaskBarButton(info [key])
+                        use replacement = new TaskBarButton(info [key])
+                        check (previous.adoptWindow(moved.Handle,false)) "Previous preview did not adopt the fixture"
+                        check (replacement.adoptWindow(moved.Handle,false)) "Replacement preview did not adopt the fixture"
+                        let owner = WinUserApi.GetWindow(moved.Handle,GetWindowConstants.GW_OWNER)
+                        check (not(previous.adoptWindow(moved.Handle,true,allowTakeover=false)) &&
+                               WinUserApi.GetWindow(moved.Handle,GetWindowConstants.GW_OWNER)=owner)
+                              "A stale preview refresh took back the replacement's window"
+                        previous.update(info [])
+                        check (WinUserApi.GetWindow(moved.Handle,GetWindowConstants.GW_OWNER)=owner)
+                              "Disposing the previous preview detached the replacement's window"
                     pumpUntil "First preview order was not sent again" (fun () -> not button.isResendingTabOrder)
                     button.update(info ["a";"b";"c"])
                     button.update(info ["a";"b"])
@@ -1149,19 +2040,55 @@ let main() =
                     pumpUntil "Preview order was not sent again" (fun () -> not button.isResendingTabOrder)
                     button.update(info ["a";"b";"c"])
                     check (not button.isResendingTabOrder) "An unchanged order is sent again"
+                    button.update(info ["c";"a";"b"])
+                    check (not button.isResendingTabOrder) "A drag without a new preview scheduled another sort"
+                    button.verifyAfterTabSwitch()
+                    check button.isResendingTabOrder "A tab switch did not schedule preview verification"
+                    pumpUntil "Preview verification did not settle" (fun () -> not button.isResendingTabOrder)
+                    button.update(info ["a";"b";"c"])
+                    let backgroundPreview = (button.tryTabWindow "b").Value.hwnd
+                    for message in [WindowMessages.WM_DWMSENDICONICTHUMBNAIL; WindowMessages.WM_DWMSENDICONICLIVEPREVIEWBITMAP] do
+                        WinUserApi.SendMessage(backgroundPreview,message,IntPtr.Zero,IntPtr((160 <<< 16) ||| 120)) |> ignore
+                        check (not button.arePreviewsReleased && previewOwner "b"=button.window.hwnd)
+                            "A background bitmap request detached the taskbar preview"
+                    popupVisible <- true
+                    pumpUntil "Explorer showed cached thumbnails after the request but the previews kept their common owner" (fun () ->
+                        button.arePreviewsReleased && previewOwner "b"=IntPtr.Zero)
                     // Hover requests must use the requested tab, including an inactive one, without activating it.
                     previewRequests.Clear()
                     for key in ["b";"a";"c"] do
                         let preview = (button.tryTabWindow key).Value
                         WinUserApi.SendMessage(preview.hwnd,WindowMessages.WM_DWMSENDICONICLIVEPREVIEWBITMAP,IntPtr.Zero,IntPtr.Zero) |> ignore
                     check (List.ofSeq previewRequests=["b",false;"a",false;"c",false]) "Inactive Peek requests reuse another tab's preview"
-                    check (previewActivations=0) "Hovering a Peek preview activates the window"
+                    check (previewActivations.Count=0) "Hovering a Peek preview activates the window"
                     // While thumbnails are up the previews have no owner: owned, a click on one opened
                     // the group's last active tab. Once they are gone the taskbar window owns them again.
                     check (button.arePreviewsReleased && ["a";"b";"c"] |> List.forall(fun key -> previewOwner key=IntPtr.Zero))
                         "Previews kept their owner while their thumbnails were requested"
+                    let activate key (state:int) =
+                        let proxy = (button.tryTabWindow key).Value.hwnd
+                        WinUserApi.SendMessage(proxy,WindowMessages.WM_ACTIVATE,IntPtr(state),IntPtr.Zero) |> ignore
+                    // Explorer dismisses the popup before delivering WM_ACTIVATE.
+                    // Reopen between checks to exercise several clicks in one release cycle.
+                    for key,state in ["b",ActivateStateValues.WA_CLICKACTIVE;"c",ActivateStateValues.WA_ACTIVE;"a",ActivateStateValues.WA_ACTIVE] do
+                        popupVisible <- true
+                        button.releasePreviews()
+                        popupVisible <- false
+                        let before = popupChecks
+                        pumpUntil "The dismissed preview was not checked" (fun () -> popupChecks>before)
+                        check (button.arePreviewsReleased && previewOwner key=IntPtr.Zero)
+                            "A dismissed thumbnail regained its owner before Explorer delivered the click"
+                        activate key state
+                        activate key ActivateStateValues.WA_INACTIVE
+                    check (List.ofSeq previewActivations=["b";"c";"a"]) "A thumbnail click missed its tab or activated the wrong one"
+                    popupVisible <- true
+                    button.update(info ["c";"a";"b"])
+                    check (not button.isResendingTabOrder) "A pending sort could move the preview under the pointer"
+                    popupVisible <- false
                     pumpUntil "Previews were not owned again once their thumbnails were gone" (fun () ->
                         not button.arePreviewsReleased && ["a";"b";"c"] |> List.forall(fun key -> previewOwner key=button.window.hwnd))
+                    check button.isResendingTabOrder "Re-registering previews did not schedule a fresh strip order"
+                    pumpUntil "Re-registered preview order did not settle" (fun () -> not button.isResendingTabOrder)
                     // A preview that leaves frees its window, class and procedure then, not with the group.
                     let leaving = (button.tryTabWindow "c").Value.hwnd
                     for _ in 1..20 do
@@ -1184,15 +2111,19 @@ let main() =
             (following :> IGroup).addWindow(a,false)
             (chosen :> IGroup).addWindow(b,false)
             pumpUntil "Groups did not acquire their windows" (fun () -> nativeOrder following = [a] && nativeOrder chosen = [b])
-            let choices = { iconOnly=true; dock=TabDockLeft; columnWidth=280; alignments=[TabUp,TabRight]; autoHideMode=Some "Always" }
+            let choices = { alwaysOnTop=true; border=Some {visibility=Some true;width=17; radius=45;includeTabs=true;activeOnly=true; color=Some(PaletteColor 2); opacity=73}; transparentMode=true;keepWindowSizes=true; iconOnly=true; dock=TabDockLeft; columnWidth=280; alignments=[TabUp,TabRight]; autoHideMode=Some "Always" }
             let savedChoices = onGroup following (fun group -> group.applyMenuChoices choices; group.menuChoices)
+            chosen.group.isManual <- true
+            pumpUntil "The existing window did not retain its manual group marker for restart"
+                (fun () -> WindowGroupToken.madeByHand b)
             desktopApi.restartGroup(chosen.hwnd, true)
             pumpUntil "Tab menu did not combine its group's taskbar icons" (fun () -> (soleGroup b true).IsSome)
             let chosenNow = (soleGroup b true).Value
+            check chosenNow.group.isManual "A taskbar rebuild lost manual group protection"
             api.setValue("combineIconsInTaskbar", box true)
             pumpUntil "Setting did not combine an open group's taskbar icons" (fun () -> (soleGroup a true).IsSome)
             let rebuilt = (soleGroup a true).Value
-            check (nativeOrder rebuilt = [a]) "Rebuilt group lost its window"
+            pumpUntil "Rebuilt group lost its window" (fun () -> nativeOrder rebuilt = [a])
             check (rebuilt.ruleGroupId=Some "project-a") "Taskbar rebuild lost the named grouping target"
             check (onGroup rebuilt (fun group -> group.menuChoices) = savedChoices) "Rebuilt group lost its tab menu choices"
             api.setValue("combineIconsInTaskbar", box false)
@@ -1207,21 +2138,136 @@ let main() =
             for info in [separate;chosenNow] do
                 onGroup info (fun group -> for hwnd in group.windows.items.list do group.removeWindow hwnd)
             // Exercise production drag targets on their owning STAs without taking over the mouse.
-            for sourceDock,targetDock in [TabDockTop,TabDockLeft;TabDockLeft,TabDockTop;
+            for sourceDock,targetDock in [TabDockTop,TabDockLeft;TabDockTop,TabDockTop;TabDockLeft,TabDockTop;
                                           TabDockTop,TabDockRight;TabDockRight,TabDockTop;
                                           TabDockLeft,TabDockRight;TabDockRight,TabDockLeft] do
+                // Keep parked windows and saved layouts from the taskbar cases out of each drop.
+                // Leave room for the batch below the pointer so fitting it on screen cannot shift the grip.
+                let sourceSize = Drawing.Size(min 640 (work.Width/2),min 480 (work.Height/2))
+                let makeWindow title =
+                    new Form(Text=title, ShowInTaskbar=false, StartPosition=FormStartPosition.Manual,
+                             Location=Drawing.Point(work.Left+120,work.Top+150), Size=sourceSize)
+                use first = makeWindow "Source"
+                use incomingForm = makeWindow "Carried"
+                use destination = makeWindow "Destination"
+                destination.Bounds <- Drawing.Rectangle(work.Left+42,work.Top+55,800,520)
+                let a,b,d = first.Handle,incomingForm.Handle,destination.Handle
+                for hwnd in [a;b;d] do WinUserApi.ShowWindow(hwnd,ShowWindowCommands.SW_SHOWNOACTIVATE) |> ignore
                 let dragSource = desktopApi.createGroup(false) :?> GroupInfo
                 let dragTarget = desktopApi.createGroup(false) :?> GroupInfo
+                let wideRow = sourceDock=TabDockTop && targetDock=TabDockTop
+                let independent = sourceDock=TabDockTop && (targetDock=TabDockLeft || wideRow)
                 for hwnd in [a;b] do (dragSource :> IGroup).addWindow(hwnd,false)
                 (dragTarget :> IGroup).addWindow(d,false)
-                pumpUntil "Drag groups did not acquire windows" (fun () -> nativeOrder dragSource=[a;b] && nativeOrder dragTarget=[d])
+                pumpUntil "Drag groups did not acquire and place their windows" (fun () ->
+                    onGroup dragSource (fun group -> group.lorder.list=[a;b] && group.isPlacementIdle) &&
+                    onGroup dragTarget (fun group -> group.lorder.list=[d] && group.isPlacementIdle))
+                if wideRow then
+                    let pointer = Pt(work.Left+work.Width/2,work.Top+work.Height/3)
+                    let covering = OS().windowFromHwnd d
+                    covering.raise()
+                    let rank hwnd = OS().windowFromHwnd(hwnd).zorder
+                    pumpUntil "The covering window was not above the batch before landing" (fun () ->
+                        rank d < min (rank a) (rank b))
+                    let carried = onGroup dragSource (fun group ->
+                        let tab = Tab b
+                        let row = group.ts.rowTab tab
+                        let drag = {sourceInFront=true; tab=tab; tabSize=row.size; tabOffset=Pt(row.width/2,row.height/2)
+                                    tabInfo=group.ts.tabInfo tab; tabShift=0; tabAlignment=TabLeft; column=None; below=false}
+                        Services.get<TabStripDecorator>().landBatch(drag,pointer)
+                        drag)
+                    let grip (group:WindowGroup) =
+                        let tab = group.ts.rowTab carried.tab
+                        tab.location.add(carried.offsetIn tab.size)
+                    pumpUntilShowing "Dropping a batch by its second tab lost the grab point"
+                        (fun () -> onGroup dragSource (fun group ->
+                            sprintf "work=%A frame=%A pointer=%A grip=%A" work group.layoutFrame pointer (grip group)))
+                        (fun () -> onGroup dragSource (fun group -> (grip group).distance(pointer)<=3.0))
+                    pumpUntil "The dropped batch settled behind the covering window" (fun () ->
+                        onGroup dragSource (fun group -> group.isPlacementIdle && rank group.topWindow < rank d))
+                    let infos = onGroup dragSource (fun g -> [for h in [a;b] -> Tab h,g.ts.tabInfo(Tab h)])
+                    let batch = {split=None; frame=None; source=dragSource.hwnd; grabbed=carried; members=[a;b]; infos=infos}
+                    let hasPaint (strip:TabStrip) =
+                        let image,_ = strip.rowImage()
+                        use bitmap = image.bitmap
+                        seq { for y in 0..3..bitmap.Height-1 do
+                                  for x in 0..3..bitmap.Width-1 do yield bitmap.GetPixel(x,y).A }
+                        |> Seq.exists(fun alpha -> alpha>1uy)
+                    onGroup dragSource (fun g ->
+                        let source = Services.get<TabStripDecorator>() :> IBatchSlot
+                        try
+                            source.mask([Tab a;Tab b],false)
+                            check (not(hasPaint g.ts)) "The source still painted the tabs carried out of it"
+                            source.mask([Tab a],false)
+                            check (hasPaint g.ts && g.lorder.list=[a;b]) "Hiding one carried tab hid its neighbour or changed membership"
+                        finally source.mask([],false)
+                        check (hasPaint g.ts) "The source strip did not return after the drag"
+                        let mutable ended = false
+                        let action = DragAction {
+                            targets=Map2(); layoutTargets=Map2(); notifications=Set2()
+                            initialHwnd=g.ts.hwnd; initialPt=Pt.empty; imageOffset=Pt.empty
+                            image=(fun () -> Img(Sz(1,1))); data=box batch; buttonDown=(fun () -> true)
+                            clicked=ignore; onCancel=ignore; onBegin=ignore; onDrop=ignore; onEnd=(fun () -> ended <- true) }
+                        let floating = AnimationWindow(OS())
+                        try
+                            action.start()
+                            let vanished _ _ = raise(ObjectDisposedException("target"))
+                            action.setNextState(BatchDragState(batch,source,vanished,floating,Pt.empty))
+                            try action.captureEnded(Pt.empty) with :? ObjectDisposedException -> ()
+                            check (ended && WinUserApi.GetCapture()=IntPtr.Zero && hasPaint g.ts)
+                                  "Losing the target during release left the batch drag active"
+                        finally floating.Dispose())
+                    onGroup dragTarget (fun g ->
+                        g.ts.dock <- TabDockTop
+                        g.ts.setPlacement({bounds=Rect(Pt(-20000,-20000),Sz(800,40));showInside=false})
+                        let decorator = Services.get<TabStripDecorator>()
+                        let strips = Map2(List2([g.ts.hwnd,decorator :> IDragDropTarget]))
+                        let layouts = Map2(List2([d,decorator :> ILayoutDropTarget]))
+                        let row = g.ts.rowTab(Tab d)
+                        let below = Pt(row.right-1,row.bottom+1)
+                        for hit,owner in [g.ts.hwnd,IntPtr.Zero; d,IntPtr.Zero; IntPtr.Zero,d] do
+                            match DragRouting.batchSlot strips layouts batch.members below hit owner None with
+                            | Some(target,(strip,order)) ->
+                                check (strip=g.ts.hwnd && order=[d;a;b]) "A batch near the target row did not merge at the indicated slot"
+                                let scene = target.picture(batch,order)
+                                try
+                                    target.mask([],true)
+                                    check (not(hasPaint g.ts)) "The destination still painted its original row under the preview"
+                                finally target.mask([],false)
+                                check (hasPaint g.ts) "Leaving the destination did not restore its row"
+                                let positions = scene.positions below
+                                let painted = positions.Add(Tab d,positions.[Tab d].add(Pt(40,0)))
+                                let bounds = scene.screenBounds painted
+                                let neighbour = bounds.[Tab d]
+                                let mid = neighbour.left+neighbour.width/2
+                                let orderAt direction edge =
+                                    let right = direction>0
+                                    let origin = if right then bounds.[Tab b].right else bounds.[Tab a].left
+                                    let next = bounds |> Map.map(fun tab r -> if tab=Tab d then r else r.move(edge-origin,0))
+                                    let frame = {order=(if right then [a;b;d] else [d;a;b]);motion=Pt(direction,0);painted=bounds;next=next}
+                                    let grip = if right then mid-20 else mid+20
+                                    target.slot(Pt(grip,neighbour.top+neighbour.height/2),batch.members,Some frame) |> Option.map snd
+                                check (orderAt 1 (mid-1)=Some [a;b;d] && orderAt 1 mid=Some [d;a;b] &&
+                                       orderAt -1 (mid+1)=Some [d;a;b] && orderAt -1 mid=Some [a;b;d])
+                                      "The leading edge should swap at half overlap regardless of the grab point"
+                                let earlier = scene.positions (scene.location.sub(Pt(2000,0)))
+                                let later = scene.positions (scene.location.add(Pt(2000,0)))
+                                let delta = later.[Tab a].sub(earlier.[Tab a])
+                                check (delta.x>0 && later.[Tab d]=earlier.[Tab d] && delta=later.[Tab b].sub(earlier.[Tab b]))
+                                      (sprintf "Expected the batch to move together across the row: %A -> %A" earlier later)
+                                let img = scene.draw positions
+                                use picture = img.bitmap
+                                check (picture.Width>1 && picture.Height>1 && g.lorder.list=[d]) "Merge preview failed or moved a window before release"
+                            | None -> failwith "The target title bar did not accept the dragged tabs"
+                        check ((DragRouting.batchSlot strips layouts batch.members below IntPtr.Zero IntPtr.Zero None).IsNone) "A covered row accepted the batch")
                 let data = onGroup dragSource (fun group ->
+                    if sourceDock=TabDockTop && targetDock=TabDockLeft then group.keepWindowSizes <- true
                     group.ts.dock <- sourceDock
                     let size = if group.ts.isVertical then Sz(220,400) else Sz(600,40)
                     group.ts.setPlacement({bounds=Rect(Pt(-20000,-20000),size);showInside=false})
                     let tab = Tab b
                     let _,sprite = group.ts.tabSprites.pick(fun (location,sprite) -> if sprite.id=tab then Some(location,sprite) else None)
-                    let data = {tab=tab;tabSize=sprite.size;tabOffset=Pt(sprite.size.width/2,sprite.size.height/2);tabInfo=group.ts.tabInfo tab;tabShift=0;tabAlignment=TabLeft;column=None}
+                    let data = {sourceInFront=true; tab=tab;tabSize=sprite.size;tabOffset=Pt(sprite.size.width/2,sprite.size.height/2);tabInfo=group.ts.tabInfo tab;tabShift=0;tabAlignment=TabLeft;column=None;below=false}
                     let proportional = {data with tabSize=Sz(200,32);tabOffset=Pt(100,16)}
                     check (proportional.offsetIn(Sz(300,48))=Pt(150,24)) "Cross-DPI drag lost its grabbed point"
                     check (proportional.offsetIn(Sz(120,64))=Pt(60,32)) "Cross-orientation drag lost its grabbed point"
@@ -1230,34 +2276,101 @@ let main() =
                     target.dragExit()
                     data)
                 pumpUntil "Drag source retained moved window" (fun () -> nativeOrder dragSource=[a] && publicOrder dragSource=[a])
+                if independent then
+                    destination.Bounds <- Drawing.Rectangle(work.Left+70,work.Top+140,(if wideRow then work.Width-140 else 540),360)
+                    pumpUntilShowing "The destination group did not see its landing frame"
+                      (fun () -> onGroup dragTarget (fun group ->
+                        sprintf "dock=%A/%A top=%A expected=%A frame=%A native=%A minimized=%b placementIdle=%b"
+                            sourceDock targetDock group.topWindow d group.layoutFrame (OS().windowFromHwnd d).visibleBounds
+                            (OS().windowFromHwnd d).isMinimized group.isPlacementIdle)) (fun () ->
+                        onGroup dragTarget (fun group ->
+                            let window = OS().windowFromHwnd d
+                            group.isPlacementIdle && not window.isMinimized && not group.layoutFrame.size.isEmptyArea &&
+                            group.layoutFrame=window.visibleBounds))
+                let targetFrame = (OS().windowFromHwnd d).visibleBounds
+                let incomingSize = (OS().windowFromHwnd b).bounds.size
+                let backgroundJoin = sourceDock=TabDockRight && targetDock=TabDockLeft
+                if backgroundJoin then
+                    unrelated.Show()
+                    unrelated.Activate()
+                let foregroundBeforeDrop = WinUserApi.GetForegroundWindow()
+                let mutable releasedAt = Pt.empty
+                let mutable dropSlot = None
                 onGroup dragTarget (fun group ->
+                    if independent then group.keepWindowSizes <- true
                     group.ts.dock <- targetDock
                     let size = if group.ts.isVertical then Sz(220,400) else Sz(600,40)
-                    group.ts.setPlacement({bounds=Rect(Pt(-20000,-20000),size);showInside=false})
+                    if wideRow then
+                        // Release left of centre in the first slot even on a wide monitor.
+                        group.ts.setAlignment(TabUp,TabCenter)
+                        group.ts.setAlignment(TabDown,TabCenter)
+                    else group.ts.setPlacement({bounds=Rect(Pt(-20000,-20000),size);showInside=false})
                     let target = dragTargetFor group.ts.hwnd
                     check (target.dragEnter (box data) (Pt(1,1))) "Destination rejected a drag"
+                    if wideRow then
+                        let local = Pt(group.ts.bounds.width/2-Dpi.scale 100,group.ts.bounds.height/2)
+                        target.dragMove(local)
+                        releasedAt <- (OS().windowFromHwnd group.ts.hwnd).ptToScreen(local)
                     // Carried in and not let go, the tab's window waits out of sight: the group's
                     // window in front stays so, and the windows the drag passes stay over it.
                     check (group.topWindow=d) (sprintf "A tab carried into a strip brought its window to the front before the drop: %A" group.topWindow)
-                    // Drawn in front all the same, as letting it go puts it.
+                    // Hovering preserves the selected tab until the drop.
                     let front = group.ts.tabSprites.list |> List.filter(fun (_,sprite) -> sprite.isTop) |> List.map(fun (_,sprite) -> sprite.id)
-                    check (group.ts.carriedIn=Some(Tab b) && front=[Tab b]) (sprintf "A tab carried into a strip was not drawn in front: %A" front)
+                    check (front=[Tab d]) (sprintf "Hovering over the strip changed its selected tab: %A" front)
+                    dropSlot <- group.ts.movedTab
                     target.dragEnd())
-                pumpUntil "Cross-orientation drag lost its insertion order" (fun () -> nativeOrder dragTarget=[b;d] && publicOrder dragTarget=[b;d])
-                check (onGroup dragTarget (fun group -> group.ts.carriedIn)=None) "A tab let go in a strip stayed marked as carried in"
+                pumpUntilShowing "Cross-orientation drag lost its insertion order"
+                    (fun () -> sprintf "dock=%A/%A release=%A slot=%A expected=%A native=%A public=%A"
+                                    sourceDock targetDock releasedAt dropSlot [b;d] (nativeOrder dragTarget) (publicOrder dragTarget))
+                    (fun () -> nativeOrder dragTarget=[b;d] && publicOrder dragTarget=[b;d])
+                if wideRow then
+                    pumpUntil "A narrower window jumped left of the grabbed tab on drop" (fun () ->
+                        onGroup dragTarget (fun group ->
+                            let tab = group.ts.rowTabs.Head
+                            let grabbed = tab.location.add(data.offsetIn tab.size)
+                            abs(grabbed.x-releasedAt.x)<=2 && (OS().windowFromHwnd b).bounds.size=incomingSize))
+                    let window = OS().windowFromHwnd b
+                    let beforeCancel = window.bounds
+                    onGroup dragTarget (fun group ->
+                        let target = dragTargetFor group.ts.hwnd
+                        check (target.dragEnter (box data) (group.ts.tabLocation(Tab b))) "The independent tab drag did not start"
+                        target.dragExit()
+                        target.dragCancel(box data)
+                        target.dragEnd())
+                    pumpUntil "Cancelling a drag left the independent window away from its original position" (fun () ->
+                        window.bounds=beforeCancel && onGroup dragTarget (fun group -> group.topWindow=b))
+                if sourceDock=TabDockTop && targetDock=TabDockLeft then
+                    let incoming = OS().windowFromHwnd b
+                    pumpUntilShowing "A tab dropped into an independent group did not land at its destination at its own size"
+                      (fun () -> sprintf "visible=%A target=%A bounds=%A incomingSize=%A max=%b layoutFrame=%A"
+                                    incoming.visibleBounds targetFrame incoming.bounds incomingSize incoming.isMaximized
+                                    (onGroup dragTarget (fun group -> group.layoutFrame))) (fun () ->
+                        incoming.visibleBounds.location=targetFrame.location && incoming.bounds.size=incomingSize &&
+                        onGroup dragTarget (fun group -> group.layoutFrame=incoming.visibleBounds))
+                // A follower placement can put the dropped window back under its former neighbour.
+                // Check the selection and the native order together after placement has settled.
+                pumpUntilShowing "The destination did not keep the dropped tab in front"
+                    (fun () -> onGroup dragTarget (fun group ->
+                        sprintf "dock=%A/%A top=%A dropped=%A target=%A frame=%A actual=%A idle=%b"
+                            sourceDock targetDock group.topWindow b d targetFrame (OS().windowFromHwnd b).visibleBounds group.isPlacementIdle))
+                    (fun () -> onGroup dragTarget (fun group ->
+                        group.isPlacementIdle && group.topWindow=b && group.ts.zorder.head=Tab b &&
+                        (independent ||
+                            let order = OS().windowZorders
+                            order.find b<order.find d && (OS().windowFromHwnd b).visibleBounds=targetFrame)))
+                if backgroundJoin then
+                    let order = OS().windowZorders
+                    check (WinUserApi.GetForegroundWindow()=foregroundBeforeDrop && order.find unrelated.Handle < order.find b)
+                          "Selecting a dropped tab raised its background group over the foreground window"
+                    unrelated.Hide()
                 check (onGroup dragTarget (fun group -> group.ts.dock)=targetDock) "Drag changed the destination orientation"
                 // Only the group a tab was dropped into is one made by hand, to be remembered.
                 check (onGroup dragTarget (fun group -> group.isManual) && not(onGroup dragSource (fun group -> group.isManual)))
                     "A dropped tab did not mark its new group as made by hand, or a tab dragged out marked its old one"
-                // An automatic group of one app that a tab of that app is dropped into stays one, or
-                // auto grouping started another group for the app's next window; with the app not
-                // grouping itself, the group is made by hand.
                 autoGroupingOn.Value <- true
-                check (not (onGroup dragSource (fun group -> group.joinedByHand(); group.isManual)))
-                    "A tab of an app dropped into its automatic group made the group one made by hand"
-                autoGroupingOn.Value <- false
                 check (onGroup dragSource (fun group -> group.joinedByHand(); group.isManual))
-                    "A tab dropped into a group of an app that does not group itself left the group automatic"
+                    "A deliberate drop into a same-app group lost manual protection"
+                autoGroupingOn.Value <- false
                 for info in [dragSource;dragTarget] do
                     onGroup info (fun group -> for hwnd in group.windows.items.list do group.removeWindow hwnd)
                     (info :> IGroup).destroy()
@@ -1286,20 +2399,22 @@ let main() =
                 onGroup group (fun g -> g.tabActivate(Tab pictured.Handle,false))
                 pumpUntil "The pictured tab did not come in front" (fun () -> onGroup group (fun g -> g.topWindow=pictured.Handle))
                 wait 900L
+                // PrintWindow sends paint messages to the form's owner. Fetch the callback
+                // on the group STA, then render on the thread that owns the form.
+                let picturedTab = Tab pictured.Handle
+                let preview() =
+                    let render = onGroup group (fun g -> g.ts.tabInfo(picturedTab).preview)
+                    render()
+                (preview()).bitmap.Dispose()
                 // It stops painting, and goes behind.
                 stripe.Visible <- false
                 pictured.Refresh()
                 onGroup group (fun g -> g.tabActivate(Tab other.Handle,false))
                 pumpUntil "The other tab did not come in front" (fun () -> onGroup group (fun g -> g.topWindow=other.Handle))
                 let shows =
-                    onGroup group (fun g ->
-                        let image = g.ts.tabInfo(Tab pictured.Handle).preview()
-                        let bitmap = image.bitmap
-                        let green =
-                            seq { for x in 1..7 do for y in 2..7 -> bitmap.GetPixel(bitmap.Width*x/8,bitmap.Height*y/8) }
-                            |> Seq.exists(fun pixel -> pixel.G>100uy && pixel.R<80uy)
-                        bitmap.Dispose()
-                        green)
+                    use bitmap = (preview()).bitmap
+                    seq { for x in 1..7 do for y in 2..7 -> bitmap.GetPixel(bitmap.Width*x/8,bitmap.Height*y/8) }
+                    |> Seq.exists(fun pixel -> pixel.G>100uy && pixel.R<80uy)
                 check shows "A tab behind that no longer paints did not show its last picture"
                 for hwnd in [pictured.Handle;other.Handle] do (group :> IGroup).removeWindow hwnd
                 (group :> IGroup).destroy()
@@ -1408,11 +2523,13 @@ let main() =
                 let work = Screen.PrimaryScreen.WorkingArea
                 let workRect = Rect(Pt(work.X,work.Y),Sz(work.Width,work.Height))
                 let tabSize = Sz(100,24)
-                let centred = {tab=Tab hwnd;tabSize=tabSize;tabOffset=Pt(10,10);tabInfo=onGroup alone (fun group -> group.ts.tabInfo(Tab hwnd));tabShift=0;tabAlignment=TabCenter;column=None}
+                let centred = {sourceInFront=true; tab=Tab hwnd;tabSize=tabSize;tabOffset=Pt(10,10);tabInfo=onGroup alone (fun group -> group.ts.tabInfo(Tab hwnd));tabShift=0;tabAlignment=TabCenter;column=None;below=false}
+                let mutable sourceInFront = true
+                let mutable below = false
                 let dropAt (pt:Pt) (size:Sz) =
                     OS().windowFromHwnd(hwnd).move(Rect(Pt(-20000,-20000),size))
                     // The image's shift, as the strip computed it for the group's width.
-                    let data = {centred with tabShift=centred.shiftFor size.width}
+                    let data = {centred with sourceInFront=sourceInFront; below=below; tabShift=centred.shiftFor size.width}
                     (desktop :> IDragDropParent).dragDrop((pt,box data))
                     pumpUntil "The dropped window was not placed" (fun () -> OS().windowFromHwnd(hwnd).placement.rcNormalPosition.x<> -20000)
                     // Shown, as the program shows a dropped window, so its frame can be read.
@@ -1444,8 +2561,18 @@ let main() =
                 let mid = Pt(work.X+work.Width/2,work.Y+work.Height/3)
                 let landed = dropAt mid (Sz(work.Width,work.Height))
                 let tabLeft = mid.x-centred.tabOffset.x
-                let expectedLeft = tabLeft-centred.shiftFor landed.width+(desktop.GetType().GetProperty("windowOffset",Reflection.BindingFlags.Instance|||Reflection.BindingFlags.NonPublic).GetValue(desktop) :?> Pt).x
+                let windowOffset below height = desktop.GetType().GetMethod("windowOffsetFor",Reflection.BindingFlags.Instance|||Reflection.BindingFlags.NonPublic).Invoke(desktop,[|box below;box height|]) :?> Pt
+                let expectedLeft = tabLeft-centred.shiftFor landed.width+(windowOffset false 0).x
                 check (abs(landed.x-expectedLeft)<=2) (sprintf "A smaller dropped window did not keep its tab under the pointer: left %d, expected %d" landed.x expectedLeft)
+                // From a row under its window, the window lands above the tab, its row beneath it, instead of
+                // starting below the pointer with the row a window's height further down.
+                below <- true
+                let low = Pt(work.X+work.Width/2,work.Y+work.Height*4/5)
+                let landedBelow = dropAt low (Sz(work.Width,work.Height))
+                below <- false
+                let expectedTop = low.y-centred.tabOffset.y+(windowOffset true landedBelow.height).y
+                check (abs(landedBelow.y-expectedTop)<=2 && landedBelow.y<low.y)
+                      (sprintf "A window dropped from a bottom row did not land above its tab: top %d, expected %d" landedBelow.y expectedTop)
                 for corner in [Pt(work.Right-5,work.Bottom-5);Pt(work.X+5,work.Bottom-5);Pt(work.Right-5,work.Y+5)] do
                     let at = dropAt corner (Sz(work.Width,work.Height))
                     check (DragOutPlacement.fit workRect at=at) (sprintf "A tab dropped at %A landed outside the work area: %A in %A" corner at work)
@@ -1460,6 +2587,12 @@ let main() =
                         let rec walk (current:IntPtr) = current<>IntPtr.Zero && (current=upper || walk (WinUserApi.GetWindow(current,GetWindowConstants.GW_HWNDPREV)))
                         walk (WinUserApi.GetWindow(lower,GetWindowConstants.GW_HWNDPREV))
                     check (isAbove cover.Handle hwnd) "The test could not put a window over the one it drops"
+                    sourceInFront <- false
+                    cover.Activate()
+                    let foreground = WinUserApi.GetForegroundWindow()
+                    dropAt mid (Sz(work.Width,work.Height)) |> ignore
+                    pumpUntil "A dropped background tab stayed behind the covering window" (fun () -> isAbove hwnd cover.Handle)
+                    sourceInFront <- true
                     dropAt mid (Sz(work.Width,work.Height)) |> ignore
                     pumpUntil "The dropped window did not come in front" (fun () -> isAbove hwnd cover.Handle)
                 onGroup alone (fun group -> group.removeWindow hwnd)
@@ -1473,6 +2606,7 @@ let main() =
                         for hwnd in group.windows.items.list do group.removeWindow hwnd)
                     (info :> IGroup).destroy()
             pumpUntil "Groups remained registered after teardown" (fun () -> desktop.retainedGroupCount = 0)
+            check (ResourceCounters.globalHookCount()=baselineHooks) "The last group left a global hook installed"
             for form in forms do form.Dispose()
     finally
         Environment.CurrentDirectory <- previousDirectory

@@ -19,6 +19,12 @@ let rec controls (control:Control) = seq {
     yield control
     for child in control.Controls do yield! controls child }
 
+let settleSwitcherResize() =
+    let clock = Diagnostics.Stopwatch.StartNew()
+    while clock.ElapsedMilliseconds<220L do
+        Application.DoEvents()
+        Threading.Thread.Sleep(10)
+
 let main() =
     // The captions and control names it looks up are English; pin it rather than follow the machine.
     Localization.setPreference "en"
@@ -39,17 +45,24 @@ let main() =
         settings.Flush() |> ignore
         settings.clearCaches()
         check (not (api.getValue("showIconsOnly") :?> bool)) "Disabling icon-only default did not persist"
-        let rule = {id="roundtrip";enabled=true;processPath = @"C:\Editor.exe";title="";matchType= -1;field=AppOnly;groupId="project";groupName="Project"}
+        let rule = {id="roundtrip";enabled=true;processPath = @"C:\Editor.exe";title="";alternatives=[];matchType= -1;field=AppOnly;groupId="project";groupName="Project"}
         api.setValue("autoGroupingPaths",box(Set2(List2([rule.processPath;@"C:\Other.exe"]))))
         api.setValue("appGroupingRules",box [rule])
         settings.Flush() |> ignore
         settings.clearCaches()
         check (api.getValue("appGroupingRules") :?> AppGroupingRule list=[rule]) "Grouping rules did not survive settings reload"
         let automatic = api.getValue("autoGroupingPaths") :?> Set2<string>
-        check (not(automatic.contains rule.processPath) && automatic.contains @"C:\Other.exe") "Saving an application mapping retained overlapping automatic grouping or erased other apps"
+        check (automatic.contains rule.processPath && automatic.contains @"C:\Other.exe") "An all-windows rule erased the saved auto-group preference"
+        let titled = {rule with field=WindowTitle;title="Atlas";matchType=3}
+        api.setValue("appGroupingRules",box [titled])
+        settings.Flush() |> ignore
+        settings.clearCaches()
+        let fallback = api.getValue("autoGroupingPaths") :?> Set2<string>
+        check (fallback.contains rule.processPath && not (AppGroupingRules.hasEnabled settings.settings.appGroupingRules rule.processPath))
+              "Narrowing an all-windows rule did not restore the app's auto-group preference"
         api.setValue("hideInactiveTabs",box true)
         settings.clearCaches()
-        check (api.getValue("appGroupingRules") :?> AppGroupingRule list=[rule]) "Updating a preference erased grouping rules"
+        check (api.getValue("appGroupingRules") :?> AppGroupingRule list=[titled]) "Updating a preference erased grouping rules"
         do
             use first = new Form()
             use second = new Form()
@@ -111,11 +124,11 @@ let main() =
             let count = 6
             let info index : TabDisplayInfo =
                 { tint=Some palette.[Theme.tabAllocationOrder.[index]]; colorStyle="Fill"; numberBadge=None; bgColor=None
-                  text="Tab"; icon=SystemIcons.Application; textFont=font; textBrush=SystemBrushes.MenuText; splitTrail=None; isPinned=false; closeButton="ActiveAndHover" }
+                  text="Tab"; icon=SystemIcons.Application; textFont=font; textBrush=SystemBrushes.MenuText; splitOwner=System.IntPtr.Zero; splitTrail=None; isPinned=false; activeIndicator="Off"; closeButton="ActiveAndHover" }
             let ids = [0..count-1]
             let strip : TabStripSprite<int> = {
                 tabs=Map2(List2(ids |> List.map(fun i -> i,info i))); lorder=List2(ids); zorder=List2(ids); size=Sz(900,27)
-                slide=None; direction=TabUp; alignment=TabLeft; onlyIcons=false; transparent=true; held=None; position=None; rowSlide=None; centerShift=0.0; blocked=[]; dock=TabDockTop; scrollOffset=0
+                slide=None; direction=TabUp; alignment=TabLeft; onlyIcons=false; transparent=true; held=None; position=None; rowSlide=None; showAddButton=false; reserveAddButton=false; buttonScreen=None; windowRight=None; visibleSpan=None; centerShift=0.0; blocked=[]; dock=TabDockTop; scrollOffset=0; scrollExpansion=0.0f
                 appearance=appearance; hover=None; captured=None }
             let fills = strip.tabSprites.list |> List.filter(fun (_,sprite) -> not sprite.isTop) |> List.map(fun (_,sprite) -> sprite.fillColor)
             let spread (colors:Color list) =
@@ -124,11 +137,18 @@ let main() =
             let normal,dimmed = spread fills,spread (fills |> List.map(Theme.dimColor bar))
             check (normal>=30.0 && dimmed>=12.0)
                   (sprintf "Filled tabs in a %s theme are hard to tell apart: neighbours differ by %.0f, or %.0f in a dimmed group" (if dark then "dark" else "light") normal dimmed)
-        // Every tab colour takes white text as active, hovered and inactive tab, in either theme,
+            let sample = strip.tabSprites.list |> List.map snd |> List.find(fun t -> t.isTop)
+            for tint in palette do
+                let tab = {sample with displayInfo={sample.displayInfo with tint=Some tint}}
+                for state in [tab; {tab with isTop=false}; {tab with isTop=false;hover=Some TabBackground}] do
+                    check (TextContrast.ratio state.textColor state.fillColor>=TextContrast.minimum)
+                          (sprintf "Unreadable text on %A" tint)
+        // Automatically assigned colours take white text in either theme,
         // and any two stay apart, the quieter shades behind the active tab too.
         let palette = Theme.tabPalette false
         check (Theme.tabPalette true=palette) "The themes use different tab palettes"
-        for color in palette do
+        let automatic = Theme.tabAllocationOrder |> List.map(fun i -> palette.[i]) |> List.toArray
+        for color in automatic do
             for shade in [color;Theme.hoveredTabShade color;Theme.inactiveTabShade color] do
                 check (TextContrast.ratio Color.White shade>=TextContrast.minimum)
                       (sprintf "White text is hard to read on tab colour %A" shade)
@@ -140,7 +160,7 @@ let main() =
         let hue (c:Color) = let _,a,b = Theme.OkLab.ofColor c in atan2 b a
         check (hue inactive.[3]<hue palette.[3]-0.15 && abs(hue inactive.[1]-hue palette.[1])<0.01) "Inactive yellow did not turn towards amber, or a cool colour changed hue"
         // One grey for the text of every tab behind, readable on all their shades.
-        check (inactive |> Array.forall(fun shade -> TextContrast.ratio Theme.inactiveFillText shade>=TextContrast.minimum)) "The inactive tab text grey is hard to read on a tab colour"
+        check (automatic |> Array.map Theme.inactiveTabShade |> Array.forall(fun shade -> TextContrast.ratio Theme.inactiveFillText shade>=TextContrast.minimum)) "The inactive tab text grey is hard to read on a tab colour"
         check (closest inactive>=0.05) (sprintf "Two inactive tab colours are hard to tell apart (%.3f)" (closest inactive))
         // Nor may one sink into the dark bar behind it.
         check (inactive |> Array.forall(fun shade -> Theme.OkLab.distance shade Theme.dark.tabNormalBgColor>=0.02)) "An inactive tab colour disappears into the dark bar"
@@ -175,10 +195,11 @@ let main() =
                         let gap = abs(hueDegrees color-hueDegrees preview)
                         check (min gap (360.0-gap)<6.0 && shown>=min 0.06 (chroma*2.0))
                               (sprintf "The dot of %A is %A: %.0f° off its hue, chroma %.3f from %.3f" color preview (min gap (360.0-gap)) shown chroma)
-        let optionalKeys = ["combineIconsInTaskbar";"replaceAltTab";"groupWindowsInSwitcher";"enableNumberLeader";"enableHoverActivate";"tabHoverPreview";"pauseInFullScreen"]
+        let optionalKeys = ["combineIconsInTaskbar";"replaceAltTab";"groupWindowsInSwitcher";"enableNumberLeader";"enableHoverActivate";"tabHoverPreview";"pauseInFullScreen";"recordResources"]
         let checkMinimalDefaults() =
             for key in optionalKeys do check (api.getValue(key)=box false) (sprintf "%s must be opt-in" key)
             check (api.getValue("autoHideMode")=box "Maximized") "Auto-hide lost its existing maximized-window default"
+            check (api.getValue("autoHideStyle")=box "Strip" && api.getValue("singleTabMode")=box "Follow") "Hidden tab defaults changed"
             check (api.hotKey("newTab").def(SettingsCatalog.shortcutDefault "newTab")=0x064E) "New tab must retain Ctrl+Alt+N by default"
             check (api.getValue("showTabsOnSwitch")=box true) "Switching must show auto-hidden tabs by default"
             check (api.hotKey("searchTabs").def(SettingsCatalog.shortcutDefault "searchTabs")=0x0654) "Search must use Ctrl+Alt+T rather than common launcher shortcuts"
@@ -201,6 +222,13 @@ let main() =
         api.root <- JObject(JProperty("version","test"))
         settings.clearCaches()
         checkMinimalDefaults()
+        api.root <- JObject(JProperty("hideSingleTab",true))
+        settings.clearCaches()
+        check (api.getValue("singleTabMode")=box "Full") "The old single-tab switch lost its fully hidden mode"
+        api.setValue("singleTabMode",box "Strip")
+        api.setValue("autoHideStyle",box "Full")
+        settings.clearCaches()
+        check (api.getValue("singleTabMode")=box "Strip" && api.getValue("autoHideStyle")=box "Full" && api.root.getBool("hideSingleTab").IsNone) "Hide styles did not persist independently"
         api.root <- defaults
         settings.clearCaches()
         api.setValue("autoHideMode",box "Always")
@@ -281,7 +309,11 @@ let main() =
             check (palette.tabActiveBgColor.GetBrightness()<palette.tabHighlightBgColor.GetBrightness() &&
                    palette.tabHighlightBgColor.GetBrightness()<palette.tabNormalBgColor.GetBrightness()) "Dark states should become lighter from active to hovered to inactive"
         let oldDark = {Theme.darkPalette with tabNormalBgColor=Color.FromArgb(0x20,0x20,0x20);tabActiveBgColor=Color.FromArgb(0x45,0x45,0x45)}
-        let oldBlue = {Theme.bluePalette with tabNormalBgColor=Color.FromArgb(0x11,0x18,0x27);tabHighlightBgColor=Color.FromArgb(0x4B,0x59,0x70);tabActiveBgColor=Color.FromArgb(0x27,0x35,0x48)}
+        let previousBlue = {Theme.bluePalette with tabFlashBgColor=Color.FromArgb(0x99,0x1B,0x1B)}
+        let oldBlue = {previousBlue with tabNormalBgColor=Color.FromArgb(0x11,0x18,0x27);tabHighlightBgColor=Color.FromArgb(0x4B,0x59,0x70);tabActiveBgColor=Color.FromArgb(0x27,0x35,0x48)}
+        check ((Theme.upgradeDarkPalette previousBlue).tabFlashBgColor=Color.FromArgb(0x7F,0x43,0x4A)) "Ocean kept its old alert red"
+        let customFlash = {previousBlue with tabFlashBgColor=Color.Coral}
+        check (Theme.upgradeDarkPalette customFlash=customFlash) "Ocean replaced a custom attention colour"
         check (Theme.upgradeDarkPalette oldDark=Theme.darkPalette && Theme.upgradeDarkPalette oldBlue=Theme.bluePalette) "Old preset migration failed"
         let userPalette = {oldDark with tabTextColor=Color.Coral}
         check (Theme.upgradeDarkPalette userPalette=userPalette) "Preset migration replaced user colours"
@@ -367,7 +399,11 @@ let main() =
         check (api.hotKey "nextTab" = Some 0x2DD && int api.root.["hotKeys"].["nextTab"] = 0x2DD) "Shortcut not saved"
         api.setValue("language",box "zh")
         check (string api.root.["language"]="zh" && api.getValue("language")=box "zh") "Language setting not saved"
-        api.setValue("language",box "fr")
+        for code,_,_ in Localization.languages do
+            api.setValue("language",box code)
+            settings.clearCaches()
+            check (string api.root.["language"]=code && api.getValue("language")=box code) ("Language setting not saved: "+code)
+        api.setValue("language",box "xx")
         check (api.getValue("language")=box "system") "Invalid language not normalized"
         api.setValue("tabThemeMode",box "dark")
         api.setValue("tabDarkColors",box custom)
@@ -378,7 +414,20 @@ let main() =
         check (api.root.["tabDarkColors"].["tabHeight"] = null) "Geometry duplicated into colour palette"
         settings.clearCaches()
         check (settings.settings.appearance.mode=LightTheme && settings.settings.appearance.geometry.height=31) "Settings round-trip failed"
+        check (api.getValue "tabAddButton"=box "Hover") "Existing settings must keep hover-only + buttons"
+        for mode in ["Always";"Never";"Hover"] do
+            api.setValue("tabAddButton",box mode)
+            settings.clearCaches()
+            check (api.getValue "tabAddButton"=box mode && string api.root.["tabAddButton"]=mode)
+                  "The add button visibility did not survive reloading settings"
+        api.setValue("tabAddButton",box "invalid")
+        check (api.getValue "tabAddButton"=box "Hover") "Unknown add button visibility did not fall back to hover"
         // Bold tab text and the tabs' opacity are written and read back, the opacity within its range.
+        check (api.getValue "activeTabIndicator"=box "Off") "Active tab indicator should default to Off"
+        check (SettingsCatalog.normalizeChoice "activeTabIndicator" "Dot"="Side") "Existing dot settings should switch to the side bar"
+        api.setValue("activeTabIndicator",box "Side")
+        check (string api.root.["activeTabIndicator"]="Side") "Active indicator was not persisted"
+        api.setValue("activeTabIndicator",box "Off")
         check (api.getValue "tabTextWeight"=box "Active") "Tab text is not bold on the active tab by default"
         api.setValue("tabTextWeight",box "All")
         api.setValue("tabOpacity",box 10)
@@ -479,24 +528,37 @@ let main() =
                 member _.setIsTabbingEnabledForProcesses _ _ = ()
                 member _.getIsTabbingEnabledForProcess _ = false })
         let general = GeneralView() :> ISettingsView
+        do
+            let row id = general.control.Controls.Find(id,true).[0].Parent :?> SettingsRow
+            let saved = api.getValue("autoHideMode")
+            for mode in ["Never";"Always";"Maximized"] do
+                api.setValue("autoHideMode",box mode)
+                for id in ["auto-hide-style";"show-tabs-on-switch"] do
+                    check ((row id).Collapsed=(mode="Never") && (row id).Padding.Left=Dpi.scale 20 &&
+                           SettingsCatalog.parent id=Some "auto-hide-tabs") "Auto-hide options lost their shared indentation, visibility or search parent"
+                check (not (row "hide-single-tab").Collapsed && (row "hide-single-tab").Padding.Left=0) "Single-window tabs depend on auto-hide"
+            api.setValue("autoHideMode",saved)
         let position = controls general.control |> Seq.pick(function :? SettingsCombo as c when c.Name="tab-position" -> Some c | _ -> None)
         let appearance = AppearanceView() :> ISettingsView
         check (controls general.control |> Seq.forall(fun c -> c.Name<>"tabColumnWidth")) "Column width remains on General"
         check ((SettingsCatalog.find "tabColumnWidth").page=AppearanceSettings) "Column width search opens the wrong page"
+        check ((SettingsCatalog.find "icons-only").page=AppearanceSettings) "Icons-only search should open Appearance"
         let width = controls appearance.control |> Seq.pick(function :? SettingsNumberInput as c when c.Name="tabColumnWidth" -> Some c | _ -> None)
         check (width.Width=Dpi.scale 144 && position.Width=width.Width) "Number and short-choice editors do not share their default width"
         check (position.ItemText(0)=tr Strings.TabMenu.top) "Tab position still labels the top strip as horizontal"
+        check (position.ItemText(0)=tr Strings.TabMenu.top && position.ItemText(1)=tr Strings.TabMenu.bottom) "Tab position does not list top and bottom first"
         let alignment = controls general.control |> Seq.pick(function :? SettingsCombo as c when c.Name="tab-alignment" -> Some c | _ -> None)
         let savedAlignment = api.getValue("alignment")
         let alignmentIndex = alignment.SelectedIndex
-        for index in [1;2;0] do
+        // Top and bottom keep a row, which aligns left to right; left and right stand a column.
+        for index in [2;3;1;0] do
             position.SelectedIndex <- index
-            let first,last = if index=0 then Strings.Common.left,Strings.Common.right else Strings.Common.top,Strings.Common.bottom
+            let first,last = if index<2 then Strings.Common.left,Strings.Common.right else Strings.Common.top,Strings.Common.bottom
             check (alignment.ItemText(0)=tr first && alignment.ItemText(1)=tr Strings.Common.center && alignment.ItemText(2)=tr last)
                   "Alignment labels did not follow the live tab position"
             check (alignment.SelectedIndex=alignmentIndex && api.getValue("alignment")=savedAlignment)
                   "Relabeling alignment changed the saved alignment or selection"
-        position.SelectedIndex <- 1
+        position.SelectedIndex <- 2
         let reopened = GeneralView() :> ISettingsView
         let reopenedAlignment = controls reopened.control |> Seq.pick(function :? SettingsCombo as c when c.Name="tab-alignment" -> Some c | _ -> None)
         check (reopenedAlignment.ItemText(0)=tr Strings.Common.top && reopenedAlignment.ItemText(2)=tr Strings.Common.bottom)
@@ -525,6 +587,7 @@ let main() =
             member _.groupChanged = Event<IGroup>().Publish
             member _.foregroundGroup = None
             member _.adoptIntoPane(_,_,_) = ()
+            member _.addExistingWindow(_,_) = ()
             member _.adoptBeside(_,_,_,_) = () })
         // Closing a diagnostics page must not dispose the process-wide cached font.
         for _ in 1..3 do
@@ -539,7 +602,7 @@ let main() =
                 let f = float32 i
                 ResourceMonitor.history.add
                     { time=now.AddSeconds(float(i-359)*10.0); cpu=(if i%40=0 then 3.0f else 0.2f)
-                      privateMB=70.0f+f*0.05f; workingSetMB=110.0f+f*0.05f; managedMB=18.0f+float32(i%30)*0.3f; picturesKB=600.0f+f
+                      privateMB=70.0f+f*0.05f; physicalMB=110.0f+f*0.05f; managedMB=18.0f+float32(i%30)*0.3f; picturesKB=600.0f+f
                       threads=27.0f; handles=800.0f; gdi=120.0f; user=340.0f; hooks=160.0f; desktopHooks=8.0f; groups=6.0f; tabs=14.0f
                       memory={ heapMB=30.0f; codeMB=3.0f; libraryDataMB=17.0f; stacksMB=4.0f } }
         let support = DiagnosticsView() :> ISettingsView
@@ -557,35 +620,135 @@ let main() =
         api.setValue("tabThemeMode",box "dark")
         Application.DoEvents()
         check (form.BackColor=SettingsUi.palette().background) "Live theme update missed form"
+        // Check the real column, since a longer choice on the right can wrap the note on the left.
+        let checkCompactNotes ids =
+            for id in ids do
+                let text = (SettingsCatalog.find id).text.description.en
+                let note = controls form |> Seq.find(fun c -> c.Visible && c :? SettingsEllipsisLabel && c.Text=text)
+                let size = TextRenderer.MeasureText(text,note.Font,Size.Empty,TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine)
+                check (size.Width<=note.ClientSize.Width && note.Height<size.Height*3/2)
+                      (sprintf "English description for %s needs %A on one line, got %A" id size note.ClientSize)
         // Every page paints in either theme; how it looks is left to the eye.
         for mode in ["light";"dark"] do
             api.setValue("tabThemeMode",box mode)
             for page in [Strings.Pages.general;Strings.Pages.appearance;Strings.Pages.diagnostics] do
                 (controls form |> Seq.find(fun c -> c :? Button && c.Text=tr page) :?> Button).PerformClick()
                 Application.DoEvents()
+                if Localization.current()="en" then
+                    if page=Strings.Pages.general then
+                        let previous = api.getValue("replaceAltTab")
+                        api.setValue("replaceAltTab",box true)
+                        Application.DoEvents()
+                        checkCompactNotes ["tab-alignment";"auto-hide-style";"title-bar-drop";"switcher-style";"switcher-shortcuts"]
+                        let originalWidth = form.Width
+                        form.Width <- form.MinimumSize.Width
+                        Application.DoEvents()
+                        checkCompactNotes ["switcher-style"]
+                        form.Width <- originalWidth
+                        api.setValue("replaceAltTab",previous)
+                    elif page=Strings.Pages.appearance then checkCompactNotes ["tabStyle";"tab-close-button"]
+                    else checkCompactNotes ["settings-backup";"settings-reset"]
                 use image = new Bitmap(form.Width,form.Height)
                 let painted = try form.DrawToBitmap(image,Rectangle(Point.Empty,image.Size)); true with _ -> false
                 check painted (sprintf "The %s page failed to paint in the %s theme" (tr page) mode)
                 if page=Strings.Pages.diagnostics then
                     image.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","settings-support-"+mode+".png"),ImageFormat.Png)
-                    // The resources at a glance first, with the values now; the charts folded under it.
+                    // The resources at a glance first, with the values now; the charts off under it.
                     let overview = controls form |> Seq.tryPick(function :? ResourceOverview as overview -> Some overview | _ -> None)
                     let latestPrivate = tr Strings.Diagnostics.privateMemory + sprintf " %.1f MB" (70.0f+359.0f*0.05f)
-                    check (overview |> Option.exists(fun overview -> overview.Visible && overview.Height>=Dpi.scale 200 && overview.AccessibleDescription.Contains(latestPrivate)))
-                          (sprintf "The Support page's overview does not say the values now: %A" (overview |> Option.map(fun overview -> overview.AccessibleDescription)))
+                    // It reads for itself once shown, with nothing recorded in the background: its
+                    // groups and tabs are this desktop's none, not the history's 6 and 14.
+                    let showsLive (overview:ResourceOverview) =
+                        let text = overview.AccessibleDescription
+                        overview.Visible && overview.Height>=Dpi.scale 200 &&
+                        text.StartsWith(tr Strings.Diagnostics.privateMemory) &&
+                        text.EndsWith(sprintf "%s 0; %s 0" (tr Strings.Diagnostics.groups) (tr Strings.Diagnostics.tabs))
+                    let waited = Diagnostics.Stopwatch.StartNew()
+                    while not (overview |> Option.exists showsLive) && waited.ElapsedMilliseconds<5000L do
+                        Application.DoEvents()
+                        Threading.Thread.Sleep(10)
+                    check (overview |> Option.exists showsLive)
+                          (sprintf "The Support page's overview does not show a reading of its own: %A" (overview |> Option.map(fun overview -> overview.AccessibleDescription)))
+                    check (not (ResourceMonitor.isRecording())) "Resources were recorded in the background before the charts were switched on"
                     let charts = controls form |> Seq.pick(function :? ResourceCharts as charts -> Some charts | _ -> None)
                     let report = controls form |> Seq.pick(function :? SettingsTextView as view -> Some view | _ -> None)
                     let page = controls form |> Seq.pick(function :? SettingsListPage as page when page.Visible -> Some page | _ -> None)
-                    // Each section folds; at first only the resources are open.
+                    // The charts stay off, and the report folded, until asked for.
                     check (not charts.Visible && not report.Visible && not page.ListShown) "The charts or the report were open before they were asked for"
                     let folder caption = controls form |> Seq.pick(function :? SettingsExpanderButton as button when button.AccessibleName=tr caption -> Some button | _ -> None)
+                    // Their switch is the setting, so the palette turns them on too.
+                    let recording = controls form |> Seq.pick(function :? SettingsToggle as toggle when toggle.Name="record-resources" -> Some toggle | _ -> None)
+                    // It stands in the charts' heading, there while they are folded too.
                     let expander = folder Strings.Diagnostics.charts
+                    check (recording.Visible && not recording.Checked && obj.ReferenceEquals(recording.Parent.Parent,expander.Parent.Parent))
+                          "The charts' switch is not in their heading, or on before it was asked for"
+                    // The report is written when it is opened, not with the page.
+                    if mode="light" then check (report.TextBox.Text="") "The folded report was written as the page opened"
+                    // The charts fold as the other sections do: opened and still off, no chart shows.
                     expander.PerformClick()
+                    Application.DoEvents()
+                    check (expander.Open && not charts.Visible) "Opening the charts showed them while switched off"
+                    expander.PerformClick()
+                    Application.DoEvents()
+                    // Switched on while folded, they open.
+                    api.setValue("recordResources",box true)
                     (folder Strings.Diagnostics.reportTitle).PerformClick()
                     Application.DoEvents()
+                    check recording.Checked "The charts' switch did not follow its setting"
+                    check (report.TextBox.Text.Contains("\"version\"")) "Opening the report did not write it"
+                    // Inset under the resources, as a part of them.
+                    let leftIn (control:Control) = page.PointToClient(control.PointToScreen(Point.Empty)).X
+                    check (leftIn charts>=leftIn overview.Value+Dpi.scale 12 && leftIn expander.Parent>=leftIn (folder Strings.Diagnostics.resourcesTitle).Parent+Dpi.scale 12)
+                          (sprintf "The charts are not inset under the resources: charts at %d, overview at %d" (leftIn charts) (leftIn overview.Value))
                     check (charts.Visible && charts.Height>=Dpi.scale 96 && charts.Width>Dpi.scale 180 && charts.AccessibleDescription.Contains(latestPrivate))
-                          "Opening the charts did not show a chart for each, with the values now"
-                    check (report.Visible && page.ListShown) "Opening the report did not show it"
+                          "Switching the charts on did not show a chart for each, with the values now"
+                    // Each chart's range is short, its unit given once, and none where it did not move.
+                    for metric,low,high,expected in [PrivateMemory,70.0f,88.0f,"70.0–88.0 MB";Cpu,0.2f,3.0f,"0.2–3.0%"
+                                                     TabPictures,600.0f,959.0f,"600–959 KB";Handles,800.0f,812.0f,"800–812";Handles,800.0f,800.0f,""] do
+                        check (ResourceFormat.range metric low high=expected) (sprintf "The %A range read %s" metric (ResourceFormat.range metric low high))
+                    // In the report's order, by what they tell.
+                    check (charts.Order=ResourceSample.metrics) (sprintf "The charts are in the order %A" charts.Order)
+                    // They cover all that was recorded, here an hour less a reading, with no range to
+                    // choose: the first reading at the left end of each line, the latest at its right.
+                    let recorded = ResourceMonitor.history.recent
+                    // Under the switch, since when: they always run to now, so no end is given.
+                    let since = tr (Strings.Diagnostics.chartsSince (recorded.[0].time.ToLocalTime().ToString("HH:mm")))
+                    check (controls form |> Seq.exists(fun c -> c :? Label && c.Visible && c.Text=since)) (sprintf "The charts do not say %s" since)
+                    check (abs((charts.Span-TimeSpan.FromSeconds(3590.0)).TotalSeconds)<1.0) (sprintf "An hour of readings is charted over %A" charts.Span)
+                    // Drawn to a bitmap: off screen, as this window is, Windows paints nothing.
+                    let pointAtChart (x:int) (y:int) =
+                        WinUserApi.SendMessage(charts.Handle,0x0200,0,(y <<< 16) ||| x) |> ignore
+                        use drawn = new Bitmap(charts.Width,charts.Height)
+                        charts.DrawToBitmap(drawn,Rectangle(Point.Empty,drawn.Size))
+                    let line = charts.ChartBounds.Head
+                    let middle = line.Top+line.Height/2
+                    pointAtChart line.Left middle
+                    check (charts.Picked=Some recorded.[0].time) (sprintf "At the left end, the chart picked %A, not the first reading" charts.Picked)
+                    pointAtChart (line.Right-1) middle
+                    // Readings can be closer than a pixel there, by how wide the chart is at this
+                    // scale: any within two pixels' time of the latest is it, to the eye.
+                    let latest = recorded.[recorded.Length-1].time
+                    let twoPixels = TimeSpan.FromSeconds(charts.Span.TotalSeconds/float line.Width*2.0)
+                    check (charts.Picked |> Option.exists(fun time -> time>=latest-twoPixels))
+                          (sprintf "At the right end, the chart picked %A, not near the latest reading %A (two pixels are %A)" charts.Picked latest twoPixels)
+                    WinUserApi.SendMessage(charts.Handle,0x02A3,0,0) |> ignore
+                    let raw = folder Strings.Diagnostics.rawReport
+                    check (raw.Visible && not report.Visible && not page.ListShown) "The report did not offer raw JSON separately"
+                    let environment = controls form |> Seq.find(fun c -> c.Visible && c.Text.StartsWith(tr Strings.Diagnostics.environmentTitle) && c.Text.Contains(".NET"))
+                    let summary = environment.Parent.Parent
+                    let crashRow = (folder Strings.Diagnostics.recentCrashes).Parent
+                    let hasCrashes = (JObject.Parse(report.TextBox.Text)).getObject("crashes").IsSome
+                    check (crashRow.Visible=hasCrashes) "The recent crashes row did not match the report"
+                    use summaryImage = new Bitmap(summary.Width,summary.Height)
+                    summary.DrawToBitmap(summaryImage,Rectangle(Point.Empty,summary.Size))
+                    summaryImage.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug",sprintf "settings-report-summary-%s.png" mode),ImageFormat.Png)
+                    let displays = folder Strings.Diagnostics.displays
+                    displays.PerformClick()
+                    check (controls summary |> Seq.exists(fun c -> c.Visible && c.Text.Contains(" @ "))) "Display details did not show monitor coordinates"
+                    displays.PerformClick()
+                    raw.PerformClick()
+                    Application.DoEvents()
+                    check (report.Visible && page.ListShown) "Opening raw JSON did not show the report"
                     // Taller than the window, the page scrolls, and at its end the report shows whole.
                     // Its scroll bar is the settings pages' own, over the margin, not Windows' grey one.
                     let reportCard = report.Parent
@@ -606,28 +769,93 @@ let main() =
                     check (reportCard.Location=inContent && obj.ReferenceEquals(reportCard.Parent.Parent,page) && reportCard.Parent.Top = -page.ScrollOffset)
                           "Scrolling moved the page's parts one by one"
                     page.ScrollTo(0)
-                    for name,part in ["overview",(overview.Value :> Control);"charts",(charts :> Control)] do
+                    // The pointer over private memory's total shades it with room on every side.
+                    let pointAt (x:int) (y:int) = WinUserApi.SendMessage(overview.Value.Handle,0x0200,0,(y <<< 16) ||| x) |> ignore
+                    pointAt (Dpi.scale 30) (Dpi.scale 20)
+                    for name,part in ["overview",(overview.Value :> Control);"charts",(charts :> Control);"charts-section",charts.Parent.Parent] do
                         use picture = new Bitmap(part.Width,part.Height)
                         part.DrawToBitmap(picture,Rectangle(Point.Empty,picture.Size))
                         picture.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug",sprintf "settings-support-%s-%s.png" name mode),ImageFormat.Png)
-                    // Folding the resources takes their open charts with them; opened again, both return.
+                    // Folding the resources takes their charts with them; opened again, both return.
                     let resources = folder Strings.Diagnostics.resourcesTitle
                     resources.PerformClick()
                     Application.DoEvents()
                     check (not overview.Value.Visible && not charts.Visible) "Folding the resources left their overview or charts shown"
                     resources.PerformClick()
                     Application.DoEvents()
-                    check (overview.Value.Visible && charts.Visible) "Opening the resources again did not bring back their open charts"
+                    check (overview.Value.Visible && charts.Visible) "Opening the resources again did not bring back their charts"
+                    // Folded, the charts go and keep recording; switched off, they stay away when opened.
+                    expander.PerformClick()
+                    Application.DoEvents()
+                    check (not charts.Visible && recording.Visible && recording.Checked) "Folding the charts left them shown, hid their switch or switched them off"
+                    api.setValue("recordResources",box false)
+                    expander.PerformClick()
+                    Application.DoEvents()
+                    check (expander.Open && not charts.Visible) "Switching the charts off left them shown"
                     expander.PerformClick()
                     (folder Strings.Diagnostics.reportTitle).PerformClick()
                     Application.DoEvents()
-                    check (not charts.Visible && not report.Visible && page.ScrollOffset<=page.ScrollMaximum) "Folding the charts or the report left them shown"
-        // Text in Windows 11's face where it is installed, sections headed in Semibold, not Bold.
+                    check (not expander.Open && not report.Visible && page.ScrollOffset<=page.ScrollMaximum) "Folding the charts or the report left them shown"
         let variable = FontFamily.Families |> Array.exists(fun family -> family.Name="Segoe UI Variable Text")
-        check (SettingsUi.bodyFont().Name=(if variable then "Segoe UI Variable Text" else "Segoe UI")) (sprintf "Settings text is set in %s" (SettingsUi.bodyFont().Name))
-        // Small text in the face's small optical size, as Windows sets its captions, so it stays clear.
-        check (SettingsUi.smallFamily()=(if variable then "Segoe UI Variable Small" else "Segoe UI")) (sprintf "Small text is set in %s" (SettingsUi.smallFamily()))
-        check (not (SettingsUi.sectionFont().Bold) && SettingsUi.sectionFont().Name.EndsWith("Semibold")) (sprintf "Section headings are set in %A" (SettingsUi.sectionFont()))
+        // A language change rebuilds the page and must pick the face for its new text.
+        let preference = api.getValue("language") :?> string
+        let thread = System.Threading.Thread.CurrentThread
+        let originalCulture = thread.CurrentUICulture
+        let installed = FontFamily.Families |> Array.map(fun f -> f.GetName(1033)) |> Set.ofArray
+        let verifyFace code =
+            let face =
+                match code with
+                | "zh" -> "Microsoft YaHei UI" | "zh-Hant" -> "Microsoft JhengHei UI" | "ja" -> "Yu Gothic UI"
+                | "ko" -> "Malgun Gothic" | "th" -> "Leelawadee UI" | "hi" -> "Nirmala UI" | "ar" -> "Segoe UI"
+                | _ -> SettingsUi.defaultFamily()
+            let expected = if installed.Contains face then face else SettingsUi.defaultFamily()
+            let heading,body = SettingsUi.sectionFont(),SettingsUi.bodyFont()
+            check (heading.FontFamily.GetName(1033)=expected && heading.Bold && body.FontFamily.GetName(1033)=expected && not body.Bold)
+                  (sprintf "Unexpected settings fonts for %s: %A / %A" code heading body)
+            let small = if expected=SettingsUi.defaultFamily() && variable then "Segoe UI Variable Small" else expected
+            check (SettingsUi.smallFamily()=small) (sprintf "Unexpected small text face for %s" code)
+        let meanings =
+            typeof<LocalizedText>.Assembly.GetType("Bemo.Strings+Diagnostics").GetProperties()
+            |> Array.filter(fun property -> property.Name.EndsWith("Meaning") && property.PropertyType=typeof<LocalizedText>)
+        check (meanings.Length>=18) (sprintf "Found only %d meanings" meanings.Length)
+        let verifyResourceText code =
+            use overview = new ResourceOverview()
+            let width = overview.OneLineFootWidth
+            let caption = SettingsUi.font (SettingsUi.uiFamily()) 9.5f FontStyle.Regular
+            // At the first two-column width the description has one line, and the memory
+            // label shares half the space with a colour swatch, a reading and a percentage.
+            let available = (width-Dpi.scale 48)/2-Dpi.scale 22-Dpi.scale 90-Dpi.scale 52
+            for name in [Strings.Diagnostics.dotNetObjects;Strings.Diagnostics.heapFree;Strings.Diagnostics.tabPictures
+                         Strings.Diagnostics.compiledCode;Strings.Diagnostics.libraryData;Strings.Diagnostics.threadStacks;Strings.Diagnostics.otherMemory] do
+                let size = TextRenderer.MeasureText(tr name,SettingsUi.rowFont(),Size(Int32.MaxValue,Int32.MaxValue),
+                                                    TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine)
+                check (size.Width<=available) (sprintf "Resource label clipped in %s: %s (%d > %d)" code (tr name) size.Width available)
+            for property in meanings do
+                let text = tr (property.GetValue(null) :?> LocalizedText)
+                // GDI can draw one line taller than Font.Height, especially at 96 DPI.
+                let line = TextRenderer.MeasureText(text,caption,Size.Empty,TextFormatFlags.NoPrefix ||| TextFormatFlags.SingleLine)
+                let size = TextRenderer.MeasureText(text,caption,Size(width,Int32.MaxValue),TextFormatFlags.NoPrefix ||| TextFormatFlags.WordBreak)
+                let foot = Size(width,Dpi.scale 26)
+                check (line.Width<=foot.Width && size.Height<=line.Height && size.Height<=foot.Height)
+                      (sprintf "%s in %s at %d DPI: single line %A, laid out %A, foot %A" property.Name code (Dpi.value()) line size foot)
+        let pageDpi = Dpi.value()
+        try
+            for code,_,_ in Localization.languages do
+                Localization.setPreference code
+                verifyFace code
+                try
+                    for dpi in List.distinct [96;120;pageDpi] do
+                        Dpi.set dpi
+                        verifyResourceText code
+                finally Dpi.set pageDpi
+            Localization.setPreference "system"
+            for culture,code in ["zh-TW","zh-Hant"; "ar-SA","ar"; "en-US","en"] do
+                thread.CurrentUICulture <- System.Globalization.CultureInfo.GetCultureInfo(culture)
+                verifyFace code
+        finally
+            thread.CurrentUICulture <- originalCulture
+            Localization.setPreference preference
+        check (SettingsUi.sectionFont().Bold && SettingsUi.subsectionFont().Bold && not (SettingsUi.bodyFont().Bold)) (sprintf "Section headings are set in %A" (SettingsUi.sectionFont()))
         check (form.Font.Name=SettingsUi.bodyFont().Name) (sprintf "The settings window's text is set in %s" form.Font.Name)
         // Tabs too, while the menu font is Windows' own; a menu font the user chose stays.
         do
@@ -919,7 +1147,7 @@ let main() =
             use confirm = new SettingsAlertDialog(AlertKind.Warning,tr Strings.General.resetTitle,tr Strings.General.resetMessage,false,
                                                   tr Strings.General.resetConfirm,tr Strings.General.resetAlsoClear,
                                                   [Some SettingsViewType.ProgramSettings,tr Strings.Pages.appRules
-                                                   Some SettingsViewType.LayoutSettings,tr Strings.Pages.workspaces],
+                                                   Some SettingsViewType.LayoutSettings,tr Strings.Pages.workspaces + " + " + tr Strings.GroupTemplates.title],
                                                   StartPosition=FormStartPosition.Manual,Location=Point(-20000,-20000),TopMost=false,ShowInTaskbar=false)
             confirm.Show()
             Application.DoEvents()
@@ -940,6 +1168,12 @@ let main() =
                         let firstFrames = ResizeArray<int option>()
                         let mutable selected = None
                         let view = {new ITaskSwitchView with
+                            member _.showGroupScope _ = ()
+                            member _.showHints _ = ()
+                            member _.beginSearch(_,_) = ()
+                            member _.endSearch() = ()
+                            member _.navigationSteps = 1,1
+                            member _.replaceRows _ = ()
                             member _.show() = firstFrames.Add(selected)
                             member _.hide() = ()
                             member _.select index = selected <- Some index; selections.Add(index)
@@ -965,18 +1199,131 @@ let main() =
             // click brings it, its other pane with it, rather than being set in front on its own.
             do
                 use input = new Control()
+                let mutable replacedSearchRows = 0
+                let mutable filterRows = ignore
+                let mutable displayedHints : string array = [||]
+                let mutable shownGroupScope = false
+                let mutable switcherHidden = false
                 let view = {new ITaskSwitchView with
+                    member _.showGroupScope enabled = shownGroupScope <- enabled
+                    member _.showHints labels = displayedHints <- labels
+                    member _.beginSearch(changed,_) = filterRows <- changed
+                    member _.endSearch() = filterRows <- ignore
+                    member _.navigationSteps = 1,1
+                    member _.replaceRows _ = replacedSearchRows <- replacedSearchRows+1
                     member _.show() = ()
-                    member _.hide() = ()
+                    member _.hide() = switcherHidden <- true
                     member _.select _ = ()
                     member _.inputControl = input
                     member _.deactivated = Event<unit>().Publish
                     member _.hovered = Event<int>().Publish
                     member _.clicked = Event<int>().Publish}
                 let activated = ResizeArray<IntPtr>()
-                let action = TaskSwitchAction(List2([TaskWindowItem(IntPtr 1,None);TaskWindowItem(IntPtr 2,None)]),"List",view=view,activate=activated.Add)
+                let activateAfterClose hwnd =
+                    check switcherHidden "Switcher activated its target before dismissing the popup"
+                    activated.Add hwnd
+                let action = TaskSwitchAction(List2([TaskWindowItem(IntPtr 1,None);TaskWindowItem(IntPtr 2,None)]),"List",view=view,activate=activateAfterClose)
                 action.switchEnd(false)
                 check (Seq.toList activated=[IntPtr 2]) (sprintf "The switcher did not hand the window chosen to the desktop: %A" (Seq.toList activated))
+                let grouped = TaskSwitchAction(List2([TaskWindowItem(1n,None);TaskWindowItem(2n,None)]),"List",view=view,activate=activated.Add,origin=1n,
+                    groupWindows=(fun hwnd -> if hwnd=1n then [TaskWindowItem(1n,None);TaskWindowItem(3n,None)] else []))
+                check (grouped.selectedHwnd=2n) "Opening Alt+Tab did not advance away from the active window"
+                check (grouped.toggleGroup() && shownGroupScope && grouped.selectedHwnd=1n) "G did not expand the original active window group"
+                grouped.switchPrev()
+                check (grouped.selectedHwnd=3n) "Expanded group did not navigate its members"
+                check (grouped.toggleGroup() && not shownGroupScope && grouped.selectedHwnd=2n) "G did not restore the parent selection"
+                grouped.toggleGroup() |> ignore
+                grouped.switchPrev()
+                grouped.releaseAlt()
+                check (activated.[activated.Count-1]=3n) "Alt release did not activate the selected group member"
+                activated.RemoveAt(activated.Count-1)
+                for style in ["List";"Icons";"Magic"] do
+                    let targetGroup = TaskSwitchAction(List2([TaskWindowItem(1n,None);TaskWindowItem(2n,None)]),style,view=view,activate=ignore,origin=1n,
+                        groupWindows=(fun hwnd -> if hwnd=2n then [TaskWindowItem(2n,None);TaskWindowItem(4n,None)] else []))
+                    check (targetGroup.toggleGroup(target=true) && targetGroup.selectedHwnd=2n) "T did not enter the selected target's group"
+                    targetGroup.switchPrev()
+                    check (targetGroup.selectedHwnd=4n) "Target group did not expose its other windows"
+                    check (targetGroup.toggleGroup(target=true) && targetGroup.selectedHwnd=2n) "T did not return to the parent selection"
+                    check (not(targetGroup.toggleGroup())) "G incorrectly used the selected target instead of the original window"
+                    targetGroup.switchEnd(true)
+                let mutable remembered = true
+                let resume origin backward =
+                    TaskSwitchAction(List2([TaskWindowItem(9n,None);TaskWindowItem(origin,None)]),"List",view=view,activate=activated.Add,
+                        origin=origin,backward=backward,startInGroup=remembered,scopeChanged=(fun value -> remembered <- value),
+                        groupWindows=(fun hwnd -> if hwnd=9n then [] else [TaskWindowItem(1n,None);TaskWindowItem(3n,None);TaskWindowItem(2n,None)]))
+                let resumed = resume 3n false
+                check (shownGroupScope && resumed.selectedHwnd=2n) "Remembered group did not advance in tab order from the active window"
+                resumed.switchEnd(true)
+                let reverse = resume 1n true
+                check (reverse.selectedHwnd=2n) "Remembered group did not wrap backwards"
+                reverse.switchEnd(true)
+                let fallback = resume 9n false
+                check (remembered && not (fallback.toggleGroup())) "Ungrouped fallback erased the remembered scope"
+                fallback.switchEnd(true)
+                let leave = resume 2n false
+                check (leave.toggleGroup() && not remembered) "Returning to all windows did not remember the scope"
+                leave.switchEnd(true)
+                // Turning off the shortcuts must not leave Alt+Tab confined to the last group.
+                let mutable chosen = 0n
+                let openSwitcher enabled =
+                    TaskSwitchAction(List2([TaskWindowItem(1n,None);TaskWindowItem(2n,None)]),"List",view=view,
+                        origin=1n,shortcutsEnabled=enabled,startInGroup=remembered,scopeChanged=(fun value -> remembered <- value),
+                        groupWindows=(fun hwnd -> [TaskWindowItem(hwnd,None);TaskWindowItem(3n,None)]),
+                        search=(fun () -> fun _ -> []),activate=(fun hwnd -> chosen <- hwnd))
+                let before = openSwitcher true
+                check (before.toggleGroup() && remembered) "G did not remember the group before disabling shortcuts"
+                before.switchEnd(true)
+                let disabled = openSwitcher false
+                check (not shownGroupScope && not remembered && disabled.selectedHwnd=2n) "Disabled shortcuts kept the previous group"
+                check (not (disabled.toggleGroup()) && not (disabled.toggleGroup(target=true))) "G or T entered a group with shortcuts disabled"
+                check (not (disabled.enterHints("123"))) "F entered hint mode with shortcuts disabled"
+                disabled.enterSearch()
+                disabled.releaseAlt()
+                check (chosen=2n) "Q trapped Alt+Tab in search with shortcuts disabled"
+                let restored = openSwitcher true
+                check (not shownGroupScope && restored.toggleGroup(target=true)) "Re-enabling shortcuts restored a stale group or lost T"
+                restored.switchEnd(true)
+                let follow = TaskSwitchAction(List2([for i in 1..5 -> TaskWindowItem(nativeint i,None)]),"List",view=view,activate=activated.Add)
+                check (follow.enterHints("AS")) "F did not enter hint mode"
+                check (displayedHints = [|"AA";"AS";"SA";"SSA";"SSS"|]) "Switcher did not keep the earliest hints short at the two-key capacity boundary"
+                follow.releaseAlt()
+                check (follow.hintKey(int Keys.S) && follow.hintKey(int Keys.S) && follow.hintKey(int Keys.S)) "Multi-key hint was not handled"
+                check (activated.[activated.Count-1]=5n) "Hint did not activate its window after Alt was released"
+                activated.RemoveAt(activated.Count-1)
+                let cancelHints = TaskSwitchAction(List2([TaskWindowItem(1n,None)]),"Icons",view=view,activate=activated.Add)
+                check (cancelHints.enterHints("123")) "The switcher did not show hints"
+                cancelHints.releaseAlt()
+                check (not (cancelHints.hintKey(int Keys.CapsLock)) && not cancelHints.browsingWithoutAlt)
+                    "CapsLock must reach the remapper before its Escape cancels hints"
+                check (cancelHints.hintKey(int Keys.Escape) && cancelHints.browsingWithoutAlt && cancelHints.enterHints("123") && Seq.toList activated=[2n])
+                      "Esc in hint mode should leave the current window active"
+                cancelHints.switchEnd(true)
+                let browse = TaskSwitchAction(List2([TaskWindowItem(1n,None);TaskWindowItem(2n,None)]),"List",view=view,activate=activated.Add,search=(fun () -> fun _ -> [{window=TaskWindowItem(3n,None);title="Matched";highlights=[]}]))
+                let rowsBeforeSearch = replacedSearchRows
+                let chord = SwitchSearchChord()
+                let key message vk alt = chord.Handle(message,int vk,alt,browse.toggleSearch)
+                let down,up = Bemo.WindowMessages.WM_KEYDOWN,Bemo.WindowMessages.WM_KEYUP
+                check ((key down Keys.Q false).IsNone && (key down Keys.Space true).IsNone) "Search intercepted an unrelated key"
+                check (key down Keys.Q true=Some 1 && key down Keys.Q true=Some 1 && key up Keys.Q false=Some 1)
+                      "A competing hotkey could receive the mapped Q press, repeat or release"
+                check (not chord.Held && (key down Keys.Q false).IsNone) "Typing Q after the shortcut remained intercepted"
+                check (replacedSearchRows=rowsBeforeSearch && browse.selectedHwnd=2n) "Entering search rebuilt the stack or reset its selection"
+                filterRows ""
+                check (browse.selectedHwnd=2n) "Empty search moved the selection to the first card"
+                browse.releaseAlt()
+                check (Seq.toList activated=[2n]) "Releasing Alt after entering search activated the browsing selection"
+                filterRows "match"
+                check (browse.selectedHwnd=3n) "Inline search did not select the matching group member"
+                check (key down Keys.Q true=Some 1 && key down Keys.Q true=Some 1 && key up Keys.Q false=Some 1)
+                    "Returning from search leaked the Q chord"
+                browse.releaseAlt()
+                check (browse.browsingWithoutAlt && browse.selectedHwnd=2n && Seq.toList activated=[2n])
+                    "The second Alt+Q did not return to the original selection"
+                key down Keys.Q true |> ignore
+                key up Keys.Q false |> ignore
+                filterRows "match"
+                browse.switchEnd(false)
+                check (Seq.toList activated=[2n;3n]) "Enter activated a stale browsing selection"
             do
                 let control = TaskSwitchListControl(List2())
                 let tree = (control :> ITaskSwitchListControl).control :?> SettingsTreeList
@@ -984,6 +1331,24 @@ let main() =
                 tree.Rebuild()
                 let switcher = TaskSwitchForm(control)
                 use switcherForm = Control.FromHandle(switcher.hwnd) :?> Form
+                let bounds = (tree.RowBounds tree.Roots.[0]).Value
+                check (tree.Left+bounds.Left=switcherForm.ClientSize.Width-tree.Left-bounds.Right)
+                      "The vertical switcher's rows have uneven side padding"
+                let layout = typeof<SettingsTreeList>.GetMethod("nameLayout",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic)
+                let measure() = layout.Invoke(tree,[|box tree.Roots.[0];box 0;box 0|]) :?> (Rectangle * Rectangle)
+                let adjustedIcon,adjustedText = measure()
+                tree.IconOffsetY <- 0
+                let centeredIcon,centeredText = measure()
+                tree.IconOffsetY <- 1
+                check (adjustedIcon.Y=centeredIcon.Y+Dpi.scale 1 && adjustedText=centeredText)
+                      "Switcher icon adjustment moved the text or ignored DPI"
+                tree.SelectedItem <- tree.Roots.[0]
+                use selectedImage = new Bitmap(tree.Width,tree.Height)
+                tree.DrawToBitmap(selectedImage,Rectangle(Point.Empty,selectedImage.Size))
+                let palette = SettingsColors.current()
+                let selectedColor = palette.selection
+                check (selectedImage.GetPixel(tree.Width/2,Dpi.scale 5).ToArgb()=selectedColor.ToArgb())
+                      "Alt+Tab selection differs from the shared list theme"
                 let row = Dpi.scale tree.RowHeight
                 check (control.IndexAt(Point(Dpi.scale 40,row*2+row/2))=Some 2 && control.IndexAt(Point(Dpi.scale 40,row/2))=Some 0)
                       "List rows are not where the pointer finds them"
@@ -991,7 +1356,73 @@ let main() =
             let windows = [ for title in ["Inbox - Mail";"Project plan.docx - Word";"WindowTabs - Visual Studio"] ->
                               new Form(Text=title,StartPosition=FormStartPosition.Manual,Location=Point(-20000,-20000),ShowInTaskbar=false) ]
             try
+                let originalTitles = windows |> List.map(fun window -> window.Text)
+                windows.[0].Text <- "Home - File Explorer"
+                windows.[1].Text <- "Home - File Explorer"
+                let duplicateTargets = ResizeArray<IntPtr>()
+                let duplicateView = TaskSwitchIconView(List2([TaskWindowItem(windows.[0].Handle,None);TaskWindowItem(windows.[1].Handle,None)])) :> ITaskSwitchView
+                let duplicateAction = TaskSwitchAction(List2([TaskWindowItem(windows.[0].Handle,None);TaskWindowItem(windows.[1].Handle,None)]),"Icons",view=duplicateView,activate=duplicateTargets.Add)
+                duplicateAction.releaseAlt()
+                check (Seq.toList duplicateTargets=[windows.[1].Handle]) "Same-title windows were not selected by their distinct handles"
+                List.iter2(fun (window:Form) title -> window.Text <- title) windows originalTitles
                 let items count = List2([ for index in 0..count-1 -> TaskWindowItem(windows.[index%windows.Length].Handle,(if index=1 then Some(GroupOfApps []) else None)) ])
+                for style in ["Icons";"List";"Magic"] do
+                    let browsing = items 2
+                    let view =
+                        if style="List" then TaskSwitchForm(TaskSwitchListControl(browsing),search=ignore) :> ITaskSwitchView
+                        else TaskSwitchIconView(browsing,search=ignore,magic=(style="Magic")) :> ITaskSwitchView
+                    let entries = windows |> List.map(fun w -> { TabSearch.create w.Handle w.Text w.Text "" with group=1 })
+                    let search() = TabSearch.switcherResults entries
+                    check ((search() "Studio" |> List.map(fun row -> row.title))=[windows.[2].Text]) "Alt+Tab appended a group label to a window title"
+                    check ((search() "Studio").Head.highlights=[windows.[2].Text.IndexOf("Studio"),6]) "Switcher results lost the title match"
+                    let accepted = ResizeArray<IntPtr>()
+                    let action = TaskSwitchAction(browsing,style,view=view,activate=accepted.Add,search=search)
+                    try
+                        use host = view.inputControl.FindForm()
+                        let before = host.Handle,host.Bounds
+                        check (action.moveArrow Keys.Left && action.selectedHwnd=windows.[0].Handle) "Left did not select the preceding window while browsing"
+                        action.enterSearch()
+                        action.releaseAlt()
+                        Application.DoEvents()
+                        settleSwitcherResize()
+                        let searchBounds = host.Bounds
+                        if style="List" then
+                            check (searchBounds.Height=(snd before).Height+Dpi.scale 28) "Search header stole space from the window rows"
+                        let input = controls host |> Seq.pick(function :? TextBox as t -> Some t | _ -> None)
+                        check (host.PointToClient(input.PointToScreen(Point.Empty)).Y < host.ClientSize.Height/2) "The search field was not above the windows"
+                        let field = input.Parent
+                        let left = host.PointToClient(field.PointToScreen(Point.Empty)).X
+                        check (left>0 && left=host.ClientSize.Width-left-field.Width) "The search divider must have equal insets"
+                        if style="List" then
+                            let list = view.inputControl :?> SettingsTreeList
+                            let row = (list.RowBounds list.Roots.[0]).Value
+                            check (left=list.Left+row.Left+Dpi.scale 2 && abs (field.Width-(row.Width-Dpi.scale 4))<=1)
+                                  (sprintf "Search divider (%d,%d) should align with row (%d,%d)" left field.Width (list.Left+row.Left+Dpi.scale 2) (row.Width-Dpi.scale 4))
+                        for key,index in [Keys.Down,1;Keys.Up,0;Keys.Right,1;Keys.Left,0] do
+                            let args = KeyEventArgs(key)
+                            typeof<Control>.GetMethod("OnKeyDown",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic).Invoke(input,[|box args|]) |> ignore
+                            check (args.SuppressKeyPress && action.selectedHwnd=windows.[index].Handle) "An arrow in the search box did not move the selection"
+                        check (action.selectedHwnd=windows.[0].Handle) "An empty search should keep the browsing selection"
+                        input.Text <- "absent"
+                        input.Text <- "Studio"
+                        if style="Magic" then settleSwitcherResize()
+                        check (host.Visible && host.Handle=fst before && host.Bounds=searchBounds && action.selectedHwnd=windows.[2].Handle)
+                              "Search did not filter in the original Alt+Tab window"
+                        action.toggleSearch()
+                        action.releaseAlt()
+                        Application.DoEvents()
+                        settleSwitcherResize()
+                        check (input.IsDisposed && host.Visible && host.Bounds=snd before && action.selectedHwnd=windows.[0].Handle && accepted.Count=0)
+                            (sprintf "%s did not restore browsing after Alt+Q" style)
+                        action.toggleSearch()
+                        Application.DoEvents()
+                        let reopened = controls host |> Seq.pick(function :? TextBox as t -> Some t | _ -> None)
+                        check (reopened.Text="") "Reopening search retained the previous query"
+                        reopened.Text <- "Studio"
+                        if style="Magic" then settleSwitcherResize()
+                        action.switchEnd(false)
+                        check (Seq.toList accepted=[windows.[2].Handle]) "Inline search activated a different window"
+                    finally action.switchEnd(true)
                 let plain = TaskSwitchIconView(List2([TaskWindowItem(windows.Head.Handle,None)]))
                 let grouped = TaskSwitchIconView(List2([TaskWindowItem(windows.Head.Handle,Some(GroupOfApps []))]))
                 try
@@ -1018,8 +1449,368 @@ let main() =
                 finally
                     (mixed :> ITaskSwitchView).hide()
                     (badged :> ITaskSwitchView).hide()
+                for i,window in List.indexed windows do
+                    window.Location <- Point(100+i*30,100+i*30)
+                    window.Size <- Size(900,600)
+                    window.BackColor <- [|Color.SlateBlue;Color.Teal;Color.DarkSlateGray|].[i]
+                    window.Controls.Add(new Label(Text=window.Text,Dock=DockStyle.Fill,ForeColor=Color.White,TextAlign=ContentAlignment.MiddleCenter))
+                    window.Show()
+                settleSwitcherResize()
+                do
+                    use sample = new Bitmap(24,24)
+                    use paint = Graphics.FromImage(sample)
+                    paint.Clear(Color.Coral)
+                    let hwnd = windows.Head.Handle
+                    MagicPreviewCache.save hwnd (MagicPreviewCache.identity hwnd) sample
+                    use cached = MagicPreviewCache.load hwnd |> Option.get
+                    check (cached.GetPixel(5,5).ToArgb()=Color.Coral.ToArgb()) "Magic preview was not retained for reopening"
+                    cached.SetPixel(5,5,Color.Blue)
+                    use independent = MagicPreviewCache.load hwnd |> Option.get
+                    check (independent.GetPixel(5,5).ToArgb()=Color.Coral.ToArgb()) "Magic popup mutates the shared cached bitmap"
+                    use temporary = new Form()
+                    let expired = temporary.Handle
+                    MagicPreviewCache.save expired (MagicPreviewCache.identity expired) sample
+                    temporary.Dispose()
+                    check ((MagicPreviewCache.load expired).IsNone) "Magic retains a destroyed window preview"
+                do
+                    let many = [for _ in 1..20 -> new Form()]
+                    try
+                        let crop = MagicCardLayout.previewSource (Size(3840,2160)) (Size(268,308))
+                        use sample = new Bitmap(int(Math.Ceiling(float crop.Width)),int(Math.Ceiling(float crop.Height)))
+                        for window in many do MagicPreviewCache.save window.Handle (MagicPreviewCache.identity window.Handle) sample
+                        for window in many do
+                            match MagicPreviewCache.load window.Handle with
+                            | Some image -> image.Dispose()
+                            | None -> failwith "Ordinary Magic preview sets evict one another before reopening"
+                    finally for window in many do window.Dispose()
+                do
+                    let watch = Diagnostics.Stopwatch.StartNew()
+                    let crowded = TaskSwitchIconView(items 60,magic=true)
+                    let view = crowded :> ITaskSwitchView
+                    try
+                        view.select 1
+                        use frame = crowded.Render()
+                        printfn "Magic 60-card first render: %.2f ms" watch.Elapsed.TotalMilliseconds
+                        watch.Restart()
+                        for i in 2..13 do
+                            view.select i
+                            crowded.Render(target=frame) |> ignore
+                        printfn "Magic 60-card selection: %.2f ms/frame" (watch.Elapsed.TotalMilliseconds/12.0)
+                        view.select 59
+                        crowded.Render(target=frame) |> ignore
+                        let mutable attempts = 0
+                        while crowded.HasDeferredCards && attempts<60 do
+                            crowded.Render(target=frame) |> ignore
+                            attempts <- attempts+1
+                        check (not crowded.HasDeferredCards) "A crowded Magic hand stopped filling its cards"
+                        // Also exercise a narrow repaint once every face has been cached.
+                        view.select 58
+                        crowded.Render(target=frame) |> ignore
+                        use reference = crowded.Render()
+                        reference.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","magic-tiers.png"))
+                        let _,stride = view.navigationSteps
+                        if stride>1 then
+                            check (stride<60) "Magic navigation skipped the whole fan"
+                            for selected in [58;0;30;59] do
+                                view.select selected
+                                for i in 0..59 do
+                                    let corner = crowded.CardIconCenter i
+                                    check (Rectangle(Point.Empty,frame.Size).Contains corner && crowded.IndexAt(corner)=Some i)
+                                          (sprintf "Magic card %d lost its clickable icon at %A (stride %d, selected %d)" i corner stride selected)
+                        for y in 0..17..frame.Height-1 do
+                            for x in 0..17..frame.Width-1 do
+                                check (frame.GetPixel(x,y)=reference.GetPixel(x,y)) "A crowded Magic hand left stale pixels after selection"
+                        let small = TaskSwitchIconView(items 2,magic=true)
+                        let smallView = small :> ITaskSwitchView
+                        try
+                            let initialWidth = small.Size.Width
+                            let all = (items 60).list |> List.map(fun window -> {window=window;title="Window";highlights=[]})
+                            small.ReplaceSelected(all,35)
+                            check (small.Size.Width>=initialWidth && small.IndexAt(small.CardIconCenter 35)=Some 35)
+                                  "Expanding a small Magic group lost the chosen window"
+                        finally smallView.hide()
+                    finally view.hide()
+                    for progress in [0.0f;0.25f;0.45f] do
+                        check (MagicCardLayout.tierElevation progress=0.0f) "Multi-row card rose through its neighbour before the gap opened"
+                    check (abs(MagicCardLayout.tierElevation 0.725f-0.5f)<0.001f && MagicCardLayout.tierElevation 1.0f=1.0f)
+                          "Multi-row elevation curve did not complete smoothly"
+                    check (abs((MagicCardLayout.tierTransition false 1.0f 0.5f |> MagicCardLayout.tierElevation)-0.5f)<0.001f)
+                          "Outgoing multi-row card dropped too fast during its descent"
+                    for start in [0.2f;0.45f;0.75f;1.0f] do
+                        check (MagicCardLayout.tierTransition false start 0.0f=start && MagicCardLayout.tierTransition true start 0.0f=start &&
+                               MagicCardLayout.tierTransition false start 1.0f=0.0f && MagicCardLayout.tierTransition true start 1.0f=1.0f)
+                              "Multi-row transition jumped or missed its endpoints"
+                    check (MagicCardLayout.tierStackOrder 6 3 [|0.0f;0.8f;0.0f;0.0f;0.2f;0.0f|]=[0;2;1;3;5;4])
+                          "Multi-row Z-order popped a lifted card above later rows"
+                    let tiered,tieredCount =
+                        let candidate = TaskSwitchIconView(items 24,magic=true)
+                        if ((candidate :> ITaskSwitchView).navigationSteps |> snd)>1 then candidate,24
+                        else
+                            (candidate :> ITaskSwitchView).hide()
+                            TaskSwitchIconView(items 60,magic=true),60
+                    let tieredView = tiered :> ITaskSwitchView
+                    let _,tieredStride = tieredView.navigationSteps
+                    let waitMotion (ms:int64) =
+                        let sw = Diagnostics.Stopwatch.StartNew()
+                        while sw.ElapsedMilliseconds<ms do
+                            Application.DoEvents()
+                            Threading.Thread.Sleep(5)
+                    try
+                        tieredView.show()
+                        if tieredStride>2 && SystemInformation.IsMenuAnimationEnabled then
+                            use beforeSameRow = tiered.Render()
+                            let beforeCenter1 = tiered.CardIconCenter 1
+                            tieredView.select 2
+                            let immediateCenter1 = tiered.CardIconCenter 1
+                            use immediateSameRow = tiered.Render()
+                            check (immediateCenter1=beforeCenter1) "Multi-row horizontal shift snapped immediately on select"
+                            check (seq {for y in 0..4..immediateSameRow.Height-1 do for x in 0..4..immediateSameRow.Width-1 do yield immediateSameRow.GetPixel(x,y)<>beforeSameRow.GetPixel(x,y)} |> Seq.exists id)
+                                  "Multi-row selection delayed immediate highlight feedback"
+                            waitMotion 50L
+                            use midSameRow = tiered.Render()
+                            check (seq {for y in 0..4..midSameRow.Height-1 do for x in 0..4..midSameRow.Width-1 do yield midSameRow.GetPixel(x,y)<>immediateSameRow.GetPixel(x,y)} |> Seq.exists id)
+                                  "Multi-row card animation stalled during early frames"
+                            waitMotion 280L
+                            let settledCenter1 = tiered.CardIconCenter 1
+                            check (settledCenter1<>immediateCenter1) "Multi-row same-row card never slid into its resting slot"
+                            let crossIndex = min (tieredCount-1) tieredStride
+                            let beforeBelow = tiered.CardIconCenter crossIndex
+                            tieredView.select crossIndex
+                            let immediateBelow = tiered.CardIconCenter crossIndex
+                            use immediateCross = tiered.Render()
+                            check (immediateBelow=beforeBelow) "Multi-row tier expansion snapped vertically on select"
+                            waitMotion 50L
+                            use midCross = tiered.Render()
+                            check (seq {for y in 0..4..midCross.Height-1 do for x in 0..4..midCross.Width-1 do yield midCross.GetPixel(x,y)<>immediateCross.GetPixel(x,y)} |> Seq.exists id)
+                                  "Multi-row tier expansion did not animate smoothly"
+                            waitMotion 280L
+                            let settledBelow = tiered.CardIconCenter crossIndex
+                            check (settledBelow<>immediateBelow) "Multi-row tier expansion never settled into its active pose"
+                            use settledFrame = tiered.Render()
+                            use cleanCross = new Bitmap(settledFrame.Width,settledFrame.Height,settledFrame.PixelFormat)
+                            ignore (tiered.Render(target=cleanCross))
+                            for y in 0..17..settledFrame.Height-1 do
+                                for x in 0..17..settledFrame.Width-1 do
+                                    check (settledFrame.GetPixel(x,y)=cleanCross.GetPixel(x,y)) "Multi-row animated selection left stale pixels after settling"
+                    finally tieredView.hide()
+                let magicCards = TaskSwitchIconView(items 12,magic=true,search=ignore,highlight=TabSearch.highlights)
+                let magicView = magicCards :> ITaskSwitchView
+                try
+                    for progress in [0.0f;0.2f;0.5f;0.7f] do
+                        check (MagicCardLayout.elevation progress=0.0f) "Magic card rises through its neighbour before sliding out"
+                        let incoming = MagicCardLayout.elevation progress
+                        for left,right in [1.0f,0.0f;0.0f,1.0f;0.8f,0.6f] do
+                            check (MagicCardLayout.handoffOrder 0 1 [|left;incoming;right|]=[0;1;2])
+                                "The sliding card must cover the left neighbour and stay under the right neighbour"
+                    check (MagicCardLayout.handoffOrder 0 1 [|0.8f;MagicCardLayout.elevation 0.85f;0.0f|]=[0;2;1])
+                        "The card did not come forward after clearing its neighbour"
+                    check (MagicCardLayout.handoffOrder 3 1 [|1.0f;0.0f;0.8f;0.0f|]=[0;1;2;3] &&
+                           MagicCardLayout.handoffOrder 3 1 [|0.8f;0.5f;0.0f;0.0f|]=[0;2;1;3])
+                        "Tiered cards lost their overlap during extraction or crossed into the next tier"
+                    for progress in [0.0f;0.25f;0.5f;0.75f;1.0f] do
+                        let returning = MagicCardLayout.tierTransition false 1.0f progress |> MagicCardLayout.tierElevation
+                        let incoming = MagicCardLayout.tierTransition true 0.0f progress |> MagicCardLayout.tierElevation
+                        let depth = [|0.0f;returning;0.0f;0.0f;incoming;0.0f|]
+                        check (MagicCardLayout.handoffOrder 3 4 depth |> List.take 3 = [0;1;2])
+                            "A returning card covered its right neighbour after switching rows"
+                        check (MagicCardLayout.handoffOrder 3 1 (Array.rev depth) |> List.skip 3 = [3;4;5])
+                            "Returning to the upper row changed the lower row's overlap"
+                    check (MagicCardLayout.extraction 0.7f=1.0f && MagicCardLayout.elevation 1.0f=1.0f) "Magic extraction and elevation do not finish in order"
+                    let startZoom,startRise,startAlpha = MagicCardPlay.progressValues 0.0f
+                    let endZoom,endRise,endAlpha = MagicCardPlay.progressValues 1.0f
+                    check (startZoom=1.0f && startRise=0.0f && startAlpha=255uy && endZoom>1.0f && endRise>0.0f && endAlpha=0uy) "Magic played card does not advance and disappear"
+                    let openBeforePlay = Application.OpenForms.Count
+                    let foregroundBeforePlay = Bemo.WinUserApi.GetForegroundWindow()
+                    MagicCardPlay.show (new Bitmap(80,120)) (PointF(200.0f,200.0f)) 1.0f
+                    check (Application.OpenForms.Count=openBeforePlay+1) "Magic play effect did not create its detached overlay"
+                    check (Bemo.WinUserApi.GetForegroundWindow()=foregroundBeforePlay) "Magic play effect steals focus from the target window"
+                    settleSwitcherResize()
+                    check (Application.OpenForms.Count=openBeforePlay) "Magic play effect leaves its overlay open"
+                    let motionValues = [|1.0f;0.0f;0.0f;0.0f|]
+                    let motionStarts = Array.copy motionValues
+                    let motionTimes = Array.zeroCreate<float> 4
+                    MagicCardLayout.retarget motionValues motionStarts motionTimes 0 1 10.0
+                    motionValues.[0] <- 0.9f
+                    motionValues.[1] <- 0.4f
+                    MagicCardLayout.retarget motionValues motionStarts motionTimes 1 2 60.0
+                    MagicCardLayout.retarget motionValues motionStarts motionTimes 2 3 110.0
+                    check (motionTimes.[0]=10.0 && motionStarts.[0]=1.0f && motionTimes.[1]=60.0) "Rapid selection restarts an unrelated outgoing card"
+                    check (MagicCardLayout.transitionValue false motionStarts.[0] (float32((270.0-motionTimes.[0])/260.0))=0.0f) "Older outgoing card misses its original settling deadline"
+                    let halfLowered = MagicCardLayout.transitionValue false 1.0f 0.5f |> MagicCardLayout.elevation
+                    check (abs(halfLowered-0.5f)<0.001f) "Outgoing Magic card drops too quickly during the extraction phase"
+                    for start in [0.2f;0.6f;0.85f;1.0f] do
+                        check (MagicCardLayout.transitionValue false start 0.0f=start && MagicCardLayout.transitionValue true start 0.0f=start) "Retargeting Magic motion jumps from the current pose"
+                        check (MagicCardLayout.transitionValue false start 1.0f=0.0f && MagicCardLayout.transitionValue true start 1.0f=1.0f) "Interrupted Magic transition does not reach its endpoint"
+                    check (MagicCardLayout.glowAmount 0.0f=0.0f && MagicCardLayout.glowAmount 1.0f=1.0f) "Magic border appears before its card moves"
+                    check (MagicCardLayout.stackOrder 5 [|0.00009f;0.0f;0.00004f;0.0f;1.0f|]=[0;1;2;3;4]) "Settled Magic cards retain stale animation depth and conceal neighbours"
+                    check (MagicCardLayout.stackOrder 4 [|0.0f;0.6f;0.4f;0.0f|]=[0;3;2;1]) "Outgoing Magic card drops behind the stack during handoff"
+                    check (MagicCardLayout.stackOrder 4 [|0.0f;0.4f;0.6f;0.0f|]=[0;3;1;2]) "Incoming Magic card and border do not advance together"
+                    check (MagicCardLayout.slideOffset 0.0f=0.0f && MagicCardLayout.slideOffset 0.5f= -8.0f && MagicCardLayout.slideOffset 1.0f= -16.0f) "Magic cards must slide continuously out to the left"
+                    check (MagicCardLayout.fanAngle 1=0.0f && MagicCardLayout.fanAngle 3=1.5f) "Small Magic hands tilt too steeply"
+                    check (MagicCardLayout.fanAngle 5<MagicCardLayout.fanAngle 9 && MagicCardLayout.fanAngle 30=7.0f) "Magic fan angles do not grow gradually within their limit"
+                    let lastOffset = MagicCardLayout.focusOffset 12 120.0f 240.0f 370.0f (Array.init 12 (fun i -> if i=11 then 1.0f else 0.0f)) 11
+                    check (lastOffset< -50.0f) "Last Magic card does not slide left like the rest of the hand"
+                    check (MagicCardLayout.cycleOffset -100.0f 0.0f= -100.0f && MagicCardLayout.cycleOffset -100.0f 0.5f= -50.0f && MagicCardLayout.cycleOffset -100.0f 1.0f=0.0f) "Magic cycle reset jumps or retains parked positions"
+                    let travel = [0.0f;-30.0f;-80.0f;-120.0f;-80.0f;-30.0f;0.0f] |> List.scan MagicCardLayout.retainedOffset 0.0f
+                    check (travel |> List.skip 4 |> List.forall((=) -120.0f)) "Previously selected Magic card returns right while its lift settles"
+                    let anchors = Array.init 12 (MagicCardLayout.restingOffset 12 120.0f 240.0f)
+                    check (anchors.[0]>0.0f && abs(anchors.[11]-1320.0f)<0.01f) "Magic fixed layout loses its outside clearance or screen bounds"
+                    check ([1..10] |> List.forall(fun i -> abs((anchors.[i+1]-anchors.[i])-(anchors.[1]-anchors.[0]))<0.01f)) "Magic first card is separated by a larger internal gap"
+                    for progress in [0.0f;0.25f;0.5f;0.75f;1.0f] do
+                        for active in [0;1;4;11] do
+                            let positions = Array.init 12 (MagicCardLayout.focusOffset 12 120.0f 240.0f 370.0f (Array.init 12 (fun i -> if i=active then progress else 0.0f)))
+                            check ([0..11] |> List.forall(fun i -> i=active || positions.[i]=0.0f)) "Magic selection gradually drags resting cards"
+                            if progress=1.0f && active<11 then
+                                let angle i = (float i/11.0*2.0-1.0)*7.0*Math.PI/180.0
+                                let right = (240.0f*float32(cos(angle active))-370.0f*float32(sin(angle active)))*0.53f
+                                let nextLeft = (-240.0f*float32(cos(angle(active+1)))-370.0f*float32(sin(angle(active+1))))*0.5f
+                                check (anchors.[active]+positions.[active]+right-(anchors.[active+1]+nextLeft)<=6.1f) "Magic selected card obscures the right neighbour, including the first two cards"
+                    let positions active progress = Array.init 10 (fun i -> MagicCardLayout.horizontalPosition 10 160.0f 1000.0f i (if i=active then progress else 0.0f))
+                    let before,after = positions 6 1.0f,positions 7 1.0f
+                    check ([0..9] |> List.filter(fun i -> i<>6 && i<>7) |> List.forall(fun i -> before.[i]=after.[i])) "Changing Magic selection moves unrelated cards"
+                    let midway = positions 7 0.5f
+                    check ([0..9] |> List.filter((<>) 7) |> List.forall(fun i -> midway.[i]=after.[i])) "Magic animation shifts the surrounding stack"
+                    let crop = MagicCardLayout.previewSource (Size(3840,2160)) (Size(240,300))
+                    check (crop.X=0.0f && crop.Y=0.0f && abs(crop.Width-240.0f/0.65f)<0.01f && abs(crop.Height-300.0f/0.65f)<0.01f) "Magic preview shrinks or centers a large window instead of taking a readable top-left crop"
+                    let smallCrop = MagicCardLayout.previewSource (Size(100,80)) (Size(240,300))
+                    check (smallCrop.Width<=100.0f && smallCrop.Height<=80.0f && abs(smallCrop.Width/smallCrop.Height-0.8f)<0.001f) "Magic preview distorts small windows or reads outside their bounds"
+                    check (SettingsCatalog.normalizeChoice "switcherStyle" "Magic"="Magic") "Magic style is not persisted"
+                    check ((SettingsCatalog.choiceLabels "switcher-style").Length=3) "Magic style is missing from shared choices"
+                    magicView.select 11
+                    use image = magicCards.Render()
+                    let picks = [for y in 0..10..image.Height-1 do for x in 0..10..image.Width-1 do match magicCards.IndexAt(Point(x,y)) with Some i -> yield i | _ -> ()]
+                    check (List.contains 11 picks) "Magic selection on later pages is not visible or clickable"
+                    check (image.GetPixel(0,0).A=0uy) "Magic background is not per-pixel transparent"
+                    check ((picks |> List.distinct).Length=12) "Magic stack does not expose every card"
+                    let rim =
+                        [for x in 0..image.Width-1 do
+                            let top = [0..image.Height/2] |> List.tryFind(fun y -> let c=image.GetPixel(x,y) in c.A>180uy && c.G>220uy && c.B>230uy && c.R<150uy)
+                            match top with Some y -> yield x,y | None -> ()] |> List.toArray
+                    check (rim.Length>Dpi.scale 100) "Magic selected rim is not bright and continuous"
+                    let _,leftY = rim.[rim.Length/4]
+                    let _,rightY = rim.[rim.Length*3/4]
+                    check (rightY-leftY>Dpi.scale 5) "Selecting the rightmost Magic card straightens its fan angle"
+                    magicView.select 0
+                    let screen = Screen.FromHandle(magicView.inputControl.Handle).WorkingArea
+                    let cardWidth = min (Dpi.scale 240) (screen.Width/3)
+                    let cardHeight = min (Dpi.scale 370) (screen.Height*2/3)
+                    let exposedLeft = Point(image.Width-Dpi.scale 50-cardWidth+Dpi.scale 30,Dpi.scale 50+cardHeight/2+Dpi.scale 60)
+                    check (magicCards.IndexAt(exposedLeft)=Some 11) "The right-hand stack exposes right edges instead of left edges"
+                    magicView.select 11
+                    image.Save(System.IO.Path.Combine(__SOURCE_DIRECTORY__,"Debug","magic-stack.png"))
+                    magicView.show()
+                    check ((magicView.inputControl :?> Form).TransparencyKey=Color.Empty) "Magic host is not transparent"
+                    use beforeSelection = magicCards.Render()
+                    magicView.select 5
+                    use moving = magicCards.Render()
+                    if SystemInformation.IsMenuAnimationEnabled then
+                        check (seq {for y in 0..3..moving.Height-1 do for x in 0..3..moving.Width-1 do yield moving.GetPixel(x,y)<>beforeSelection.GetPixel(x,y)} |> Seq.exists id)
+                              "Magic selection feedback waits for the extraction animation"
+                    for lift in [0.0f;0.1f;0.5f;1.0f] do
+                        check (MagicCardLayout.selectionGlow true lift=1.0f && MagicCardLayout.selectionGlow false lift<=0.15f) "Rapid Magic switching leaves the new target dimmer than the outgoing card"
+                    let renderClock = Diagnostics.Stopwatch.StartNew()
+                    for _ in 1..12 do
+                        let reused = magicCards.Render(target=moving)
+                        check (Object.ReferenceEquals(moving,reused)) "Magic animation reallocates its frame buffer"
+                    printfn "Magic 12-card unchanged render: %.2f ms/frame (12 samples, excludes compositor)" (renderClock.Elapsed.TotalMilliseconds/12.0)
+
+                    settleSwitcherResize()
+                    use settled = magicCards.Render()
+                    settled.Save(System.IO.Path.Combine(__SOURCE_DIRECTORY__,"Debug","magic-stack-settled.png"))
+                    if SystemInformation.IsMenuAnimationEnabled then
+                        let changed = seq {for y in 0..5..moving.Height-1 do for x in 0..5..moving.Width-1 do yield moving.GetPixel(x,y)<>settled.GetPixel(x,y)} |> Seq.exists id
+                        check changed "Magic selection does not animate into its raised pose"
+                    check (seq {for y in 0..5..settled.Height-1 do for x in 0..5..settled.Width-1 do let a=settled.GetPixel(x,y).A in yield a>0uy && a<255uy} |> Seq.exists id) "Magic shadows do not contain translucent pixels"
+                    magicView.beginSearch(ignore,ignore)
+                    use idleSearch = magicCards.Render()
+                    check (idleSearch.GetPixel(idleSearch.Width/2,Dpi.scale 5).A>0uy) "Magic search hides its empty input"
+                    let searchInput = controls magicView.inputControl |> Seq.pick(function :? TextBox as input -> Some input | _ -> None)
+                    searchInput.Focus() |> ignore
+                    let mutable caretPoint = Bemo.POINT()
+                    if searchInput.Focused && MagicSearchCaret.GetCaretPos(&caretPoint) then
+                        let caretLocation = magicView.inputControl.PointToClient(searchInput.PointToScreen(Point(caretPoint.X,caretPoint.Y)))
+                        use caretFrame = magicCards.Render()
+                        check (caretFrame.GetPixel(caretLocation.X,caretLocation.Y+searchInput.Font.Height/2).ToArgb()=(SettingsColors.current()).text.ToArgb()) "Magic search omits the native insertion caret"
+                    let displayName = TaskWindowDisplay.name windows.Head.Handle
+                    let searchRows = TabSearch.switcherResults [TabSearch.create windows.Head.Handle "Unrelated title" "Unrelated title" "unrelated"] displayName
+                    check (searchRows.Length=1) "Switcher search does not match the displayed application name"
+                    searchInput.Text <- displayName
+                    use markedName = magicCards.Render()
+                    let differs = seq {for y in 0..4..markedName.Height-1 do for x in 0..4..markedName.Width-1 do yield markedName.GetPixel(x,y)<>idleSearch.GetPixel(x,y)} |> Seq.exists id
+                    check differs "Magic application name search does not repaint its highlights"
+                    searchInput.Text <- "Project"
+                    use activeSearch = magicCards.Render()
+                    check (activeSearch.GetPixel(activeSearch.Width/2,Dpi.scale 5).A>0uy && activeSearch.GetPixel(Dpi.scale 5,Dpi.scale 5).A=0uy) "Magic search is missing or extends across the popup"
+                    let floating = searchInput.Parent.Parent
+                    check (activeSearch.GetPixel(floating.Left,floating.Top).A<100uy) "Magic search still has opaque square corners"
+                    check (not ((searchInput.Parent :?> SettingsSearchBox).Underlined)) "Magic search retains its bottom divider"
+                    activeSearch.Save(System.IO.Path.Combine(__SOURCE_DIRECTORY__,"Debug","magic-search.png"))
+                    searchInput.Text <- ""
+                    magicView.replaceRows []
+                    use empty = magicCards.Render()
+                    check (empty.Width>0) "Empty Magic search failed to render"
+                    settleSwitcherResize()
+                    use disappeared = magicCards.Render()
+                    let cardPixels (picture:Bitmap) = seq {for y in picture.Height/2..12..picture.Height-1 do for x in 0..12..picture.Width-1 do if picture.GetPixel(x,y).A>0uy then yield 1} |> Seq.length
+                    check (cardPixels disappeared=0) "Removed Magic search cards remain visible after their fade"
+                    if SystemInformation.IsMenuAnimationEnabled then check (cardPixels empty>0) "Magic search cards disappear without a fade"
+                    magicView.replaceRows [{window=TaskWindowItem(windows.Head.Handle,None);title=windows.Head.Text;highlights=[]}]
+                    magicView.select 0
+                    use restored = magicCards.Render()
+                    check (restored.Height=image.Height) "Magic filtering changes the popup height"
+                    settleSwitcherResize()
+                    use stableSearch = magicCards.Render()
+                    magicView.replaceRows [{window=TaskWindowItem(windows.Head.Handle,None);title=windows.Head.Text;highlights=[]}]
+                    System.Threading.Thread.Sleep 90
+                    use repeatedSearch = magicCards.Render()
+                    let opaqueSamples = [for y in stableSearch.Height/3..8..stableSearch.Height-1 do for x in 0..8..stableSearch.Width-1 do if stableSearch.GetPixel(x,y).A=255uy then yield x,y]
+                    check (opaqueSamples.Length>0 && opaqueSamples |> List.forall(fun (x,y) -> repeatedSearch.GetPixel(x,y).A=255uy)) "Unchanged Magic search results flash transparent during repaint"
+                    let mutable fadeCompletions = 0
+                    magicCards.FadeOut(fun () -> fadeCompletions <- fadeCompletions+1)
+                    if SystemInformation.IsMenuAnimationEnabled then check (fadeCompletions=0) "Magic confirmation skips its fade transition"
+                    settleSwitcherResize()
+                    check (fadeCompletions=1) "Magic fade does not finish exactly once"
+                    if SystemInformation.IsMenuAnimationEnabled then
+                        magicCards.FadeOut(fun () -> fadeCompletions <- fadeCompletions+1)
+                        magicView.hide()
+                        settleSwitcherResize()
+                        check (fadeCompletions=1) "A closed Magic popup still completes a delayed switch"
+
+                finally
+                    magicView.hide()
+                    for window in windows do
+                        window.Hide()
+                        window.Location <- Point(-20000,-20000)
+                let quickCards = TaskSwitchIconView(items 2,magic=true)
+                let quickView = quickCards :> ITaskSwitchView
+                try
+                    quickView.show()
+                    let mutable finishedQuickly = false
+                    quickCards.FadeOut(fun () -> finishedQuickly <- true)
+                    check finishedQuickly "A quick Alt+Tab still waits for the confirmation fade"
+                finally quickView.hide()
                 let three = TaskSwitchIconView(items 3)
                 let crowd = TaskSwitchIconView(items 60)
+                let wideIcons = TaskSwitchIconView(items 12,search=ignore)
+                let wide = wideIcons :> ITaskSwitchView
+                try
+                    wide.show()
+                    let host = wide.inputControl.FindForm()
+                    let before = host.Bounds
+                    wide.beginSearch(ignore,ignore)
+                    host.PerformLayout()
+                    let field = controls host |> Seq.pick(function :? SettingsSearchBox as box -> Some box | _ -> None)
+                    let left = host.PointToClient(field.PointToScreen(Point.Empty)).X
+                    let expected = min (Dpi.scale 360) (host.ClientSize.Width-2*Dpi.scale 20)
+                    let firstRowY = host.PointToClient(field.PointToScreen(Point(0,field.Height))).Y+Dpi.scale 8
+                    let hasIcon y = seq {0..host.ClientSize.Width-1} |> Seq.exists(fun x -> (wideIcons.IndexAt(Point(x,y))).IsSome)
+                    check (not (hasIcon (firstRowY-1)) && hasIcon firstRowY) "The search divider needs a gap before the first icon row"
+                    check (host.Bounds=before && abs(field.Width-expected)<=1 && left=host.ClientSize.Width-left-field.Width)
+                          (sprintf "Search layout: before %A after %A field %d expected %d left %d" before host.Bounds field.Width expected left)
+                    let area = Screen.FromHandle(host.Handle).WorkingArea
+                    if area.Width*9/10>=Dpi.scale 1050 then
+                        check (host.Width>Dpi.scale 768) "The search field width limited the icon grid"
+                finally wide.hide()
                 do
                     let columns = TaskSwitchListControl(items 60)
                     let listControl = columns :> ITaskSwitchListControl
@@ -1048,7 +1839,48 @@ let main() =
                           "Choosing the last window does not select it in the last column alone"
                     // A focused column with nothing chosen would outline its first row.
                     check (trees |> List.forall(fun t -> not t.Focused || not (isNull t.SelectedItem))) "Focus stays on a column without the choice"
+                    let mutable shortHeight = 0
+                    for count in [2;75;60] do
+                        let rows = (items count).list |> List.map(fun item -> {window=item;title="Group member";highlights=[]})
+                        (switcher :> ITaskSwitchView).replaceRows rows
+                        settleSwitcherResize()
+                        if count=2 then shortHeight <- listForm.Height
+                        else check (listForm.Height>shortHeight && listForm.Height<=Screen.FromHandle(listForm.Handle).WorkingArea.Height*85/100) "Switcher height did not grow with its rows"
+                        let labels = Array.create count "A"
+                        listControl.showHints labels
+                        listControl.select (count-1)
+                        let shown = trees |> List.collect(fun tree -> tree.Roots |> Seq.cast<TreeListItem> |> Seq.toList)
+                        check (shown.Length=count && (shown |> List.map(fun item -> item.HintKey))=List.ofArray labels)
+                              "Replacing switcher rows left stale hints or omitted group members"
                     switcher.hide()
+                use queuedInput = new SwitchInputQueue()
+                let orderedInput = ResizeArray<int>()
+                queuedInput.Post(fun () -> orderedInput.Add 1)
+                queuedInput.Post(fun () -> orderedInput.Add 2)
+                check (orderedInput.Count=0) "Switcher input ran inside the keyboard callback"
+                Application.DoEvents()
+                check (Seq.toList orderedInput=[1;2]) "Switcher input lost rapid press/release ordering"
+                let atomicCards = TaskSwitchIconView(items 2,magic=true)
+                let atomicView = atomicCards :> ITaskSwitchView
+                try
+                    let rows = (items 2).list |> List.map(fun item -> {window=item;title="Group target";highlights=[]})
+                    atomicCards.ReplaceSelected(rows,1)
+                    use initialGroup = atomicCards.Render()
+                    atomicView.select 1
+                    use selectedGroup = atomicCards.Render()
+                    check (seq {for y in 0..4..initialGroup.Height-1 do for x in 0..4..initialGroup.Width-1 do yield initialGroup.GetPixel(x,y)=selectedGroup.GetPixel(x,y)} |> Seq.forall id)
+                          "Group replacement paints a different card before applying the requested selection"
+                finally atomicView.hide()
+                let resizing = TaskSwitchIconView(items 2)
+                let resizingView = resizing :> ITaskSwitchView
+                try
+                    let small = resizing.Size.Height
+                    let replace count = resizingView.replaceRows ((items count).list |> List.map(fun item -> {window=item;title="Window";highlights=[]}))
+                    replace 6
+                    check (resizing.Size.Height>small) "Icon switcher did not grow when returning to more windows"
+                    replace 2
+                    check (resizing.Size.Height=small) "Icon switcher did not shrink back to its group"
+                finally resizingView.hide()
                 // The pointer finds each icon, left to right, and nothing in the title area.
                 let middle = Dpi.scale 20+Dpi.scale 48
                 let found = [ for x in 0..three.Size.Width-1 -> three.IndexAt(Point(x,middle)) ] |> List.choose id |> List.distinct
@@ -1159,12 +1991,20 @@ let main() =
         typeof<ListBox>.GetMethod("OnKeyDown",Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic).Invoke(result,[|box(new KeyEventArgs(Keys.Enter))|]) |> ignore
         Application.DoEvents()
         check (search.Text="" && appearance.control.Visible) "Search result did not navigate to the setting"
+        // AltCover instruments the character comparisons in all 20 languages.
+        // Exercise both queries twice under coverage and time the full burst on the normal build.
+        let updates = if TestInit.isCoverage then 4 else 50
         let searchTime = Diagnostics.Stopwatch.StartNew()
-        for i in 1..50 do
-            search.Text <- if i%2=0 then "Theme" else "Tab"
+        for i in 1..updates do
+            let query = if i%2=0 then "Theme" else "Tab"
+            search.Text <- query
+            let first = if result.Items.Count=0 then "" else string result.Items.[0]
+            check (first.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0)
+                  (sprintf "Search for %s left %A as the first result" query first)
         searchTime.Stop()
-        printfn "50 search updates: %d ms" searchTime.ElapsedMilliseconds
-        check (searchTime.ElapsedMilliseconds < 2000L) "Search updates are too slow"
+        printfn "%d search updates: %d ms" updates searchTime.ElapsedMilliseconds
+        check (searchTime.ElapsedMilliseconds < 2000L)
+              (sprintf "%d search updates took %d ms, expected less than 2000 ms" updates searchTime.ElapsedMilliseconds)
         search.Text <- "nonexistent-setting-xyz"
         Application.DoEvents()
         check (controls form |> Seq.exists(fun c -> c.Text="No matching settings.")) "Missing empty search state"
@@ -1176,11 +2016,126 @@ let main() =
         do
             let preview = controls appearance.control |> Seq.pick(function :? TabPreview as p -> Some p | _ -> None)
             let beforePosition,beforeWidth = api.getValue("tabPosition"),api.getValue("tabColumnWidth")
-            let render name =
-                use image = new Bitmap(preview.Width,preview.Height)
+            let snapshot() =
+                let image = new Bitmap(preview.Width,preview.Height)
                 preview.DrawToBitmap(image,Rectangle(Point.Empty,image.Size))
+                image
+            let edit = appearance.control.Controls.Find("group-border-style",true).[0] :?> Button
+            let styleRow = edit.Parent :?> SettingsRow
+            check styleRow.Collapsed "The global style must be hidden while borders are off"
+            check (styleRow.Padding.Left>0 && appearance.control.Controls.Find("active-group-border-only",true).Length=0)
+                  "Only the indented border editor should follow the master toggle"
+            api.setValue("showGroupBorders",box true)
+            Application.DoEvents()
+            check (not styleRow.Collapsed) "Enabling borders did not reveal the style editor"
+            let showCard = styleRow.Parent :?> TableLayoutPanel
+            let master = appearance.control.Controls.Find("group-borders",true).[0].Parent
+            check (showCard.GetRow(master)+1=showCard.GetRow(styleRow) && showCard.GetRow(styleRow)=showCard.Controls.Count-1)
+                  "The border rows should finish the Show card"
+            check (controls master |> Seq.exists(fun c -> c :? SettingsHelpButton && c.AccessibleDescription=tr Strings.General.tabMenuHint))
+                  "The border toggle is missing the per-group help icon"
+            use showImage = new Bitmap(showCard.Width,showCard.Height)
+            showCard.DrawToBitmap(showImage,Rectangle(Point.Empty,showImage.Size))
+            showImage.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","border-show-card.png"),ImageFormat.Png)
+            edit.PerformClick()
+            Application.DoEvents()
+            let editor = Application.OpenForms |> Seq.cast<Form> |> Seq.pick(function :? BorderEditorWindow as w -> Some w | _ -> None)
+            edit.PerformClick()
+            Application.DoEvents()
+            check (editor.Visible && (Application.OpenForms |> Seq.cast<Form> |> Seq.filter(fun f -> f :? BorderEditorWindow) |> Seq.length)=1)
+                  "Editing global borders twice opened competing editors"
+            check (editor.GroupColorToggle.Checked && not editor.ColorInput.Visible) "Group color must start with manual input hidden"
+            let collapsedHeight = editor.Height
+            let includeTabs = editor.Controls.["border-include-tabs"] :?> SettingsToggle
+            let activeOnly = editor.Controls.["active-group-border-only"] :?> SettingsToggle
+            check (not editor.Thickness.ContainsFocus && editor.Thickness.TextBox.SelectionLength=0)
+                  "Opening the border editor selected the thickness value"
+            check (editor.Controls |> Seq.cast<Control> |> Seq.exists(fun c -> c :? Label && c.Text=tr Strings.TabMenu.borderActiveOnly))
+                  "The inactive border behavior should be visible on the switch row"
+            activeOnly.Checked <- true
+            check (api.getValue "activeGroupBorderOnly" :?> bool) "The behavior section did not save the focus policy"
+            (editor.Controls.["border-reset"] :?> Button).PerformClick()
+            check (not activeOnly.Checked && not (api.getValue "activeGroupBorderOnly" :?> bool)) "Reset left the focus policy enabled"
+            includeTabs.Checked <- true
+            check ((api.getValue "groupBorderStyle" :?> GroupBorderStyle).includeTabs) "Global tab outline did not save in the style"
+            editor.GroupColorToggle.Checked <- false
+            check (editor.ColorInput.Visible && editor.Height>collapsedHeight) "Manual color did not expand the editor"
+            let divider = editor.Controls.["border-divider"]
+            check (editor.ColorInput.Bottom<divider.Top && divider.Bottom<includeTabs.Top && includeTabs.Bottom<activeOnly.Top)
+                  "The behavior section overlapped the expanded appearance controls"
+            editor.Thickness.Value <- 5M
+            editor.HexInput.Text <- "#209C82"
+            editor.Refresh()
+            Application.DoEvents()
+            let style = api.getValue "groupBorderStyle" :?> GroupBorderStyle
+            let dot = (editor.ColorInput :> IPropEditor).value :?> Color
+            check (SettingsHex.format dot="#209C82") "The settings color dot did not follow the typed HEX value"
+            check (style.width=5 && style.color=Theme.parseTabColor "#209C82") "Global changes did not preview"
+            let expectedSummary =
+                String.concat " · " [sprintf "%s 5" (tr Strings.TabMenu.borderThickness);tr (Strings.TabMenu.borderPercent 100)
+                                     tr Strings.TabMenu.borderAutoRadius;"#209C82"]
+            check (edit.AccessibleDescription=expectedSummary) "Border summary should follow the editor's field order"
+            use summary = new Bitmap(styleRow.Width,styleRow.Height)
+            styleRow.DrawToBitmap(summary,Rectangle(Point.Empty,summary.Size))
+            summary.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","border-summary.png"),ImageFormat.Png)
+            use dialog = new Bitmap(editor.Width,editor.Height)
+            editor.DrawToBitmap(dialog,Rectangle(Point.Empty,dialog.Size))
+            dialog.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","border-editor.png"),ImageFormat.Png)
+            editor.GroupColorToggle.Checked <- true
+            check (not editor.ColorInput.Visible && editor.Height=collapsedHeight) "Automatic color did not collapse the picker"
+            let slide = Diagnostics.Stopwatch.StartNew()
+            while editor.GroupColorToggle.KnobPosition<1.0f && slide.ElapsedMilliseconds<1000L do
+                Application.DoEvents()
+                System.Threading.Thread.Sleep(10)
+            use compact = new Bitmap(editor.Width,editor.Height)
+            editor.DrawToBitmap(compact,Rectangle(Point.Empty,compact.Size))
+            compact.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","border-editor-auto.png"),ImageFormat.Png)
+            editor.GroupColorToggle.Checked <- false
+            check (editor.ColorInput.Visible && editor.HexInput.Text="#209C82") "The group color switch lost the previous manual color"
+            editor.ColorInput.OpenPicker()
+            Application.DoEvents()
+            check (editor.Visible && editor.ColorInput.PickerOpen) "The color picker dismissed the border editor"
+            let dismiss = editor.Controls.["border-footer-close"] :?> Button
+            check (dismiss.Text=tr Strings.TabMenu.close && dismiss.Top>editor.ColorInput.Bottom &&
+                   dismiss.Right=editor.ClientSize.Width-Dpi.scale 16 && dismiss.Bottom=editor.ClientSize.Height-Dpi.scale 16)
+                  "The close button should stay at the lower right after expanding the color controls"
+            dismiss.PerformClick()
+            check editor.IsDisposed "The footer close button left the border editor open"
+            Application.DoEvents()
+            check (api.getValue "groupBorderStyle" :?> GroupBorderStyle = style) "Closing discarded the saved global style"
+            try
+                for code,_,_ in Localization.languages do
+                    Localization.setPreference code
+                    let sample = {GroupBorderStyle.Default with radius=8;includeTabs=true;color=Some(PaletteColor 1)}
+                    use localized = new BorderEditorWindow(sample,GroupBorder.color true Color.Blue None,tr Strings.TabMenu.borderPreview,ignore,isGlobal=true)
+                    localized.Show()
+                    check (localized.Text=tr Strings.TabMenu.globalBorder && (tr (Strings.TabMenu.borderPercent 37)).Contains("37"))
+                          ("Missing localized border text for "+code)
+                    let help = localized.Controls.["border-corner-help"] :?> SettingsHelpButton
+                    let corners =
+                        localized.Controls |> Seq.cast<Control>
+                        |> Seq.find(fun c -> c :? Label && c.Text=tr Strings.TabMenu.borderMatch)
+                    check (corners.Right<=help.Left && (corners.GetPreferredSize(Size.Empty).Width>Dpi.scale 280 ||
+                           corners.Width>=corners.GetPreferredSize(Size.Empty).Width))
+                          (code+" corner label wraps unnecessarily or overlaps its help icon")
+                    check (help.Visible && help.Right<localized.MatchWindow.Left && help.AccessibleDescription=tr Strings.TabMenu.borderCornerHint)
+                          (code+" missing or misplaced corner help")
+                    for c in localized.Controls |> Seq.cast<Control> do
+                        if c :? Label && c.Visible then
+                            let needed = c.GetPreferredSize(Size(c.Width,0))
+                            check (needed.Height<=c.Height) (sprintf "%s border label clipped: %s (%A in %A)" code c.Text needed c.Size)
+                    if code="zh" || code="fr" then
+                        use shot = new Bitmap(localized.Width,localized.Height)
+                        localized.DrawToBitmap(shot,Rectangle(Point.Empty,shot.Size))
+                        shot.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","border-editor-"+code+".png"),ImageFormat.Png)
+            finally Localization.setPreference preference
+            api.setValue("groupBorderStyle",box GroupBorderStyle.Default)
+            api.setValue("showGroupBorders",box false)
+            Application.DoEvents()
+            let render name =
+                use image = snapshot()
                 image.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug","appearance-preview-"+name+".png"),ImageFormat.Png)
-            for value,dock in ["Horizontal",TabDockTop;"Left",TabDockLeft;"Right",TabDockRight] do
+            for value,dock in ["Horizontal",TabDockTop;"Bottom",TabDockBottom;"Left",TabDockLeft;"Right",TabDockRight] do
                 api.setValue("tabPosition",box value)
                 Application.DoEvents()
                 check (preview.Position=dock) "Appearance preview did not follow the live tab position"
@@ -1189,11 +2144,42 @@ let main() =
                     check (not (row key).Collapsed) "Global tab position hid settings needed by a group's own layout"
                 let bounds = preview.TabBounds(ThemeService.currentAppearance().scaled.tabHeight)
                 check (bounds.Left>=0 && bounds.Right<=preview.Width && bounds.Bottom<=preview.Height) "Preview tabs overflow their panel"
-                if dock<>TabDockTop then
+                if dock=TabDockLeft || dock=TabDockRight then
                     check (bounds.Width=Dpi.scale (beforeWidth :?> int)) "Vertical preview ignored the column width"
                     check ((dock=TabDockLeft && bounds.Left=Dpi.scale 16) ||
                            (dock=TabDockRight && bounds.Right=preview.Width-Dpi.scale 16)) "Vertical preview is on the wrong edge"
+                if dock=TabDockBottom then
+                    check (bounds.Width=preview.Width-Dpi.scale 32 && bounds.Bottom=preview.Height-Dpi.scale 14)
+                          "A bottom preview did not put its row at the foot of the panel"
+                    use image = snapshot()
+                    let frameFill = image.GetPixel(Dpi.scale 8,preview.Height/2)
+                    check (image.GetPixel(preview.Width/2,Dpi.scale 14)<>frameFill) "A bottom preview left no window above its row"
+                    let mid = bounds.Top+bounds.Height/2
+                    check (seq {bounds.Left..bounds.Right-1} |> Seq.exists(fun x -> image.GetPixel(x,mid)<>frameFill))
+                          "A bottom preview drew no tabs in its row"
                 render value
+                let edge = if dock=TabDockBottom then Dpi.scale 14 else preview.Height-Dpi.scale 14
+                let edgeColor() =
+                    use image = snapshot()
+                    image.GetPixel(preview.Width/2,edge).ToArgb()
+                let original = edgeColor()
+                api.setValue("showGroupBorders",box true)
+                Application.DoEvents()
+                let ink = if SystemInformation.HighContrast then SystemColors.Highlight else (SettingsColors.current()).accent
+                check (edgeColor()=ink.ToArgb()) ("Missing preview border for "+value)
+                render (value+"-border")
+                api.setValue("borderIncludesTabs",box true)
+                Application.DoEvents()
+                render (value+"-joined")
+                if preview.IsRow then
+                    use image = snapshot()
+                    let y = if dock=TabDockTop then bounds.Top+1 else bounds.Bottom-2
+                    check (seq {bounds.Left..bounds.Right-1} |> Seq.exists(fun x -> image.GetPixel(x,y).ToArgb()=ink.ToArgb()))
+                          ("Missing tab outline in "+value)
+                api.setValue("borderIncludesTabs",box false)
+                api.setValue("showGroupBorders",box false)
+                Application.DoEvents()
+                check (edgeColor()=original) ("Preview retained a disabled border for "+value)
             width.Value <- decimal(fst SettingsCatalog.columnWidthRange)
             Application.DoEvents()
             check (preview.ColumnWidth=48 && (preview.TabBounds(ThemeService.currentAppearance().scaled.tabHeight)).Width=Dpi.scale 48)
@@ -1221,6 +2207,10 @@ let main() =
         Application.DoEvents()
         check (api.getValue("tabThemeMode") :?> string = "light") "Theme tile does not apply its mode"
         check (tiles |> List.filter(fun tile -> tile.Checked) |> List.length = 1) "Theme tiles are not mutually exclusive"
+        use tileImage = new Bitmap(lightTile.Width,lightTile.Height)
+        lightTile.DrawToBitmap(tileImage,Rectangle(Point.Empty,tileImage.Size))
+        check (tileImage.GetPixel(tileImage.Width/2,2).ToArgb()=(SettingsColors.current()).accent.ToArgb())
+              "The selected theme tile should have an accent border"
         api.setValue("tabThemeMode",box "dark")
         Application.DoEvents()
         // Text that would be hard to read on a tab colour is adjusted there, and the page says where.
@@ -1364,6 +2354,30 @@ let main() =
             42)
         try retryValue() |> ignore with _ -> ()
         check (not retryScope.inComputation && retryValue()=42) "Failed computation poisoned the cache"
+        try
+            for code,_,_ in Localization.languages do
+                Localization.setPreference code
+                let sample = WorkspaceView()
+                use page = sample.panel
+                page.Font <- SettingsUi.bodyFont()
+                let methodName = tr Strings.Workspaces.matchMethod
+                let labelWidth = WorkspaceView.editLabelWidth [ChoiceField(methodName,[||],ref 0)]
+                check (labelWidth>=TextRenderer.MeasureText(methodName,page.Font).Width+Dpi.scale 8)
+                      (code+" wraps the workspace match method in the middle of a word")
+                let caption = controls page |> Seq.find(fun c -> c :? Label && c.Text=tr Strings.Workspaces.launchMissing)
+                let toggle = controls page |> Seq.find(fun c -> c :? SettingsToggle && c.AccessibleName=tr Strings.Workspaces.launchMissing)
+                let bounds (control:Control) = sample.parts.RectangleToClient(control.RectangleToScreen(control.ClientRectangle))
+                page.CreateControl()
+                for width in [616;840;616] do
+                    page.Size <- Size(Dpi.scale width,Dpi.scale 690)
+                    page.PerformLayout()
+                    let save,restore = bounds sample.newButton,bounds sample.restoreButton
+                    let label,switch = bounds caption,bounds toggle
+                    check (save.Right<=restore.Left && restore.Right<=sample.parts.Width &&
+                           (restore.Right<=label.Left || restore.Bottom<=label.Top) && label.Right<=switch.Left &&
+                           switch.Right=sample.parts.Width && switch.Bottom<=sample.parts.Height)
+                          (sprintf "%s workspace toolbar overflows at %d: %A %A %A %A in %A" code width save restore label switch sample.parts.Size)
+        finally Localization.setPreference preference
         let workspace = WorkspaceView() :> ISettingsView
         let mutable failPage = true
         let failingPage =
@@ -1387,28 +2401,58 @@ let main() =
         Application.DoEvents()
         check (workspace.control.Width>Dpi.scale 300) "Workspace page failed to initialize or lay out"
         let workspaces = workspace :?> WorkspaceView
-        // Two parts: the groups now, with the editor's button, over the saved workspaces, whose
-        // heading stands over their own buttons.
+        let auto = controls workspace.control |> Seq.pick(function
+            | :? SettingsToggle as toggle when toggle.AccessibleName=tr Strings.Workspaces.launchMissing -> Some toggle
+            | _ -> None)
+        check (auto.Checked && workspaces.wm.autoLaunchMissing) "Manual workspace restores should launch missing apps by default"
+        auto.Checked <- false
+        check (not workspaces.wm.autoLaunchMissing) "Workspace page did not disable automatic launch"
+        api.setValue(SettingsCatalog.toggleKey "workspace-launch-missing",box true)
+        Application.DoEvents()
+        check auto.Checked "Workspace page did not follow the command palette setting"
+        let exe = Application.ExecutablePath
+        let missing = WorkspaceWindow(processPath=exe,title="Another window")
+        let pending = [WorkspaceGroup() :> Dynamic,missing]
+        let original = { WorkspaceRestoreResult.Of("Test",0,[],[]) with openApps=[exe];pending=pending@pending }
+        check ((workspaces.wm.manualResult original).launchable=[exe] && original.launchable.IsEmpty)
+              "A manual restore should request one initial launch for a running app without changing startup restore"
+        let templates = workspaces.templateList
+        check (not workspaces.openTemplateButton.Enabled && not templates.ExpandOnDoubleClick && not workspaces.list.ExpandOnDoubleClick)
+              "Templates must require selection to open and both lists must activate for editing"
+        let recipe = { id="test-template"; name="Development"; items=[WindowLaunch.item @"C:\Apps\Editor.exe"] }
+        GroupTemplates.update recipe
+        Application.DoEvents()
+        check (workspaces.openTemplateButton.Enabled && templates.SelectedItem.Text=recipe.name &&
+               templates.SelectedItem.Values.[1]="Editor" && not workspaces.restoreButton.Enabled)
+              "Saving a template did not select it independently of the workspace tree"
         let label text = controls workspace.control |> Seq.find(fun control -> control :? Label && control.Text=text)
         let toPage (control:Control) = workspace.control.PointToClient(control.Parent.PointToScreen(control.Location))
         let nowAt = toPage (label (tr Strings.Workspaces.groupsNow))
         let editAt = toPage workspaces.editGroupsButton
         let savedAt = toPage (label (tr Strings.Workspaces.savedWorkspaces))
         let restoreAt = toPage workspaces.restoreButton
+        let templateAt = toPage templates
+        check (editAt.Y<(toPage (label (tr Strings.GroupTemplates.title))).Y &&
+               (toPage workspaces.openTemplateButton).Y<templateAt.Y && templateAt.Y+templates.Height<=savedAt.Y &&
+               templates.Width>Dpi.scale 300) "The template list did not fit between groups and saved workspaces"
         check (nowAt.Y<editAt.Y && editAt.Y+workspaces.editGroupsButton.Height<=savedAt.Y && savedAt.Y<restoreAt.Y)
               (sprintf "The Workspaces page did not stand its groups now over its saved workspaces: %A %A %A %A" nowAt editAt savedAt restoreAt)
         check (workspaces.editGroupsButton.Width<workspace.control.Width/2) (sprintf "The editor's button stretched across the page: %d" workspaces.editGroupsButton.Width)
         // The sidebar names the page; it starts with its first part, not its name again.
         check (controls workspace.control |> Seq.forall(fun control -> not (control :? Label && control.Visible && control.Text=tr Strings.Pages.workspaces)))
               "The Workspaces page repeated its name over its parts"
-        // Each part's note stands to the right of its buttons, on their line; the help beside the
-        // saved part's heading, which it is about.
         let beside (note:Control) (button:Control) =
             let n,b = toPage note,toPage button
             n.X>=b.X+button.Width && n.Y<b.Y+button.Height && n.Y+note.Height>b.Y
-        let nowNote = workspaces.nowNote
-        check (beside nowNote workspaces.editGroupsButton) (sprintf "The groups now note is not beside its button: %A %A %A %A" (toPage nowNote) nowNote.Size editAt workspaces.editGroupsButton.Size)
-        check (beside workspaces.savedNote workspaces.restoreButton) "The saved workspaces note is not beside its buttons"
+        for note,title in [workspaces.nowNote,Strings.Workspaces.groupsNow;workspaces.savedNote,Strings.Workspaces.savedWorkspaces] do
+            check (beside note (label (tr title)) && note.Right=note.Parent.ClientSize.Width && note.TextAlign=ContentAlignment.MiddleRight)
+                  "A workspace description is not right aligned beside its heading"
+        check (api.getValue "workspaceIncludeIndependent" :?> bool) "Workspace saves should include ungrouped windows by default"
+        check (controls workspace.control |> Seq.forall(fun control -> control.AccessibleName<>tr Strings.Workspaces.includeIndependent && control.Text<>tr Strings.Workspaces.includeIndependent))
+              "The ungrouped windows option should only appear in the command palette"
+        let caption = label (tr Strings.Workspaces.launchMissing)
+        check (beside auto caption && auto.Right=auto.Parent.ClientSize.Width && (toPage auto).Y<restoreAt.Y+workspaces.restoreButton.Height)
+              "The automatic launch switch did not align with the restore button"
         // Every match method but the regular expression stays in full view under a row's overlaid
         // edit and delete.
         let _,methodWidth = workspaces.list.ColumnSpans.[2]
@@ -1425,13 +2469,71 @@ let main() =
         use shot = new Bitmap(recoveryForm.ClientSize.Width,recoveryForm.ClientSize.Height)
         recoveryForm.DrawToBitmap(shot,Rectangle(Point.Empty,recoveryForm.ClientSize))
         shot.Save(IO.Path.Combine(__SOURCE_DIRECTORY__,"Debug","settings-workspaces.png"))
+        GroupTemplates.update { recipe with name="Revised" }
+        check (templates.SelectedItem.Text="Revised") "Editing a template left stale data on the page"
+        GroupTemplates.delete recipe.id
+        check (templates.Roots.Count=0 && not templates.ShowHeader && templates.EmptyText="") "The empty template list should stay blank"
+        check (isNull templates.SelectedItem && not workspaces.openTemplateButton.Enabled) "Deleted template still available to open"
+        // This layout fixture supplies its own ungrouped row and has no running program to enumerate.
+        api.setValue(SettingsCatalog.toggleKey "workspace-include-independent",box false)
         // A newly saved workspace goes below the earlier ones, selected.
-        workspaces.wm.create()
-        workspaces.wm.create()
+        try
+            Localization.setPreference "en"
+            workspaces.wm.create()
+            Localization.setPreference "ar"
+            workspaces.wm.create()
+            let names = workspaces.wm.workspaces.list |> List.map(fun ws -> ws.name)
+            check (names=["Workspace 1";Strings.Workspaces.workspace.ar+" 2"])
+                  (sprintf "Changing language restarted the numbering or changed an existing name: %A" names)
+        finally Localization.setPreference preference
         let tree = workspaces.list
         check ((tree.Roots |> Seq.map(fun row -> row.Tag) |> Seq.toList)=(workspaces.wm.workspaces.list |> List.map box))
               "Workspace rows are not in the order saved"
         check (not(isNull tree.SelectedItem) && obj.ReferenceEquals(tree.SelectedItem,Seq.last tree.Roots)) "A newly saved workspace was not the last row, selected"
+        let latest = List.last workspaces.wm.workspaces.list
+        let ungrouped = WorkspaceGroup(independent=true)
+        ungrouped.addWindow(WorkspaceWindow(name="Editor",title="Document",processPath="",matchType=WorkspaceWindowTitleMatchType.ExactMatch,zorder=0))
+        let savedGroup = WorkspaceGroup(name="Development")
+        let paths = [Application.ExecutablePath;typeof<Settings>.Assembly.Location;Application.ExecutablePath]
+        for path in paths do
+            savedGroup.addWindow(WorkspaceWindow(name=Path.GetFileName path,title="Not an argument",processPath=path,
+                                                matchType=WorkspaceWindowTitleMatchType.ExactMatch,zorder=0))
+        latest.addGroup(savedGroup)
+        latest.addGroup(ungrouped)
+        workspaces.onWorkspaceAdded(latest)
+        let folder = tree.SelectedItem.Children |> Seq.find(fun row -> row.Text=tr Strings.Workspaces.independentWindows)
+        check (folder.Expanded && folder.Children.Count=1) "Ungrouped windows did not expand with the new workspace"
+        let groupRow = tree.SelectedItem.Children |> Seq.find(fun row -> row.Tag=box savedGroup)
+        check (groupRow.Actions=Some [SaveTemplateGlyph;LaunchGroupGlyph;EditGlyph;DeleteGlyph] &&
+               not groupRow.AlwaysShowActions && folder.Actions=Some [] && tree.SelectedItem.Actions=None &&
+               groupRow.Children.[0].Actions=None && tree.RowActions=[EditGlyph;DeleteGlyph])
+              "Launch actions should appear only on hovered saved groups"
+        let clickGroupAction index =
+            let bounds = tree.RowBounds(groupRow).Value
+            let x = bounds.Right-Dpi.scale 8-(3-index)*(Dpi.scale 24+Dpi.scale 2)-Dpi.scale 24/2
+            let y = bounds.Top+bounds.Height/2
+            let send methodName button =
+                typeof<Control>.GetMethod(methodName,Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.NonPublic)
+                    .Invoke(tree,[|box(MouseEventArgs(button,1,x,y,0))|]) |> ignore
+            send "OnMouseMove" MouseButtons.None
+            send "OnMouseDown" MouseButtons.Left
+        Notice.install(fun _ _ _ -> ())
+        let launches = ResizeArray<GroupTemplateItem>()
+        do
+            use tracker = new WindowLaunchTracker(start=(fun item -> launches.Add item; null))
+            Services.registerLocal tracker
+            clickGroupAction 1
+            check (List.ofSeq launches=List.map WindowLaunch.item paths && (GroupTemplates.list()).IsEmpty)
+                  "Launch group changed the template list or lost the original tab order"
+        clickGroupAction 0
+        clickGroupAction 0
+        let savedTemplates = GroupTemplates.list()
+        check (savedTemplates.Length=2 && savedTemplates.[0].name<>savedTemplates.[1].name &&
+               savedTemplates |> List.forall(fun entry -> entry.items=List.ofSeq launches))
+              "Saving the workspace group overwrote a template or lost repeated applications"
+        for entry in savedTemplates do GroupTemplates.delete entry.id
+        latest.removeGroup(savedGroup)
+        latest.removeGroup(ungrouped)
         // #82: a workspace saved by shortcut, through a model of its own, shows on the open page,
         // so the page's next save keeps it.
         let byShortcut = WorkspaceModel()
@@ -1439,7 +2541,7 @@ let main() =
         let mutable shortcutSaved = None
         byShortcut.create(fun ws -> shortcutSaved <- Some ws.name)
         check (shortcutSaved.IsSome && tree.Roots.Count=byShortcut.workspaces.length &&
-               (tree.Roots |> Seq.last).Text=shortcutSaved.Value)
+               (tree.Roots |> Seq.last).Text=shortcutSaved.Value && shortcutSaved.Value=Localization.plain Strings.Workspaces.workspace+" 3")
               "A workspace saved by shortcut did not show on the open Workspaces page"
         // Opened again, the saved workspaces start collapsed with none selected.
         let reopened = WorkspaceView()
@@ -1450,6 +2552,15 @@ let main() =
         let kind (button:Button) = (button :?> SettingsActionButton).Kind
         check (kind reopened.restoreButton=SettingsButtonKind.Primary && kind reopened.newButton<>SettingsButtonKind.Primary)
               "Save and Restore look alike"
+        workspaces.wm.selected <- WorkspaceGroup(name="Selected group")
+        Application.DoEvents()
+        check workspaces.restoreButton.Enabled "Restore stayed disabled for a selected group"
+        workspaces.wm.selected <- WorkspaceWindow()
+        Application.DoEvents()
+        check (not workspaces.restoreButton.Enabled) "Restore was enabled for an individual saved window"
+        workspaces.wm.selected <- null
+        Application.DoEvents()
+        check (not workspaces.restoreButton.Enabled) "Restore stayed enabled after clearing selection"
         // Deleting rows one after another selects each, then nothing: Restore takes the last
         // state alone rather than lighting up at each delete.
         Application.DoEvents()
@@ -1469,17 +2580,20 @@ let main() =
         check (SettingsCatalog.all |> List.map(fun item -> item.id) |> List.distinct |> List.length = SettingsCatalog.all.Length) "Duplicate setting identifiers"
         let oldCulture = Globalization.CultureInfo.CurrentUICulture
         try
-            Globalization.CultureInfo.CurrentUICulture <- Globalization.CultureInfo.GetCultureInfo("zh-CN")
-            let zhGeneral = GeneralView() :> ISettingsView
-            let zhAppearance = AppearanceView() :> ISettingsView
-            let zh = DesktopManagerForm(views=[zhGeneral;zhAppearance])
-            use zhForm = zh.window
-            zhForm.ShowInTaskbar <- false
-            zhForm.StartPosition <- FormStartPosition.Manual
-            zhForm.Location <- Point(-12000,-12000)
-            WinUserApi.ShowWindow(zhForm.Handle,ShowWindowCommands.SW_SHOWNOACTIVATE) |> ignore
-            Application.DoEvents()
-            check ((zhGeneral.control :?> SettingsPage).contentTable.Height>500) "Chinese page did not lay out"
+            for code,_,_ in Localization.languages do
+                Globalization.CultureInfo.CurrentUICulture <- Globalization.CultureInfo.GetCultureInfo(code)
+                let localizedGeneral = GeneralView() :> ISettingsView
+                let localizedAppearance = AppearanceView() :> ISettingsView
+                let manager = DesktopManagerForm(views=[localizedGeneral;localizedAppearance])
+                use localizedForm = manager.window
+                localizedForm.ShowInTaskbar <- false
+                localizedForm.StartPosition <- FormStartPosition.Manual
+                localizedForm.Location <- Point(-12000,-12000)
+                WinUserApi.ShowWindow(localizedForm.Handle,ShowWindowCommands.SW_SHOWNOACTIVATE) |> ignore
+                Application.DoEvents()
+                check (Localization.current()=code && localizedForm.AccessibleName=tr Strings.SettingsWindow.title)
+                      ("Settings did not open in "+code)
+                check ((localizedGeneral.control :?> SettingsPage).contentTable.Height>500) ("Page did not lay out in "+code)
         finally Globalization.CultureInfo.CurrentUICulture <- oldCulture
         printfn "Theme resolution, custom migration, round-trip, UI notification and settings window checks passed."
     finally

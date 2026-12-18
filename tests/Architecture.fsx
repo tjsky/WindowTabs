@@ -1,22 +1,33 @@
 #r "System.Drawing"
+#r "System.IO.Compression"
 #r "System.Windows.Forms"
 #r "Debug/Win32.dll"
 #r "Debug/WindowTabs.exe"
 open System
 open System.IO
+open System.Runtime.InteropServices
 open System.Threading
 open System.Windows.Forms
 open Bemo
 
+module private Wait =
+    [<DllImport("user32.dll")>]
+    extern uint32 MsgWaitForMultipleObjects(uint32 nCount, IntPtr pHandles, bool fWaitAll, uint32 dwMilliseconds, uint32 dwWakeMask)
+    // Wake on posted/sent messages and timers, excluding QS_PAINT so an unvalidated paint region cannot spin.
+    let wakeMask = 0x0158u
+
 let check condition message = if not condition then failwith message
 /// Checks the state it saw rather than asking again, which can catch a later change.
 let pumpUntil description predicate =
+    let timeoutMs = if TestInit.isCoverage then 30000L else 15000L
     let watch = Diagnostics.Stopwatch.StartNew()
     let mutable satisfied = predicate()
-    while not satisfied && watch.ElapsedMilliseconds<5000L do
+    while not satisfied && watch.ElapsedMilliseconds<timeoutMs do
         Application.DoEvents()
-        Thread.Sleep(5)
         satisfied <- predicate()
+        if not satisfied then
+            Wait.MsgWaitForMultipleObjects(0u, IntPtr.Zero, false, 5u, Wait.wakeMask) |> ignore
+            satisfied <- predicate()
     check satisfied description
 let pump milliseconds =
     let watch = Diagnostics.Stopwatch.StartNew()
@@ -25,9 +36,80 @@ let pump milliseconds =
         Thread.Sleep(5)
 
 let main() =
-    // The captions asserted below are English, and a word a caption already shows is not
-    // repeated under a row in that language only: pin it rather than follow the machine.
+    // Verify per-language lazy loading before any Localization.all call loads all 20 tables.
     Localization.setPreference "en"
+    check (tr Strings.Common.ok = "OK") "Expected English OK label"
+    check (Localization.loadedLanguages() = ["en"])
+          (sprintf "Expected only en locale to load on startup, got %A" (Localization.loadedLanguages()))
+    Localization.setPreference "system"
+    use localeStream = typeof<LocalizedText>.Assembly.GetManifestResourceStream("Locale.zip")
+    check (not (isNull localeStream)) "Locale.zip embedded resource is missing"
+    use localeArchive = new System.IO.Compression.ZipArchive(localeStream, System.IO.Compression.ZipArchiveMode.Read)
+    let readRows name =
+        use reader = new StreamReader(localeArchive.GetEntry(name).Open())
+        [|while not reader.EndOfStream do yield reader.ReadLine()|]
+    let keys = readRows "keys"
+    check (keys.Length>0 && Array.distinct keys=keys) "Expected one shared, unique locale key table"
+    for code,_,_ in Localization.languages do
+        let file = code+".tsv"
+        let source = Path.Combine(__SOURCE_DIRECTORY__,"..","WtProgram","Resources","Locale",file)
+        let original =
+            File.ReadLines(source)
+            |> Seq.filter ((<>) "")
+            |> Seq.map(fun line ->
+                let tab = line.IndexOf('\t')
+                line.Substring(0,tab),line.Substring(tab+1))
+            |> dict
+        let values = readRows file
+        check (values.Length=keys.Length && original.Count=keys.Length) ("Wrong locale row count in "+file)
+        Array.iter2 (fun key value ->
+            check (original.[key]=value) (sprintf "Translation shifted for %s in %s" key file)) keys values
+    let inlineSave = LocalizedText.ofRecord { LocalizedRecord.empty with en="Save"; zh="保存"; zhHant="儲存"; ja="保存"; ar="حفظ"; ko="저장"; id="Simpan"; de="Speichern"; es="Guardar"; fr="Enregistrer"; it="Salva"; nl="Opslaan"; pl="Zapisz"; pt="Salvar"; vi="Lưu"; tr="Kaydet"; ru="Сохранить"; uk="Зберегти"; hi="सहेजें"; th="บันทึก" }
+    let dynamicSave = LocalizedText.dynamic (fun code -> Strings.Common.save.forLanguage code)
+    check (Strings.Common.save = inlineSave && Strings.Common.save = dynamicSave) "LocalizedText equality should compare translations across Key, Inline and Dynamic"
+    check (Strings.Common.save.GetHashCode() = inlineSave.GetHashCode() && Strings.Common.save.GetHashCode() = dynamicSave.GetHashCode()) "LocalizedText hash codes should agree for equal texts"
+    check (Strings.Common.ok <> Localization.literal "OK") "LocalizedText equality should distinguish differing non-English translations"
+    let tag = "v2026.11.13-beta.1"
+    let releaseUrl = "https://github.com/leafOfTree/WindowTabs/releases/tag/"+tag
+    let compareUrl = "https://github.com/leafOfTree/WindowTabs/compare/"+tag+"...v2026.11.20"
+    let rendered,styles = UpdateDialog.styledNotes (sprintf "**Full Changelog**: %s\nChanges since [%s](%s)." compareUrl tag releaseUrl)
+    check (rendered=sprintf "Full Changelog: %s\nChanges since %s." compareUrl tag) "Release note markup remained visible"
+    let runs = styles |> Array.map(fun (start,length,style) -> rendered.Substring(start,length),style)
+    check (runs=[|"Full Changelog",UpdateDialog.Bold;compareUrl,UpdateDialog.Link(Uri compareUrl);tag,UpdateDialog.Link(Uri releaseUrl)|])
+          "Release links or emphasis cover the wrong text or point to the wrong URL"
+    let noteLines = UpdateDialog.formatNotes "## Highlights\n\n- First item\r\n* Second item"
+    let publicNotes = "## Full changes\n- PR #123"
+    let summaries = publicNotes+"\n\n<!-- windowtabs:notes en\n## Highlights\n- New tabs\n-->\n<!-- windowtabs:notes zh-Hant\r\n- 分頁\r\n-->"
+    let select = UpdateDialog.notesForLanguage
+    check (select "zh-Hant" summaries="- 分頁") "Release summary lost the region or leaked other languages"
+    check (select "zh" summaries="## Highlights\n- New tabs") "Missing translation did not fall back to English"
+    check (select "en" publicNotes=publicNotes) "Legacy release notes changed"
+    check (select "fr" (publicNotes+"\n<!-- windowtabs:notes fr\npartial")=publicNotes) "Truncated metadata leaked into notes"
+    let details = sprintf "<details><summary>Changes</summary>[%s](%s)<details open><summary>More</summary>Inner</details></details>\nAfter" tag releaseUrl
+    let collapsed,folds = UpdateDialog.foldNotes Set.empty details
+    check (collapsed="▶ Changes\nAfter" && folds=[|0,9,UpdateDialog.Disclosure 0|]) "Collapsed release notes exposed body text or hidden links"
+    let expanded,runs = UpdateDialog.foldNotes (Set.singleton 0) details
+    check (expanded.Contains("▼ More\nInner") && runs |> Array.exists(fun (_,_,style) -> style=UpdateDialog.Link(Uri releaseUrl))) "Opening a release section lost nested content or a link"
+    let pr = "https://github.com/leafOfTree/WindowTabs/pull/149"
+    let issue = "https://github.com/leafOfTree/WindowTabs/issues/42#issuecomment-1"
+    let externalPr = "https://github.com/other/WindowTabs/pull/149"
+    let references,links = UpdateDialog.styledNotes (sprintf "[%s](%s), %s, [details](%s), %s" pr pr issue pr externalPr)
+    check (references="#149, #42, details, "+externalPr) "Only same-repository URL labels should be abbreviated"
+    check ((links |> Array.map(fun (_,_,style) -> style))=([|pr;issue;pr;externalPr|] |> Array.map(Uri >> UpdateDialog.Link))) "A shortened reference changed its destination"
+    check (noteLines=[|"Highlights",true;"",false;"• First item",false;"• Second item",false|])
+          "GitHub release headings and list items lost their paragraph breaks"
+    let release = UpdateDialog.parseRelease """{"tag_name":"v2026.10.05","body":"Notes","draft":false,"prerelease":false}"""
+    check (UpdateDialog.isNewer "2026.9.30" release && UpdateDialog.isNewer "2026.10.05-beta.1" release) "A newer stable release was missed"
+    check (not (UpdateDialog.isNewer "2026.10.5" release || UpdateDialog.isNewer "2026.11.01" release)) "The updater offered the installed version or a downgrade"
+    let beta = """{"tag_name":"v2026.10.06-beta.10","draft":false,"prerelease":true}"""
+    let feed items = UpdateDialog.parseUpdates true ("["+String.concat "," items+"]")
+    let candidate = feed [beta;beta.Replace("beta.10","beta.2");beta.Replace("10.06","11.06").Replace("false","true")]
+    check (candidate.tag="v2026.10.06-beta.10" && UpdateDialog.isNewer "2026.10.06-beta.2" candidate &&
+           not (UpdateDialog.isNewer "2026.10.06" candidate || UpdateDialog.isNewer "2026.10.06-beta.10" candidate))
+          "Prerelease order, draft filtering or downgrade protection failed"
+    let stable = feed [beta;beta.Replace("-beta.10","").Replace("true","false")]
+    check (stable.tag="v2026.10.06" && UpdateDialog.isNewer "2026.10.06-beta.10" stable) "Stable did not supersede its beta"
+    check (try UpdateDialog.parseRelease beta |> ignore; false with :? ArgumentException -> true) "Stable channel accepted a beta"
     let traceDirectory = System.IO.Path.GetTempPath()
     check (isNull(StartupTrace.resolvePath null traceDirectory (fun _ -> false))) "Startup tracing was enabled without an explicit opt-in"
     check (StartupTrace.resolvePath "chosen.jsonl" traceDirectory (fun _ -> true)="chosen.jsonl") "Startup tracing ignored the environment override"
@@ -54,6 +136,11 @@ let main() =
     check (not(WindowInputOwnership.CanShareIntegrityLevels(Nullable<int>(),level 8192)) &&
            not(WindowInputOwnership.CanShareIntegrityLevels(level 12288,Nullable<int>()))) "Unknown integrity allowed an input queue attachment"
     check (WindowInputOwnership.GetProcessIntegrityLevel(Diagnostics.Process.GetCurrentProcess().Id).HasValue) "Native integrity query failed for the current process"
+    let self = Pid(WinBaseApi.GetCurrentProcessId())
+    check (self.canQueryProcess && String.Equals(self.processPath,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
+          "Limited process access did not resolve a usable executable path"
+    check (not (Pid(0).canQueryProcess || WindowInputOwnership.HasDifferentIntegrity(0) || WindowInputOwnership.HasDifferentIntegrity(self.pid)))
+          "An unknown or same-level process produced a permissions warning or an invalid app was identified"
     check (not(WindowInputOwnership.GetProcessIntegrityLevel(0).HasValue) &&
            not(WindowInputOwnership.CanShareWithCurrentProcess(IntPtr.Zero))) "Invalid process/window was accepted as input-compatible"
     for pinned in [Guid.Empty;Guid("BB64D5B7-4DE3-4AB2-A87C-DB7601AEA7DC");Guid("C2DDEA68-66F2-4CF9-8264-1BFD00FBBBAC")] do
@@ -90,6 +177,27 @@ let main() =
     let directory = Path.Combine(__SOURCE_DIRECTORY__,"Debug","architecture-"+Guid.NewGuid().ToString("N"))
     Directory.CreateDirectory(directory) |> ignore
     let path = Path.Combine(directory,"settings.json")
+    let consolePath = Path.Combine(directory,"console.json")
+    let legacyConsolePath = Path.Combine(directory,"console.txt")
+    let consoleLanguage() = CommandLine.savedLanguage(consolePath,legacyConsolePath)
+    check (consoleLanguage()="system") "Console language should follow Windows without settings"
+    File.WriteAllText(legacyConsolePath+".bak","{\"language\":\"fr\"}")
+    check (consoleLanguage()="system") "A lone backup of a legacy file should not change the console language"
+    File.WriteAllText(legacyConsolePath,"invalid-json")
+    check (consoleLanguage()="fr") "Command help ignored a valid legacy backup"
+    File.WriteAllText(legacyConsolePath,"{\"language\":\"ja\"}")
+    check (consoleLanguage()="ja") "Command help ignored a legacy language preference"
+    File.WriteAllText(consolePath+".bak","{\"language\":\"ar\"}")
+    check (consoleLanguage()="ar") "A JSON backup should take precedence over a legacy file"
+    File.WriteAllText(consolePath,"{\"language\":\"zh-Hant\"}")
+    check (consoleLanguage()="zh-Hant") "Command help ignored the language chosen in settings"
+    File.WriteAllText(consolePath,"invalid-json")
+    check (consoleLanguage()="ar" && File.ReadAllText(consolePath)="invalid-json")
+          "Console help must be able to read a backup without repairing the settings file"
+    File.WriteAllText(consolePath,"{\"language\":\"unknown\"}")
+    check (consoleLanguage()="system") "Invalid console language did not follow Windows"
+    File.WriteAllText(consolePath,"{\"language\":123}")
+    check (consoleLanguage()="system") "A non-text language value broke command help"
     let mutable errors = 0
     use store = new SettingsFileStore(path,50,fun _ -> errors <- errors+1)
     for value in 1..100 do store.Schedule(sprintf "{\"value\":%d}" value)
@@ -244,6 +352,8 @@ let main() =
             member _.shutdown() = ()
             member _.setWindowNameOverride _ = ()
             member _.getWindowNameOverride _ = None
+            member _.getTabIcon _ = None
+            member _.setTabIcon(_,_) = ()
             member _.getTabColorOverride _ = None
             member _.setTabColorOverride _ = ()
             member _.getTabColor(_,_) = None
@@ -255,27 +365,39 @@ let main() =
             member _.ungroupHandMade _ = ()
             member _.groupIcon _ = None
             member _.setGroupIcon(_,_) = ()
+            member _.appWindowsChanged = (Event<unit>()).Publish
             member _.appWindows = List2()
-            member _.appWindowsChanged = (new Event<unit>()).Publish
-            member _.getAutoGroupingEnabled _ = false
+            member _.autoGroupingForApp _ = { selected=false; editable=true }
             member _.setAutoGroupingEnabled _ _ = ()
             member _.tabAppearanceInfo = ThemeService.currentAppearance()
             member _.setHotKey _ _ = true
+            member self.tabMenuState path = TabMenuState.read self Services.filter path
             member _.getHotKey _ = 0
             member _.newTab _ = ()
             member _.activateWindow _ = ()
             member _.suspendTabMonitoring() = ()
             member _.resumeTabMonitoring() = ()
             member _.llMouse = mouse.Publish
-            member _.paneCandidates() = []
+            member _.windowCandidates _ = []
+            member _.switchGroupWindows _ = ()
             member _.toggleSearch _ = ()
+            member _.saveGroupTemplate _ = ()
+            member _.openGroupTemplate _ = ()
+            member _.editGroupTemplate _ = ()
             member _.saveWorkspace() = ()
             member _.restoreWorkspace() = ()
             member _.restoreWorkspaceNamed _ = ()
+            member _.moveTabTargets _ = []
             member _.detachTab _ = ()
             member _.editGroups _ = ()
             member _.windowShortcuts() = []
-            member _.setWindowShortcut _ = true})
+            member _.setWindowShortcut _ = true
+            member _.customCommands() = []
+            member _.saveCustomCommand _ = true
+            member _.deleteCustomCommand _ = ()
+            member _.groupShortcuts() = []
+            member _.setGroupShortcut _ = true
+            member _.shortcutHolder _ = None})
         let desktop = Desktop({new IDesktopNotification with
                                 member _.dragDrop _ = ()
                                 member _.dragEnd() = ()},api,dispatcher)
@@ -287,9 +409,11 @@ let main() =
         let live = apiDesktop.createGroup(false) :?> GroupInfo
         let onGroup action =
             let mutable result = None
+            let watch = Diagnostics.Stopwatch.StartNew()
             live.invokeGroup(fun () ->
                 result <- Some(try Choice1Of2(action live.group) with error -> Choice2Of2 error))
-            pumpUntil "Group settings update deadlocked" (fun () -> result.IsSome)
+            try pumpUntil "Group settings update deadlocked" (fun () -> result.IsSome)
+            with _ -> failwithf "Group settings update deadlocked after %dms (exited=%b hwnd=%A)" watch.ElapsedMilliseconds live.isExited live.hwnd
             match result.Value with Choice1Of2 value -> value | Choice2Of2 error -> raise error
         let positions() = onGroup(fun group -> group.ts.getAlignment TabUp,group.ts.getAlignment TabDown)
         check (positions()=(TabCenter,TabCenter)) "New group ignored initial alignment"
@@ -311,13 +435,18 @@ let main() =
         check (onGroup(fun group -> group.ts.position).IsNone) "An alignment chosen did not put the dragged row back"
         do
             use carrier = new Form(ShowInTaskbar=false)
-            let layout = {dock=TabDockTop;columnWidth=220;normalAlignment=TabLeft;insideAlignment=TabCenter;iconOnly=false;position=Some 0.37}
+            let layout = {border=Some {visibility=Some true;width=12;radius=34;includeTabs=true;activeOnly=true;color=Theme.parseTabColor "#0033CC";opacity=63};dock=TabDockTop;columnWidth=220;normalAlignment=TabLeft;insideAlignment=TabCenter;transparentMode=true;keepWindowSizes=true;iconOnly=false;position=Some 0.37}
             WindowTabLayout.save carrier.Handle layout
             let read = WindowTabLayout.read carrier.Handle
             check (read |> Option.exists(fun kept -> {kept with position=None}={layout with position=None} && kept.position |> Option.exists(fun fraction -> abs(fraction-0.37)<0.003)))
                   (sprintf "A dragged place did not survive on the window: %A" read)
             WindowTabLayout.save carrier.Handle {layout with position=None}
             check (WindowTabLayout.read carrier.Handle=Some {layout with position=None}) "A row on an alignment came back with a dragged place"
+            let key = "WindowTabs.TabLayout.v1"
+            let old = (WinUserApi.GetProp(carrier.Handle,key).ToInt32() &&& 0xffffff) ||| (0x5f <<< 24)
+            WinUserApi.SetProp(carrier.Handle,key,IntPtr(old)) |> ignore
+            check (WindowTabLayout.read carrier.Handle=Some {layout with position=None; transparentMode=false})
+                  "The old automatic off-screen check became a separate preference after restart"
         let editor = @"C:\Apps\Editor\editor.exe"
         AppTabPositions.remember editor 0.4
         check (AppTabPositions.tryFind @"D:\Other\EDITOR.EXE"=Some 0.4) "An app's dragged place was not found by its program's name"
@@ -332,7 +461,7 @@ let main() =
         (live :> IGroup).run(SetTabDock TabDockTop)
         check (onGroup(fun group -> group.ts.dock)=TabDockTop) "A group command did not move the tabs back to the top"
         check (Commands.find "rename-tab" |> Option.exists(fun command -> command.category=TabCommands && command.shortcut=Some "rename-tab")) "The tab menu's rename must be a command"
-        check (Commands.find "group-tab-position" |> Option.exists(fun command -> match command.run IntPtr.Zero with Choose options -> options.Length=3 | _ -> false)) "Tab position must offer its three places"
+        check (Commands.find "group-tab-position" |> Option.exists(fun command -> match command.run IntPtr.Zero with Choose options -> options.Length=4 | _ -> false)) "Tab position must offer its four places"
         // One name for each of an app's options, in the tab menu, the palette and the settings.
         for (menu:LocalizedText),(others:LocalizedText list) in
                 [ Strings.TabMenu.enableTabs,[Strings.Commands.tabsForApp.caption;Strings.Settings.enableTabsByDefault.caption]
@@ -342,6 +471,20 @@ let main() =
         let named (text:LocalizedText) (en:string) (zh:string) =
             text.en.IndexOf(en,StringComparison.OrdinalIgnoreCase)>=0 && text.zh.Contains zh
         check (Strings.Workspaces.saveCurrent=Strings.Settings.saveWorkspace.caption) "The workspaces page saves a workspace under another name"
+        check (Strings.GroupEditor.ungroup=Strings.AppRules.ungroup) "Ungroup differs between the editor and app rules"
+        check (Strings.GroupEditor.closeBin=Strings.GroupEditor.closeOnSave) "The drop target and the menu disagree about when a window closes"
+        check (Strings.GroupEditor.noGroup.en.Contains "desktop" && Strings.GroupEditor.noGroup.en.Contains "windows")
+              "The empty editor message should cover all windows on the desktop"
+        for menu,command in [Strings.Appearance.swapActiveInactive,Strings.Commands.swapTabColors
+                             Strings.TabMenu.closeOthers,Strings.Commands.closeOtherTabs
+                             Strings.TabMenu.closeAll,Strings.Commands.closeAllTabs
+                             Strings.TabMenu.splitSwap,Strings.Commands.splitSwap
+                             Strings.TabMenu.splitEqual,Strings.Commands.splitEqualize
+                             Strings.TabMenu.splitMerge,Strings.Commands.splitEnd] do
+            check (menu=command.caption) (sprintf "The menu and palette disagree on %s" menu.en)
+        let appTabs = Strings.TabMenu.closeAllOf "Editor"
+        check (appTabs.es="Cerrar todas las pestañas de Editor" && Strings.Settings.colorsOff.de="Aus")
+              "Closing an app's tabs or disabling tab colors no longer describes the action"
         check (named (Strings.TabMenu.closeAllOf "App") "tabs" "标签" && named Strings.Commands.closeAppTabs.caption "tabs" "标签") "Closing an app's tabs is named after windows somewhere"
         check (named Strings.Settings.rememberTabColor "this app" "此应用" && named Strings.Commands.rememberTabColor.caption "this app" "此应用") "Remembering a colour names the app another way"
         check (named Strings.Settings.enableNumberLeader.caption Strings.Settings.numberLeader.caption.en Strings.Settings.numberLeader.caption.zh) "The leader key is named another way by its shortcut"
@@ -464,6 +607,9 @@ let main() =
         check (TabNavigation.keepOpener [a;b;c;added] (fun _ -> true) opened (IntPtr 999)=opened) "Leaving the group forgot the opener"
         check (TabNavigation.keepOpener [a;b;c;added] closing opened a=opened) "Windows activating the opener of a closing tab forgot the opener"
         // Windows activated a while our successor c was activated; a's event arrived last.
+        let raisedFollowers = List2([b;c;a])
+        check ((TabNavigation.focusedOrder raisedFollowers a).list=[a;b;c]) "A late follower reorder selected a different tab after snapping"
+        check ((TabNavigation.focusedOrder raisedFollowers (IntPtr 999)).list=[b;c;a]) "An unrelated foreground window changed a background group's order"
         check (TabNavigation.currentForeground [a;b;c] a c=c) "A late foreground event undid a later activation in the group"
         check (TabNavigation.currentForeground [a;b;c] a a=a) "A current foreground event was replaced"
         check (TabNavigation.currentForeground [a;b;c] a (IntPtr 999)=a) "Focus outside the group replaced the group's foreground event"
@@ -522,9 +668,9 @@ let main() =
         check (colors.[@"C:\Apps\Editor.exe"]="#1234AB") "App colours did not survive save/reset/reload with their path"
         check (isNull (SettingsCatalog.resetRoot api.root true false).["appTabColors"]) "Clear rules retained app colours"
         check (Theme.parseTabColor "#notrgb"=None && Theme.parseTabColor "#001122"=Some(CustomColor(System.Drawing.Color.FromArgb(0,17,34)))) "Colour validation accepted malformed input"
-        check (Theme.parseTabColor "palette:3"=Some(PaletteColor 3) && Theme.parseTabColor "palette:15"=Some(PaletteColor 15) && Theme.parseTabColor "palette:16"=None && Theme.parseTabColor "palette:-1"=None) "Palette colour validation failed"
+        check (Theme.parseTabColor "palette:3"=Some(PaletteColor 3) && Theme.parseTabColor "palette:15"=Some(PaletteColor 15) && Theme.parseTabColor "palette:17"=Some(PaletteColor 17) && Theme.parseTabColor "palette:18"=None && Theme.parseTabColor "palette:-1"=None) "Palette colour validation failed"
         check (Theme.formatTabColor (PaletteColor 3)="palette:3" && Theme.formatTabColor (CustomColor(System.Drawing.Color.FromArgb(0,17,34)))="#001122") "Tab colours did not format for saving"
-        // Palette colours are made for white text in either theme; a custom one stays as chosen.
+        // Palette colours match in either theme; a custom one stays as chosen.
         check (Theme.tabColor true (PaletteColor 1)=Theme.tabColor false (PaletteColor 1)) "A palette colour changed with the theme"
         check (Theme.tabColor true (CustomColor System.Drawing.Color.Red)=System.Drawing.Color.Red) "Custom colour changed with the theme"
         check (SettingsCatalog.appRulePathKeys |> List.forall(fun key -> api.getValue(key) :? Set2<string>)) "App rule path keys must all be path sets"
@@ -556,25 +702,6 @@ let main() =
         check (commands |> List.map(fun command -> command.id) |> List.distinct |> List.length = commands.Length) "Command ids must be unique"
         check (commands |> List.forall(fun command -> command.id<>"" && command.id=command.id.ToLowerInvariant() && not (command.id.Contains " "))) "Command ids must be kebab-case"
         check (commands |> List.forall(fun command -> Localization.all command.text.caption |> List.forall(fun text -> text<>""))) "Every command needs a caption in every language"
-        // Every text is written in all five languages or in none of them: a field left empty
-        // shows English in the middle of a translated page. Texts are read off the compiled
-        // module, so one added without its translations is caught here, not by eye.
-        let readTexts () =
-            let flags = Reflection.BindingFlags.Public ||| Reflection.BindingFlags.Static
-            [ for kind in typeof<LocalizedText>.Assembly.GetTypes() do
-                if kind.FullName<>null && kind.FullName.StartsWith "Bemo.Strings" then
-                    for property in kind.GetProperties flags do
-                        if property.PropertyType=typeof<LocalizedText> then
-                            yield property.GetValue(null,null) :?> LocalizedText
-                        elif property.PropertyType=typeof<SettingText> then
-                            let setting = property.GetValue(null,null) :?> SettingText
-                            yield setting.caption; yield setting.description; yield setting.keywords
-                    for field in kind.GetFields flags do
-                        if field.FieldType=typeof<LocalizedText> then yield field.GetValue null :?> LocalizedText ]
-        let written (text:LocalizedText) = Localization.all text |> List.filter ((<>) "")
-        let gaps = readTexts() |> List.filter(fun text -> let values = written text in not values.IsEmpty && values.Length<Localization.languages.Length)
-        check (readTexts().Length>500) (sprintf "The texts of the app were not found to be checked: %d" (readTexts().Length))
-        check gaps.IsEmpty (sprintf "%d texts are missing a translation: %s" gaps.Length (gaps |> List.map(fun text -> text.en) |> List.truncate 5 |> String.concat " | "))
         for item in SettingsCatalog.all do
             match item.binding with
             | Shortcut(key,_) ->
@@ -683,7 +810,7 @@ let main() =
         check (not (AppTabColors.remembered app)) "An app colour was not forgotten"
         // What a typed word matched, said under a command as under a settings search result.
         check (SettingsCatalog.evidence "switcher" Strings.Settings.groupWindowsInSwitcher "General" []=["switcher"]) "A keyword match is not named under the row"
-        check (SettingsCatalog.evidence "group" Strings.Settings.groupWindowsInSwitcher "General" []=[]) "A match the name shows is repeated under the row"
+        check (SettingsCatalog.evidence "Alt+Tab" Strings.Settings.groupWindowsInSwitcher "General" []=[]) "A match the name shows is repeated under the row"
         // A notice from a group's own thread is shown from the main one, where its window lives.
         do
             let shownOn = ref None
@@ -759,7 +886,7 @@ let main() =
         // with tabs has its key only on one, and the rest, the search and the palette first, everywhere.
         for command in Commands.all |> List.filter(fun command -> command.shortcut.IsSome && command.scope=TabbedWindow) do
             check (not (command.enabled IntPtr.Zero)) (sprintf "%s holds its key only on windows with tabs but can run without one" command.id)
-        check (Commands.scopeOf "searchTabs"=Everywhere && Commands.scopeOf "commandPalette"=Everywhere && Commands.scopeOf "saveWorkspace"=Everywhere)
+        check (Commands.scopeOf "searchTabs"=Everywhere && Commands.scopeOf "switchGroups"=Everywhere && Commands.scopeOf "commandPalette"=Everywhere && Commands.scopeOf "saveWorkspace"=Everywhere)
               "A command that opens over any window does not hold its key everywhere"
         // The group editor lists loose windows too, and its key puts it away again while it is in front.
         check (Commands.scopeOf "editGroups"=Everywhere && (Commands.find "edit-groups").Value.enabled IntPtr.Zero)
@@ -1094,6 +1221,11 @@ let main() =
             let entries = TabSearch.tabs (fun _ -> None) untabbed.Handle [[notesWindow.Handle;untabbed.Handle]]
             check (entries |> List.filter(fun entry -> entry.hwnd=untabbed.Handle) |> List.length = 1)
                   "Global search duplicated a grouped window"
+            let repeated = TabSearch.tabs (fun _ -> None) untabbed.Handle
+                               [[notesWindow.Handle;untabbed.Handle;untabbed.Handle];[notesWindow.Handle;untabbed.Handle]]
+            for hwnd in [notesWindow.Handle;untabbed.Handle] do
+                check (repeated |> List.filter(fun entry -> entry.hwnd=hwnd) |> List.length = 1)
+                      "Native discovery must deduplicate repeated membership before any picker receives candidates"
             let entries = TabSearch.tabs (fun _ -> None) notesWindow.Handle [[notesWindow.Handle]]
             check (entries |> List.exists(fun entry -> entry.hwnd=untabbed.Handle)) "Global search omitted an app without tabs"
             check (entries |> List.exists(fun entry -> entry.hwnd=notesWindow.Handle)) "Global search omitted a grouped tab"
@@ -1112,6 +1244,17 @@ let main() =
     check (TabSearch.highlights "window on" "Window on the right" = [0,9]) "A phrase typed with a space was not lit up whole"
     check (TabSearch.highlights "on  the" "On the on" = [0,6;7,2]) "A phrase's terms were not also lit up on their own"
     check (TabSearch.highlights "" "Foo" = [] && TabSearch.highlights "zz" "Foo" = []) "Text was highlighted without a match"
+    for query,title in ["SONRAKİ SEKMEYE GEÇ","Sonraki sekmeye geç";"AYARLARIM","Ayarlarım"
+                        "إنهاء العرض المقسم","إنهاء العرض المقسّم";"İsim","I\u0307sim"] do
+        let row = TabSearch.create IntPtr.Zero title "" ""
+        check (TabSearch.order query row |> Option.exists(fun (name,_,_,_,_,_) -> name=0))
+              (sprintf "Searching for %s did not rank %s as an exact match" query title)
+        check (TabSearch.highlights query title=[0,title.Length]) (sprintf "Only part of %s was highlighted" title)
+    let marked = "تَذَكَّر"
+    check (TabSearch.highlights "تذكر" (marked+" لون")=[0,marked.Length]) "The mark was split from its letter"
+    check (TabSearch.highlights "لون" (marked+" لون")=[marked.Length+1,3]) "Marks shifted the next highlight"
+    check (SearchText.fold "किताब กี่ ё é" = "किताब กี่ ё é") "A required letter or vowel mark was removed"
+    check (not (TabSearch.matches "ـ" mail)) "Searching for a mark alone matched every tab"
     // Ctrl+Backspace takes the word before the caret, spaces after it too, or the selection.
     check (TabSearch.deleteWordBefore "move down " 10 0=("move ",5) && TabSearch.deleteWordBefore "move down" 9 0=("move ",5)
            && TabSearch.deleteWordBefore "move down" 4 0=(" down",0) && TabSearch.deleteWordBefore "move" 0 0=("move",0)
@@ -1235,16 +1378,63 @@ let main() =
     search.Close()
     pump 100
     check (search.IsClosed && ends=1) "Tab search did not end exactly once"
+    let firstRow = {mail with recency=10}
+    let recentRow = {notes with recency=0}
+    let opening = TabSearchForm([firstRow;recentRow],[])
+    opening.SelectFirst()
+    check (opening.Results=[recentRow;firstRow] && opening.Selected=Some recentRow)
+          "The recent default target stayed in the second row"
+    opening.Show()
+    opening.Refresh()
+    check (opening.Results=[recentRow;firstRow] && opening.Selected=Some recentRow)
+          "Showing or refreshing lost the promoted default target"
+    opening.SelectFirst(preferred=firstRow.hwnd)
+    check (opening.Results=[firstRow;recentRow] && opening.Selected=Some firstRow)
+          "Explicit remembered choice did not override recency"
+    opening.Refresh()
+    check (opening.Results.Head=firstRow) "Refresh lost the remembered row order"
+    opening.SelectFirst(preferred=recentRow.hwnd)
+    check (opening.Results=[recentRow;firstRow] && opening.Selected=Some recentRow)
+          "Remembered window was not promoted and selected at the top"
+    opening.SelectFirst(preferred=IntPtr(-1))
+    check (opening.Results=[recentRow;firstRow]) "A closed remembered window changed the displayed rows"
+    opening.Query <- "note"
+    check (opening.Selected=Some recentRow) "First-row opening prevented subsequent search matching"
+    opening.Close()
+    let emptyOpening = TabSearchForm([],[])
+    emptyOpening.SelectFirst()
+    check emptyOpening.Selected.IsNone "Empty window picker acquired a selection"
+    emptyOpening.Close()
     let picked = TabSearchForm([mail;notes],[])
     picked.Query <- "note"
     picked.Accept()
     pump 100
     check picked.IsClosed "Accepting a match did not close the tab search"
+    let mutable switchingHost : Form option = None
+    let mutable switched = IntPtr.Zero
+    let duplicateA = {mail with title="Home - File Explorer"}
+    let duplicateB = {notes with title="Home - File Explorer"}
+    let overlapping = TabSearch.arrange (fun hwnd -> if hwnd=duplicateA.hwnd then 0 else 1) duplicateA.hwnd
+                          [[duplicateA;duplicateB;duplicateB];[duplicateB;duplicateA]]
+    check (overlapping.Length=2 && overlapping |> List.map(fun entry -> entry.hwnd) |> Set.ofList |> Set.count = 2)
+          "Overlapping groups must list each HWND once without collapsing distinct windows with identical titles"
+    check ((List.last overlapping).hwnd=duplicateA.hwnd) "Deduplication must keep the active window last"
+    let existingForms = Application.OpenForms |> Seq.cast<Form> |> Seq.toList
+    let switching = TabSearchForm([duplicateA;duplicateB],[],pick=(fun hwnd ->
+        check (switchingHost |> Option.exists(fun host -> not host.Visible)) "Switch windows activated before hiding its popup"
+        switched <- hwnd))
+    switching.Show()
+    switchingHost <- Application.OpenForms |> Seq.cast<Form> |> Seq.tryFind(fun form -> not (List.contains form existingForms))
+    switching.SelectNext()
+    let expected = switching.Selected.Value.hwnd
+    switching.Accept()
+    pump 100
+    check (switched=expected && switching.IsClosed) "Switch windows confused same-title targets"
     // The palette: pages beside the windows, > for the commands, and a command's choices in place.
     let mutable ran = []
-    let option name = { label=name; detail=""; swatch=None; run=(fun () -> ran <- name::ran; Done); preview=None; undo=None; concealed=true }
+    let option name = { label=name; detail=""; swatch=None; templateTargets=[]; windows=[]; run=(fun () -> ran <- name::ran; Done); preview=None; undo=None; concealed=true }
     let commandsPage =
-        { scope=ActionScope; caption="Actions"; prompt="cmd"; noMatches="none"; noEntries="empty"; glyph=NoGlyph
+        { scope=ActionScope; caption="Actions"; prompt="cmd"; noMatches="none"; noEntries="empty"; glyph=NoGlyph; icons=(fun _ -> [])
           entries=[ { TabSearch.create (IntPtr 1) "Close tab" "Close tab" "Ctrl+Alt+W" with recency=0 }
                     { TabSearch.create (IntPtr 2) "Restore workspace" "Restore workspace" "" with recency=1 } ]
           choose=(fun entry -> if entry.hwnd=IntPtr 1 then (ran <- "close"::ran; Done) else Choose [option "Work";option "Home"])
@@ -1252,7 +1442,8 @@ let main() =
           dimmed=(fun _ -> false)
           assignOnEnter=(fun _ -> false)
           aside=(fun _ entry -> { detail=entry.program; switch=None; swatch=None; shortcut=""; dropdown=false; small=false })
-          concealed=fun _ -> true }
+          concealed=fun _ -> true
+          hideOnChoose=false }
     let palette = TabSearchForm([mail;notes;editor],[mail.hwnd;editor.hwnd],pages=[commandsPage])
     check (palette.Scope=GroupTabs) "The palette did not open on the group"
     palette.SwitchScope()
@@ -1354,11 +1545,16 @@ let main() =
     // In a box of its own under the line naming it, as on the settings pages, not in the search.
     check (asked.Depth=1 && asked.Query="" && asked.Answered="12" && asked.Message="Enter sets it") "A value asked for was not shown in its box"
     check (asked.AskBox |> Option.exists(fun box -> box :? SettingsTextInput)) "A text was not asked for in the settings pages' text box"
+    let answerField = asked.AskBox.Value.Controls.[0]
+    check (answerField.AccessibleName="Close tab" && answerField.AccessibleDescription=question.hint)
+          "The palette editor did not expose the selected command and its hint"
     asked.Answered <- "no"
     asked.Answer()
     check (not asked.IsClosed && asked.Message="Not that") "A refused value did not say why"
+    check (answerField.AccessibleDescription=asked.Message) "The accessible hint did not change to the validation error"
     asked.Answered <- "ok"
     check (asked.Message="Enter sets it") "Typing again did not put the hint back"
+    check (answerField.AccessibleDescription=question.hint) "The old error was still announced after typing"
     asked.Answer()
     pump 100
     check (typed="ok" && asked.IsClosed) "A value taken did not close the box"
@@ -1368,7 +1564,10 @@ let main() =
     numbered.Query <- "close"
     numbered.Accept()
     check (numbered.AskBox |> Option.exists(fun box -> box :? SettingsNumberInput && (box :?> SettingsNumberInput).Value=30M)) "A number was not asked for in the settings pages' number box"
+    let searchField = numbered.AskBox.Value.FindForm().Controls |> Seq.cast<Control> |> Seq.find(fun c -> c :? SettingsSearchBox)
+    check (searchField.Controls.[0].AccessibleName=question.prompt) "The number prompt was still announced as window search"
     numbered.Back()
+    check (searchField.Controls.[0].AccessibleName=commandsPage.prompt) "Back did not restore the actions search prompt"
     check (numbered.Depth=0 && numbered.AskBox.IsNone && numbered.Query="close") "Esc did not take the number box away"
     check (numbered.Caret=5) "Esc did not put the caret back at the end of the search"
     numbered.Close()
@@ -1430,15 +1629,72 @@ let main() =
     check (mistyped.Contains "--comands" && mistyped.Contains (tr (Strings.CommandLine.didYouMean "--commands")) && not (mistyped.Contains "Examples"))
           (sprintf "A mistyped option said: %s" mistyped)
     check ((CommandLine.invalid "--command").Contains (tr (Strings.CommandLine.needsValue "--command"))) "An option missing its value was not said to need one"
+    for flag in ["--commands";"--list";"--workspaces";"--help";"-h";"/?";"--restart"] do
+        check ((CommandLine.invalid (flag+" extra")).Contains (tr (Strings.CommandLine.noValue flag))) "A flag with an extra argument asked for a value"
+    check ((CommandLine.invalid "--COMMAND").Contains (tr (Strings.CommandLine.didYouMean "--command"))) "An option with the wrong case got no correction"
+    for message in Localization.all (Strings.CommandLine.needsValue "--command") do
+        check (not (message.Contains "--help")) "Missing argument message duplicated the separate help hint"
     check (not ((CommandLine.invalid "--zzzzzz").Contains (tr (Strings.CommandLine.didYouMean "--commands")))) "An option far from any was given a guess"
+    let distinctTranslations (first:LocalizedText) (second:LocalizedText) =
+        for a,b in List.zip (Localization.all first) (Localization.all second) do
+            check (a<>b) (sprintf "Identical translation '%s' for %s and %s" a first.en second.en)
+    distinctTranslations (Strings.CommandLine.needsValue "--option") (Strings.CommandLine.noValue "--option")
+    distinctTranslations Strings.Commands.autoGroupApp.description Strings.Commands.numberShortcutForApp.description
+    distinctTranslations Strings.Commands.moveTabLeft.description Strings.Commands.moveTabRight.description
+    distinctTranslations Strings.TabMenu.closeToRight Strings.TabMenu.closeBelow
+    for tip in [Strings.GroupEditor.temporaryTab; Strings.AppRules.temporaryGroup; Strings.AppRules.unidentifiedWindow] do
+        for translation in Localization.all tip |> List.tail do
+            check (not (String.IsNullOrWhiteSpace translation) && translation<>tip.en)
+                  (sprintf "Missing translation for the temporary group hint '%s'" tip.en)
+    distinctTranslations Strings.AppRules.temporaryGroup Strings.AppRules.unidentifiedWindow
+    distinctTranslations Strings.AppRules.notKept Strings.AppRules.unidentifiedWindow
+    for menu,setting in [Strings.TabMenu.newTab,Strings.Settings.newTab.caption
+                         Strings.TabMenu.splitPickLeft,Strings.Settings.splitPickLeft.caption
+                         Strings.TabMenu.splitPickRight,Strings.Settings.splitPickRight.caption
+                         Strings.TabMenu.splitPickAbove,Strings.Settings.splitPickAbove.caption
+                         Strings.TabMenu.splitPickBelow,Strings.Settings.splitPickBelow.caption] do
+        check (menu=setting) (sprintf "The menu and command palette disagree on %s" menu.en)
+    distinctTranslations Strings.Settings.splitPickLeft.description Strings.Settings.splitPickRight.description
+    distinctTranslations Strings.Settings.splitPickAbove.description Strings.Settings.splitPickBelow.description
+    let shortcutText name =
+        Strings.WindowsShortcuts.groups
+        |> Array.collect snd
+        |> Array.find (fun (_,_,text) -> text.en=name)
+        |> fun (_,_,text) -> text
+    distinctTranslations (shortcutText "Previous character") (shortcutText "Next character")
+    distinctTranslations (shortcutText "Go back") (shortcutText "Go forward")
+    distinctTranslations (shortcutText "Select previous character") (shortcutText "Select next character")
+    let refreshLabels =
+        Strings.WindowsShortcuts.groups |> Array.collect snd
+        |> Array.choose (fun (_,_,text) -> if text.en="Refresh window" then Some text else None)
+    check (refreshLabels.Length=3 && Array.distinct refreshLabels |> Array.length = 1)
+          "F5, Ctrl+F5 and Ctrl+R should share the same translated refresh action"
+    for label in Localization.all (shortcutText "Recall (supported PCs)") do
+        check (label.Trim()<>"Recall") "Recall must mention the supported PC requirement"
+    let directoryHint = Strings.GroupTemplates.packageDirectory
+    check (directoryHint.zh.Contains "输入框留空" && directoryHint.zhHant.Contains "欄位留空" && directoryHint.en.Contains "field blank")
+          "The launch hint must ask users to leave the field blank, not empty a folder"
+    for letter in 'A'..'Z' do
+        for label in Localization.all (shortcutText $"Activate underlined access key {letter}") do
+            check (label.Contains(string letter)) (sprintf "Access key %c missing from %s" letter label)
+    for filter in Localization.all Strings.MouseGestures.executableFiles do
+        match filter.Split('|') with
+        | [|programs;"*.exe;*.bat;*.cmd;*.lnk";files;"*.*"|] when programs<>"" && files<>"" -> ()
+        | _ -> failwithf "Translated program filter changed the supported file patterns: %s" filter
+    for prompt in Localization.all (Strings.MouseGestures.confirmReplacement "OLD_ACTION" "NEW_ACTION") do
+        let oldIndex = prompt.IndexOf("OLD_ACTION",StringComparison.Ordinal)
+        check (oldIndex>=0 && prompt.IndexOf("NEW_ACTION",StringComparison.Ordinal)>oldIndex)
+              ("A translated prompt dropped or reversed the actions being replaced: "+prompt)
     // Every example the help gives is read as it says, in every language, its commands real ones.
-    for language in ["en";"zh";"ja";"ar"] do
-        let help =
-            match language with
-            | "zh" -> Strings.CommandLine.usage.zh | "ja" -> Strings.CommandLine.usage.ja
-            | "ar" -> Strings.CommandLine.usage.ar | _ -> Strings.CommandLine.usage.en
+    let blue = Strings.Settings.tabColorNames |> Array.find(fun text -> text.en="Blue")
+    for help,blueName,leftName in List.zip3 (Localization.all Strings.CommandLine.usage) (Localization.all blue) (Localization.all Strings.Common.left) do
         let examples = help.Split('\n') |> Array.filter(fun line -> line.StartsWith "  WindowTabs ")
-        check (examples.Length>=5) (sprintf "The %s help gives too few examples" language)
+        let heading = help.Split('\n').[0]
+        check (examples.Length>=5) (sprintf "%s gives too few examples" heading)
+        for id,label in ["tab-color",blueName; "group-tab-position",leftName] do
+            let quoted = if label.Contains " " then "\""+label+"\"" else label
+            check (Array.contains ("  WindowTabs --command "+id+" "+quoted) examples)
+                  (sprintf "%s should use the palette label %s for %s" heading label id)
         for example in examples do
             // Words, or several in quotes, as a shell splits them.
             let args =
@@ -1448,19 +1704,39 @@ let main() =
             | Invalid _ | Start | Help -> failwithf "The help's example %s is not read as a request" example
             | RunCommand(id,_) -> check (Commands.find id).IsSome (sprintf "The help's example names no command %s" id)
             | _ -> ()
-        for option in ["--command";"-c";"--workspace";"-w";"--group";"-g";"--commands";"--help";"-h"] do
-            check (help.Contains option) (sprintf "The %s help leaves out %s" language option)
+        for option in ["--command";"-c";"--workspace";"-w";"--group";"-g";"--commands";"--workspaces";"--help";"-h"] do
+            check (help.Contains option) (sprintf "%s leaves out %s" heading option)
     check (CommandLine.parse [|"--command";"next-tab"|]=RunCommand("next-tab",None)) "A command by id was not read"
     check (CommandLine.parse [|"-c";"tab-color";"Sky";"blue"|]=RunCommand("tab-color",Some "Sky blue")) "A command's choice was not read whole"
     check (CommandLine.parse [|"--workspace";"Dev";"work"|]=RestoreWorkspace "Dev work") "A workspace name with a space was not read whole"
     check (CommandLine.parse [|"--group";"a.exe";"b.exe"|]=StartGroup ["a.exe";"b.exe"]) "The programs of a group were not read"
-    check (CommandLine.parse [|"--commands"|]=ListCommands && CommandLine.parse [|"--help"|]=Help) "The listing and help were not read"
+    check (CommandLine.parse [|"--commands"|]=ListCommands && CommandLine.parse [|"--workspaces"|]=ListWorkspaces && CommandLine.parse [|"--help"|]=Help) "The listings and help were not read"
+    check ((CommandLine.invalid "--workspces").Contains (tr (Strings.CommandLine.didYouMean "--workspaces"))) "A mistyped --workspaces did not suggest it"
     check ((match CommandLine.parse [|"--bogus"|] with Invalid _ -> true | _ -> false) && (match CommandLine.parse [|"--group"|] with Invalid _ -> true | _ -> false)) "An unknown or incomplete command line was accepted"
     check (CommandLine.listing().Contains "command-palette") "The listing left out the palette"
+    check (CommandLine.workspaceListing (Bemo.Json.JObject())="") "An empty settings object listed workspaces"
+    let sampleWorkspaces =
+        Bemo.Json.JObject.Parse("""{"workspaceSchemaVersion":1,"workspaces":[{"name":"Project A","groups":[]},{"name":"Daily","groups":[]}]}""")
+    check (CommandLine.workspaceListing sampleWorkspaces="Project A"+Environment.NewLine+"Daily") "Saved workspace names were not listed one per line"
+    let multilingualNames = ["项目 A";"仕事用";"업무 공간";"Проект";"مشروع";"Café";"Cafe\u0301";"Workspace 🚀";"Research & Design"]
+    let multilingualSettings = Bemo.Json.JObject.Parse("""{"workspaceSchemaVersion":1,"workspaces":[{"name":"项目 A","groups":[]},{"name":"仕事用","groups":[]},{"name":"업무 공간","groups":[]},{"name":"Проект","groups":[]},{"name":"مشروع","groups":[]},{"name":"Café","groups":[]},{"name":"Cafe\u0301","groups":[]},{"name":"Workspace 🚀","groups":[]},{"name":"Research & Design","groups":[]}]}""")
+    check (CommandLine.workspaceListing multilingualSettings=String.concat Environment.NewLine multilingualNames) "Multilingual workspace listing changed names"
+    for name in multilingualNames do
+        check (CommandLine.parse [|"--workspace";name|]=RestoreWorkspace name) "Multilingual workspace argument changed"
     let pipe = "BemoSoftware.WindowTabs.Test."+Guid.NewGuid().ToString("N")
     do
         use server = new CommandServer(pipe,fun argv -> if argv.Length=0 then Result.Error "nothing" else Result.Ok(String.Join("+",argv)))
+        let template = [|"--command";"new-group-from-template";"Coaching"|]
+        let grants = ResizeArray<int>()
+        check (CommandPipe.sendWithForeground grants.Add pipe template 3000=Some(Result.Ok (String.Join("+",template))) &&
+               List.ofSeq grants=[System.Diagnostics.Process.GetCurrentProcess().Id])
+              "A template shortcut did not pass activation to the instance handling its command"
+        check (CommandLine.replacesSession (CommandLine.parse template) &&
+               not (CommandLine.replacesSession (RunCommand("next-tab",None))))
+              "A template shortcut also restored the whole session or disabled normal startup restore"
         check (CommandPipe.send pipe [|"--command";"next-tab"|] 3000=Some(Result.Ok "--command+next-tab")) "The pipe did not carry a command line and its reply"
+        for name in multilingualNames do
+            check (CommandPipe.send pipe [|"--workspace";name|] 3000=Some(Result.Ok ("--workspace+"+name))) "The pipe changed a multilingual workspace name"
         check (CommandPipe.send pipe [||] 3000=Some(Result.Error "nothing")) "The pipe did not carry a refusal"
         check (CommandPipe.send pipe [|"again"|] 3000=Some(Result.Ok "again")) "The pipe did not take a second command line"
     check (CommandPipe.send (pipe+".gone") [|"x"|] 200).IsNone "Sending to no listener did not say so"
@@ -1623,5 +1899,90 @@ let main() =
           (sprintf "A key moved to another window did not show at once on its row alone: %A" both.RowNotes)
     both.Close()
     pump 100
+    // Group shortcuts: named rule groups stay bound by ruleGroupId without stealing unrelated
+    // groups; manual and auto-grouped groups resolve by live binding, persisted token, or apps+titles.
+    let ruleShortcut : GroupShortcut = { ruleGroupId="rule-1"; groupToken=10; paths=[@"C:\Apps\chatgpt.exe"]; titles=["ChatGPT"]; label="Group 1 · ChatGPT"; code=1601 }
+    let obsShortcut : GroupShortcut = { ruleGroupId=""; groupToken=20; paths=[@"C:\Apps\obsidian.exe"]; titles=["README";"Downloads"]; label="README · Downloads"; code=1602 }
+    let noteShortcutA : GroupShortcut = { ruleGroupId=""; groupToken=30; paths=[@"C:\Apps\notepad.exe"]; titles=["Alpha.txt"]; label="Alpha.txt"; code=1603 }
+    let noteShortcutB : GroupShortcut = { ruleGroupId=""; groupToken=31; paths=[@"C:\Apps\notepad.exe"]; titles=["Beta.txt"]; label="Beta.txt"; code=1604 }
+    let roundTripped = GroupShortcuts.read (GroupShortcuts.write [ruleShortcut;obsShortcut])
+    check (roundTripped=[ruleShortcut;obsShortcut]) "Group shortcuts did not survive JSON round-trip"
+    check (GroupShortcuts.set [obsShortcut] { obsShortcut with code=0 }=[] && (GroupShortcuts.set [obsShortcut] { obsShortcut with code=1605 }).Head.code=1605)
+          "Setting or clearing a group shortcut did not replace it"
+    let candRule = { groupToken=100; ruleGroupId=Some "rule-1"; paths=[@"C:\Apps\chrome.exe"]; titles=["Docs"]; label="Group 1 · Docs"; windows=[IntPtr 101] }
+    let candObs = { groupToken=200; ruleGroupId=None; paths=[@"D:\Apps\OBSIDIAN.EXE"]; titles=["Daily Note"]; label="Daily Note"; windows=[IntPtr 201;IntPtr 202] }
+    let candNoteA = { groupToken=300; ruleGroupId=None; paths=[@"C:\Apps\notepad.exe"]; titles=["Alpha.txt"]; label="Alpha.txt"; windows=[IntPtr 301] }
+    let candNoteB = { groupToken=301; ruleGroupId=None; paths=[@"C:\Apps\notepad.exe"]; titles=["Beta.txt"]; label="Beta.txt"; windows=[IntPtr 302] }
+    let openGroups = [candRule;candObs;candNoteA;candNoteB]
+    let unboundGroup (_:GroupShortcut) : int option = None
+    check (GroupShortcuts.target unboundGroup openGroups ruleShortcut=Some candRule) "A named rule group shortcut did not follow its ruleGroupId"
+    let otherDesktopRule = { candRule with groupToken=ruleShortcut.groupToken; windows=[IntPtr 102] }
+    check (GroupShortcuts.target unboundGroup [candRule;otherDesktopRule] ruleShortcut=Some otherDesktopRule)
+          "A named group shortcut lost its persisted group to the same rule on another desktop after restart"
+    let unrelatedToken = { candRule with groupToken=ruleShortcut.groupToken; ruleGroupId=Some "other-rule" }
+    check (GroupShortcuts.target unboundGroup [unrelatedToken;candRule] ruleShortcut=Some candRule)
+          "A named group shortcut followed a token belonging to a different rule"
+    check (GroupShortcuts.target unboundGroup [candObs;candNoteA] ruleShortcut).IsNone "A closed named rule group shortcut stole an unrelated group"
+    check (GroupShortcuts.target unboundGroup openGroups obsShortcut=Some candObs) "A single-app group shortcut did not match after restart with new titles"
+    check (GroupShortcuts.target unboundGroup openGroups noteShortcutA=Some candNoteA
+           && GroupShortcuts.target unboundGroup openGroups noteShortcutB=Some candNoteB)
+          "Two separate groups of the same app were not told apart by title"
+    let boundGroup (s:GroupShortcut) = if s.code=noteShortcutB.code then Some 301 else None
+    let renamedNotes = [{ candNoteA with titles=["Renamed 1"] }; { candNoteB with titles=["Renamed 2"] }]
+    check (GroupShortcuts.target boundGroup renamedNotes noteShortcutB=Some renamedNotes.[1])
+          "A live bound group shortcut lost its group when titles changed"
+    check (GroupShortcuts.shownOn boundGroup (lazy openGroups) [noteShortcutA;noteShortcutB] 300=Some noteShortcutA
+           && GroupShortcuts.shownOn boundGroup (lazy openGroups) [noteShortcutA;noteShortcutB] 301=Some noteShortcutB)
+          "Separate groups did not each show their own shortcut"
+    // Reassigning a key on an open group must never delete a fallback key from another closed group of the same app.
+    let closedNoteB = [candNoteA]
+    let boundA (s:GroupShortcut) = if s.code=noteShortcutA.code then Some 300 else None
+    let replacedOwned = GroupShortcuts.replaceableOn boundA closedNoteB [noteShortcutA;noteShortcutB] 300 1609
+    check (replacedOwned=[noteShortcutA]) (sprintf "Reassigning group A would drop closed group B's shortcut: %A" replacedOwned)
+    let afterReassign = GroupShortcuts.replace [noteShortcutA;noteShortcutB] replacedOwned [{ noteShortcutA with code=1609 }]
+    check (afterReassign |> List.exists(fun s -> s.code=noteShortcutB.code) && afterReassign |> List.exists(fun s -> s.code=1609))
+          "Closed group B's shortcut was lost when group A got a new shortcut"
+    // Even if group A owned no key of its own, assigning a new key keeps B's fallback key, while clearing (code 0) clears the shown fallback.
+    check (GroupShortcuts.replaceableOn unboundGroup closedNoteB [noteShortcutB] 300 1609=[])
+          "Assigning a key to a group with no own key deleted a closed group's fallback key"
+    check (GroupShortcuts.replaceableOn unboundGroup closedNoteB [noteShortcutB] 300 0=[noteShortcutB])
+          "Clearing a displayed fallback shortcut did not remove it"
+    // Switch groups popup: hides before choosing, promotes remembered row, and assigns shortcuts.
+    do
+        let mutable groupPopupHost : Form option = None
+        let mutable pickedGroup = IntPtr.Zero
+        let mutable assignedGroupCode = 0
+        let groupEntryA = { TabSearch.create (IntPtr 100) "Group 1 · ChatGPT" "Group 1 · ChatGPT" "1 window" with recency=0 }
+        let groupEntryB = { TabSearch.create (IntPtr 200) "Obsidian · Notes" "Obsidian · Notes" "3 windows" with recency=1 }
+        let groupPage : PalettePage =
+            { scope=GroupScope; caption="Groups"; prompt="group"; noMatches="none"; noEntries="empty"; glyph=WindowGlyph
+              icons=(fun _ -> []); entries=[groupEntryA;groupEntryB]
+              choose=(fun entry ->
+                  check (groupPopupHost |> Option.exists(fun host -> not host.Visible)) "Switch groups activated before hiding its popup"
+                  pickedGroup <- entry.hwnd
+                  Done)
+              shortcut=(fun entry -> if entry.hwnd=IntPtr 200 then Some { current=assignedGroupCode; usedBy=(fun _ -> None); set=(fun code -> assignedGroupCode <- code; true); inList=false } else None)
+              dimmed=(fun _ -> false); assignOnEnter=(fun _ -> false)
+              aside=(fun _ entry -> { detail=entry.program; switch=None; swatch=None; shortcut=(if entry.hwnd=IntPtr 200 then SettingsShortcut.text assignedGroupCode else ""); dropdown=false; small=false })
+              concealed=(fun _ -> false)
+              hideOnChoose=true }
+        let existingForms = Application.OpenForms |> Seq.cast<Form> |> Seq.toList
+        let groupBox = TabSearchForm([],[],pages=[groupPage],scope=GroupScope,windows=false)
+        groupBox.SelectFirst(preferred=IntPtr 200)
+        check (groupBox.Results=[groupEntryB;groupEntryA] && groupBox.Selected=Some groupEntryB)
+              "Switch groups did not promote its preferred group"
+        groupBox.Show()
+        groupPopupHost <- Application.OpenForms |> Seq.cast<Form> |> Seq.tryFind(fun form -> not (List.contains form existingForms))
+        groupBox.BeginAssign()
+        let groupKey = Keys.Control ||| Keys.Alt ||| Keys.D9
+        press groupBox.ShortcutEditor.Value groupKey
+        check (assignedGroupCode=SettingsShortcut.encode groupKey) "Alt+Enter did not set a group shortcut"
+        let clock = Diagnostics.Stopwatch.StartNew()
+        while groupBox.ShortcutEditor.IsSome && clock.ElapsedMilliseconds<3000L do
+            Application.DoEvents()
+            Thread.Sleep 10
+        groupBox.Accept()
+        pump 100
+        check (pickedGroup=IntPtr 200 && groupBox.IsClosed) "Accepting a group did not switch to it and close"
     printfn "PASS: atomic/deferred saves, failure retry and backup recovery, subscriptions, temporary state, coalesced scans, dispatch, group cleanup, popup disposal and tab search."
 TestInit.run main

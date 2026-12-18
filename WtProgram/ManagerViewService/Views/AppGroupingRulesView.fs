@@ -14,7 +14,7 @@ module ImgHelper =
     /// behind ApplicationFrameHost publish no window icon; their package icon is used instead.
     let windowIcon (window:Window) : Image option =
         if window.className="ApplicationFrameWindow" then
-            AppIcons.GetAppIcon(AppIcons.GetHostedAppId(window.hwnd),32) |> Option.ofObj |> Option.map(fun icon -> icon :> Image)
+            AppIcons.GetAppIcon(AppIcons.GetHostedIconAppId(window.hwnd),32) |> Option.ofObj |> Option.map(fun icon -> icon :> Image)
         else
             let big,small = window.iconBig,window.iconSmall
             let source,other = if big.Width >= small.Width then big,small else small,big
@@ -73,23 +73,17 @@ module ImgHelper =
         for item in items do
             disposeItems item.Children
             if not (isNull item.Icon) then item.Icon.Dispose()
+            for icon in item.MoreIcons do icon.Dispose()
 
 module ApplicationNames =
+    let differentPermissions (window:Window) =
+        WindowInputOwnership.HasDifferentIntegrity(window.pid.pid)
     /// ApplicationFrameHost.exe hosts every Store (UWP) app, so it stands for them all, under a
     /// name and icon that say so rather than the host's file name and blank icon.
-    let isWindowsApps (path:string) = AppIdentity.key path = "APPLICATIONFRAMEHOST.EXE"
+    let isWindowsApps path = WindowsAppsIcon.matches path
     let label (path:string) = if isWindowsApps path then tr Strings.AppRules.windowsApps else Path.GetFileName path
     /// Four squares in the Windows blue, which reads on light and dark alike.
-    let windowsAppsIcon() : Image =
-        let side = Dpi.scale 16
-        let image = new Bitmap(side,side,Imaging.PixelFormat.Format32bppArgb)
-        use g = Graphics.FromImage(image)
-        use brush = new SolidBrush(Color.FromArgb(0,120,212))
-        let gap = max 1 (side/16)
-        let square = (side-gap)/2
-        for x,y in [0,0;square+gap,0;0,square+gap;square+gap,square+gap] do
-            g.FillRectangle(brush,x,y,square,square)
-        image :> Image
+    let windowsAppsIcon() : Image = WindowsAppsIcon.image (Dpi.scale 16) :> Image
     /// The icon the app shows on the taskbar (one of its windows), else the executable's own:
     /// packaged apps such as Electron ones carry a different icon in the exe than on their
     /// windows. A host without icons of its own (ApplicationFrameHost.exe) gets None rather
@@ -119,16 +113,31 @@ module ApplicationNames =
         attributes.SetColorMatrix(matrix)
         g.DrawImage(source,Rectangle(0,0,source.Width,source.Height),0,0,source.Width,source.Height,GraphicsUnit.Pixel,attributes)
         result :> Image
+    let targetIcon path size : Image option =
+        if isWindowsApps path then Some(WindowsAppsIcon.image size :> Image)
+        else SettingsUi.programIcon path size |> Option.ofObj |> Option.map(fun image -> image :> Image)
+
+    let templateIcon (item:GroupTemplateItem) size =
+        LaunchIcons.load item.target item.appId size |> Option.map(fun image -> image :> Image)
+        |> Option.orElseWith(fun () -> if isWindowsApps item.target then targetIcon item.target size else None)
+
+    let setTemplateIcons (row:TreeListItem) size targets =
+        row.Glyph <- GroupGlyph
+        match targets |> List.truncate 6 |> List.choose(fun item -> templateIcon item size) with
+        | first::rest -> row.Icon <- first; row.MoreIcons <- rest
+        | [] -> ()
+
     /// Always an image, so lists of apps line up.
     let icon path (window:Window option) : Image =
         appIcon path window |> Option.defaultWith(fun () -> glyphIcon WindowGlyph)
 
 /// The apps that can join a group, in a drop-down that opens from the "+" after a group's apps:
 /// the running ones, then Browse… for one that is not running.
-type GroupingApplicationMenu() as this =
+type GroupingApplicationMenu(?allowFilesAndFolders:bool, ?pickMany:string list -> unit) as this =
+    let allowFilesAndFolders = defaultArg allowFilesAndFolders false
     /// Holds the hidden drop-down control; set once the page is built.
     let mutable owner : Control = null
-    let mutable paths : string[] = [||]
+    let mutable applications : (GroupTemplateItem * string)[] = [||]
     /// One window of each running app, by app, for its icon.
     let mutable windows : Map<string,IntPtr> = Map.empty
     let scanned = Event<EventArgs>()
@@ -137,10 +146,14 @@ type GroupingApplicationMenu() as this =
     let mutable choice : SettingsCombo option = None
     let mutable dropDown : ToolStripDropDown option = None
     let picked = Event<string>()
-    let scanner = new LatestWork<(string * IntPtr) list>(InvokerService.invoker :> IDispatcher,
+    let templatePicked = Event<GroupTemplateItem>()
+    let pick item =
+        if allowFilesAndFolders then templatePicked.Trigger item
+        else picked.Trigger item.target
+    let scanner = new LatestWork<(GroupTemplateItem * IntPtr) list>(InvokerService.invoker :> IDispatcher,
         (fun found ->
-            windows <- found |> List.rev |> List.map(fun (path,hwnd) -> AppIdentity.key path,hwnd) |> Map.ofList
-            this.UpdateApplications(List.map fst found)
+            windows <- found |> List.rev |> List.map(fun (item,hwnd) -> AppIdentity.key item.target,hwnd) |> Map.ofList
+            this.UpdateItems(List.map fst found)
             scanned.Trigger(EventArgs.Empty)),ignore,ignore)
     let retire() =
         choice |> Option.iter(fun previous -> owner.Controls.Remove(previous); previous.Dispose())
@@ -161,33 +174,44 @@ type GroupingApplicationMenu() as this =
         pendingTimer.Tick.Add(fun _ -> openPending())
 
     member _.Owner with set(control:Control) = owner <- control
-    member _.UpdateApplications(applications:string list) =
+    member _.UpdateApplications(paths:string list) =
+        this.UpdateItems(List.map WindowLaunch.item paths)
+    member _.UpdateItems(items:GroupTemplateItem list) =
         let unique = Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        paths <- applications
-                 |> List.filter(fun path -> not (String.IsNullOrWhiteSpace path) && unique.Add(AppIdentity.key path))
-                 |> List.sortBy(fun path -> (ApplicationNames.label path).ToUpperInvariant(),path.ToUpperInvariant())
-                 |> List.toArray
+        applications <-
+            items |> List.choose(fun item ->
+                // Rules apply to the host process. A template launches the particular app inside it.
+                let key = if allowFilesAndFolders && item.appId<>"" then item.appId else AppIdentity.key item.target
+                if String.IsNullOrWhiteSpace item.target ||
+                   (allowFilesAndFolders && WindowsAppsIcon.matches item.target && item.appId="") ||
+                   not (unique.Add key) then None
+                else Some(item,if allowFilesAndFolders then GroupTemplates.displayName item else ApplicationNames.label item.target))
+            |> List.sortBy(fun (item,label) -> label.ToUpperInvariant(),item.target.ToUpperInvariant())
+            |> List.toArray
     /// Looks for running apps again, off the UI thread.
     member _.Scan() =
+        let filter = Services.filter
         scanner.Request(fun cancellation ->
             let os = OS()
             os.windowsInZorder.toArray |> Array.choose(fun window ->
                 cancellation.ThrowIfCancellationRequested()
                 try
-                    if window.isWindow && Services.filter.isAppWindow(window.hwnd) then
+                    if window.isWindow && filter.isAppWindow(window.hwnd) then
                         let path = window.pid.processPath
-                        if String.IsNullOrWhiteSpace path then None else Some(path,window.hwnd)
+                        if String.IsNullOrWhiteSpace path then None else
+                        let item = if allowFilesAndFolders then GroupTemplates.capture path window.hwnd else WindowLaunch.item path
+                        Some(item,window.hwnd)
                     else None
                 with
                 | :? OperationCanceledException -> reraise()
                 | _ -> None) |> Array.toList)
-    member _.Applications = Array.copy paths
+    member _.Applications = applications |> Array.map(fun (item,_) -> item.target)
     /// Raised when a scan for running apps comes in.
     member _.Scanned = scanned.Publish
     /// A running app's path and topmost window, from the last scan.
     member _.Running(app:string) =
         let key = AppIdentity.key app
-        let path = paths |> Array.tryFind(fun path -> AppIdentity.key path=key)
+        let path = applications |> Array.tryPick(fun (item,_) -> if AppIdentity.key item.target=key then Some item.target else None)
         let window = windows.TryFind key |> Option.bind(fun hwnd -> try Some(OS().windowFromHwnd hwnd) with _ -> None)
                      |> Option.filter(fun window -> window.isWindow)
         path,window
@@ -199,6 +223,7 @@ type GroupingApplicationMenu() as this =
     /// The list of the drop-down last opened.
     member _.DropDown = dropDown
     member _.Picked = picked.Publish
+    member _.TemplatePicked = templatePicked.Publish
     /// Opens as `Open` does, once the running apps are looked for again: one started after the
     /// page opened was missing. A slow look opens with what is known.
     member this.OpenFresh(anchor:Rectangle, excluded:string list) =
@@ -209,12 +234,34 @@ type GroupingApplicationMenu() as this =
     /// Opens below a box on screen, leaving out the apps the group has already.
     member this.Open(anchor:Rectangle, excluded:string list) =
         retire()
-        shown <- paths |> Array.filter(fun path -> not (excluded |> List.exists(AppIdentity.same path)))
-        // Browse… has a folder, so its words line up with the apps' names.
-        let folder = ApplicationNames.glyphIcon GroupGlyph
-        icons <- Array.append (shown |> Array.map this.Icon) [|folder|]
-        let next = SettingsUi.choice (Array.append (shown |> Array.map ApplicationNames.label) [|tr Strings.AppRules.browseApplication|])
+        // A late scan must not change the app associated with a visible row.
+        let rows = applications |> Array.filter(fun (item,_) -> not (excluded |> List.exists(AppIdentity.same item.target)))
+        shown <- rows |> Array.map(fun (item,_) -> item.target)
+        let stock id fallback =
+            use icon = AppIcons.GetStockIcon(uint32 id)
+            if isNull icon then ApplicationNames.glyphIcon fallback else ImgHelper.imgFromIcon icon
+        let browse,browseIcons =
+            if allowFilesAndFolders then
+                [|tr Strings.AppRules.browseApplication;tr Strings.GroupTemplates.addFolder|],
+                [|stock SHSTOCKICONID.SIID_DOCNOASSOC WindowGlyph;stock SHSTOCKICONID.SIID_FOLDER GroupGlyph|]
+            else [|tr Strings.AppRules.browseApplication|],[|ApplicationNames.glyphIcon GroupGlyph|]
+        let rowIcon (item:GroupTemplateItem,_) =
+            if allowFilesAndFolders && item.appId<>"" then
+                ApplicationNames.templateIcon item (Dpi.scale 16)
+                |> Option.defaultWith(fun () -> ApplicationNames.glyphIcon WindowGlyph)
+            else this.Icon item.target
+        icons <- Array.append (rows |> Array.map rowIcon) browseIcons
+        let next = SettingsUi.choice (Array.append (rows |> Array.map snd) browse)
+        if allowFilesAndFolders then next.SeparatorsBefore <- [shown.Length+1]
         next.ItemImages <- icons
+        next.MultiPick <- pickMany |> Option.map(fun pick ->
+            { count=rows.Length
+              hint=tr Strings.AppRules.multiPickHint
+              confirm=fun () ->
+                  let button = SettingsUi.button (tr Strings.TabMenu.confirmSelection)
+                  button.Kind <- SettingsButtonKind.Primary
+                  button :> Button
+              pick=fun indices -> indices |> List.map(fun i -> (fst rows.[i]).target) |> pick })
         next.AccessibleName <- tr Strings.AppRules.chooseApplication
         // Many apps running: a box over them narrows the list as one types, and tighter rows keep
         // the whole list in sight; only a screen too short for it scrolls.
@@ -226,8 +273,14 @@ type GroupingApplicationMenu() as this =
         owner.Controls.Add(next)
         next.SelectedIndexChanged.Add(fun _ ->
             let index = next.SelectedIndex
-            if index>=0 && index<shown.Length then picked.Trigger(shown.[index])
-            elif index=shown.Length then
+            if index>=0 && index<rows.Length then pick (fst rows.[index])
+            elif allowFilesAndFolders && index=rows.Length+1 then
+                SettingsUi.chooseFolder (owner.FindForm()) (tr Strings.GroupTemplates.chooseDirectory) ""
+                |> Option.iter (WindowLaunch.item >> pick)
+            elif allowFilesAndFolders && index=rows.Length then
+                use dialog = SettingsUi.programFileDialog None
+                if dialog.ShowDialog(owner.FindForm())=DialogResult.OK then pick (GroupTemplates.capture dialog.FileName IntPtr.Zero)
+            elif index=rows.Length then
                 use dialog = new OpenFileDialog(Title=tr Strings.AppRules.application,
                                                Filter=Localization.plain Strings.AppRules.applicationFiles,CheckFileExists=true)
                 if dialog.ShowDialog(owner)=DialogResult.OK then picked.Trigger(dialog.FileName))
@@ -264,13 +317,12 @@ type ChipConditionMenu() =
     member _.DropDown = dropDown
     /// The index of the choice taken.
     member _.Picked = picked.Publish
-    /// Opens below a box on screen under a heading that says what the choices are, the current
+    /// Opens below the app with the current
     /// one marked; chosen again, it still acts, as a condition's dialog opens to change the pattern.
     member _.Open(anchor:Rectangle, labels:string[], heading:string, separatorsBefore:int list, current:int) =
         retire()
         let next = SettingsUi.choice labels
         next.AccessibleName <- heading
-        next.Heading <- Some heading
         next.SeparatorsBefore <- separatorsBefore
         next.DropDownAnchor <- Some anchor
         next.Visible <- false
@@ -279,6 +331,7 @@ type ChipConditionMenu() =
         next.Chosen.Add(fun index -> if index>=0 then picked.Trigger index)
         choice <- Some next
         dropDown <- next.CreateDropDown() |> Option.map(fun window ->
+            window.AccessibleName <- heading
             window.Show(window.Location)
             window.Items |> Seq.cast<ToolStripItem> |> Seq.iter(function
                 | :? ToolStripControlHost as host -> (match host.Control with :? SettingsListFrame as frame -> frame.List.Focus() |> ignore | _ -> ())
@@ -297,20 +350,33 @@ type RuleConditionDialog(title:string, field:string, hint:string, examplesNote:s
     /// the way's own number.
     let ways = [|3;0;1;2;4|]
     let methodChoice = SettingsUi.choice (ways |> Array.map(fun way -> tr WindowTitleMatcher.labels.[way]))
-    let patternBox = new TextBox(Name="rule-pattern")
+    let scroll = new SettingsScrollBar(Name="rule-pattern-scroll",TabStop=false,Visible=false,LineStep=1)
+    let mutable syncScroll = ignore
+    let patternBox =
+        { new TextBox(Name="rule-pattern",Multiline=true,AcceptsReturn=true,WordWrap=true,AutoSize=false,Font=SettingsUi.bodyFont()) with
+            override editor.WndProc(message) =
+                if message.Msg=0x020A then
+                    let delta = int(int16((message.WParam.ToInt64() >>> 16) &&& 0xFFFFL))
+                    if delta<>0 then
+                        let lines = max 1 SystemInformation.MouseWheelScrollLines
+                        let step = if delta>0 then -lines else lines
+                        WinUserApi.SendMessage(editor.Handle,EditControlMessages.EM_LINESCROLL,IntPtr.Zero,IntPtr(step)) |> ignore
+                        syncScroll()
+                    message.Result <- IntPtr.Zero
+                else
+                    base.WndProc(&message)
+                    // The native editor also scrolls the caret after typing, selection or a drag.
+                    if message.Msg=WindowMessages.WM_PAINT then syncScroll() }
     let patternInput = new SettingsTextInput(patternBox)
     let width = Dpi.scale 440
     let hintLabel = new Label(Text=hint,AutoSize=true,UseMnemonic=false,Tag="muted",Name="rule-hint",MaximumSize=Size(width,0),Margin=Padding(0,0,0,Dpi.scale 12))
     let status = new Label(AutoSize=true,UseMnemonic=false,Tag="muted",Name="rule-status",MaximumSize=Size(width,0),Margin=Padding(0,Dpi.scale 8,0,0))
-    /// One label a value, the whole value as its text, cut short on screen to the dialog's width.
-    let exampleLabels =
+    let choices =
         examples |> List.map(fun value ->
-            new Label(Text=value,AutoSize=false,AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,Tag="link",
-                      Size=Size(width,SettingsUi.bodyFont().Height+Dpi.scale 6),TextAlign=ContentAlignment.MiddleLeft,Margin=Padding.Empty))
-    /// The values in the accent, as links are, which the theme's pass over the labels does not give.
-    let colourExamples() =
-        let p = SettingsColors.current()
-        for label in exampleLabels do label.ForeColor <- (if SystemInformation.HighContrast then SystemColors.HotTrack else p.accentText)
+            new LinkLabel(Text=value,AutoEllipsis=true,UseMnemonic=false,LinkBehavior=LinkBehavior.HoverUnderline,
+                          Size=Size(width,SettingsUi.bodyFont().Height+Dpi.scale 8),Margin=Padding.Empty))
+    let examplePattern methodId value =
+        if methodId=4 then System.Text.RegularExpressions.Regex.Escape(value) else value
     do
         this.Text <- title
         this.Font <- SettingsUi.bodyFont()
@@ -332,10 +398,10 @@ type RuleConditionDialog(title:string, field:string, hint:string, examplesNote:s
         row caption 0
         row hintLabel 1
         methodChoice.Name <- "rule-method"
+        methodChoice.AccessibleName <- tr Strings.Workspaces.matchMethod
         methodChoice.SelectedIndex <- ways |> Array.tryFindIndex ((=) matchType) |> Option.defaultValue 0
         methodChoice.FitToItems()
         methodChoice.Margin <- Padding(0,0,0,Dpi.scale 8)
-        patternBox.Text <- pattern
         patternInput.Size <- Size(width,methodChoice.Height)
         patternInput.Margin <- Padding.Empty
         row methodChoice 2
@@ -344,18 +410,50 @@ type RuleConditionDialog(title:string, field:string, hint:string, examplesNote:s
         row (new Label(Text=examplesNote,AutoSize=true,UseMnemonic=false,Tag="muted",Name="rule-examples-heading",MaximumSize=Size(width,0),Margin=Padding(0,Dpi.scale 14,0,Dpi.scale 4))) 4
         let exampleList = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.TopDown,
                                               WrapContents=false,Margin=Padding.Empty,Name="rule-examples")
-        let plain = SettingsUi.bodyFont()
-        let underlined = SettingsUi.font plain.FontFamily.Name plain.SizeInPoints FontStyle.Underline
-        for label in exampleLabels do
-            // Underlined while pointed at, as a link is; the value goes in whole, cut or not.
-            label.MouseEnter.Add(fun _ -> label.Font <- underlined)
-            label.MouseLeave.Add(fun _ -> label.Font <- plain)
-            label.Click.Add(fun _ ->
-                patternBox.Text <- label.Text
-                status.Text <- ""
+        let sizeInput() =
+            patternBox.Height <- 3 * patternBox.Font.Height + Dpi.scale 6
+            patternInput.Height <- patternBox.Height + Dpi.scale 12
+        let firstLine() =
+            WinUserApi.SendMessage(patternBox.Handle,EditControlMessages.EM_GETFIRSTVISIBLELINE,IntPtr.Zero,IntPtr.Zero).ToInt32()
+        syncScroll <- fun () ->
+            if patternBox.IsHandleCreated then
+                let lines = 1 + patternBox.GetLineFromCharIndex(patternBox.TextLength)
+                let visible = max 1 (patternBox.ClientSize.Height / patternBox.Font.Height)
+                scroll.configure(lines-visible,visible,firstLine())
+        patternInput.Controls.Add(scroll)
+        patternInput.Layout.Add(fun _ ->
+            let inset = Dpi.scale 2
+            scroll.SetBounds(patternBox.Right,patternBox.Top, max 1 (patternInput.Width-patternBox.Right-inset),patternBox.Height))
+        scroll.changed.Add(fun line ->
+            WinUserApi.SendMessage(patternBox.Handle,EditControlMessages.EM_LINESCROLL,IntPtr.Zero,IntPtr(line-firstLine())) |> ignore
+            syncScroll())
+        patternBox.FontChanged.Add(fun _ -> sizeInput(); syncScroll())
+        this.Shown.Add(fun _ -> sizeInput(); syncScroll())
+        patternBox.AccessibleName <- field
+        patternBox.AccessibleDescription <- hint
+        patternBox.TextChanged.Add(fun _ ->
+            status.Text <- ""
+            patternBox.AccessibleDescription <- hint
+            syncScroll())
+        for choice in choices do
+            choice.LinkClicked.Add(fun _ ->
+                let value = examplePattern this.MatchType choice.Text
+                if not (this.Patterns |> List.contains value) then
+                    let current = patternBox.Text.TrimEnd([|'\r';'\n'|])
+                    patternBox.Text <- if current="" then value else current+Environment.NewLine+value
                 patternBox.Focus() |> ignore
-                patternBox.SelectAll())
-            exampleList.Controls.Add(label)
+                patternBox.SelectionStart <- patternBox.TextLength
+                patternBox.ScrollToCaret())
+            exampleList.Controls.Add(choice)
+        let mutable previousMethod = ways.[methodChoice.SelectedIndex]
+        methodChoice.Chosen.Add(fun _ ->
+            if previousMethod=4 || this.MatchType=4 then
+                patternBox.Lines <- patternBox.Lines |> Array.map(fun line ->
+                    examples |> List.tryFind(fun value -> examplePattern previousMethod value=line)
+                    |> Option.map (examplePattern this.MatchType) |> Option.defaultValue line)
+            previousMethod <- this.MatchType)
+        patternBox.Text <- pattern
+        sizeInput()
         row exampleList 5
         row status 6
         let buttons = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,
@@ -372,24 +470,32 @@ type RuleConditionDialog(title:string, field:string, hint:string, examplesNote:s
         this.Controls.Add(layout)
         // A pattern that cannot be used is said under it and the dialog stays.
         ok.Click.Add(fun _ ->
-            match problem this.MatchType (patternBox.Text.Trim()) with
+            let patterns = this.Patterns
+            match (if patterns.IsEmpty then [""] else patterns) |> List.tryPick (problem this.MatchType) with
             | Some text ->
                 status.Text <- text
+                patternBox.AccessibleDescription <- text
                 patternBox.Focus() |> ignore
             | None -> this.DialogResult <- DialogResult.OK)
         this.AcceptButton <- ok
         this.CancelButton <- cancel
         this.Shown.Add(fun _ -> patternBox.Focus() |> ignore; patternBox.SelectAll())
-        ThemeBinding.watch this (fun () -> SettingsUi.apply this; colourExamples())
+        ThemeBinding.watch this (fun () ->
+            SettingsUi.apply this
+            let color = if SystemInformation.HighContrast then SystemColors.HotTrack else (SettingsColors.current()).accentText
+            for choice in choices do
+                choice.LinkColor <- color
+                choice.ActiveLinkColor <- color)
     member _.Method = methodChoice
     member _.Pattern = patternBox
     member _.Status = status
     member _.Hint = hintLabel
-    /// The values listed, one label each, in the order given.
-    member _.Examples = exampleLabels
+    /// Open-window values selected as alternatives to the typed pattern.
+    member _.Examples = choices
     /// The way to match chosen, by its own number, once OK is pressed.
     member _.MatchType = ways.[max 0 methodChoice.SelectedIndex]
-    member _.PatternText = patternBox.Text.Trim()
+    member _.Patterns : string list =
+        patternBox.Lines |> Array.toList |> List.map(fun line -> line.Trim()) |> List.filter ((<>) "") |> List.distinct
 
 /// A named group, or a group made by dragging tabs.
 type private GroupApplicationNode = GroupNode of string | HandMadeNode of int
@@ -423,19 +529,20 @@ type AppGroupingRulesView() as this =
         match Services.settings.root.["handMadeGroupsOpen"] with
         | value when not (isNull value) && value.Type=JTokenType.Boolean -> value.Value<bool>()
         | _ -> false
-    let mutable addToGroup : (string * string -> unit) = ignore
-    let addMenu = new GroupingApplicationMenu()
+    let mutable addToGroup : (string * string list -> unit) = ignore
     let conditionMenu = new ChipConditionMenu()
     /// The rule whose chip's arrow opened the condition menu.
     let mutable menuRule : AppGroupingRule option = None
     /// The group whose "+" opened the app list.
     let mutable pickingFor : string option = None
+    let addPaths paths = pickingFor |> Option.iter(fun id -> addToGroup(id,paths))
+    let addMenu = new GroupingApplicationMenu(pickMany=addPaths)
     /// The fields in the order offered: by how often each is the one wanted.
-    let fields = [|AppOnly;WindowTitle;CommandLine;WindowClass|]
+    let fields = [|AppOnly;WindowTitle;CommandLine;WindowClass;RuleField.TabTitle|]
     /// A chip's note: the condition it takes its windows by, or nothing for the app's every window.
     let describe (rule:AppGroupingRule) =
         if not (AppGroupingRules.isConditioned rule) then ""
-        else tr (Strings.AppRules.conditionNote (tr (RuleField.label rule.field)) (tr WindowTitleMatcher.labels.[max 0 (min 4 rule.matchType)]) rule.title)
+        else tr (Strings.AppRules.conditionNote (tr (RuleField.label rule.field)) (tr WindowTitleMatcher.labels.[max 0 (min 4 rule.matchType)]) (String.concat " / " (AppGroupingRules.patterns rule)))
     let selected() = if isNull tree.SelectedItem then None else Some(tree.SelectedItem.Tag :?> GroupApplicationNode)
     /// Groups show in order with no name; the settings file numbers them by their place, Group 1,
     /// Group 2…, which a deletion closes up.
@@ -462,7 +569,7 @@ type AppGroupingRulesView() as this =
             chipRules.Clear()
             // One row a group, in order and with no name, its apps in chips that are menus; the
             // Enabled box covers them all. A chip for some of an app's windows says which under
-            // the app's name. No tip on hover: the heading's (i) says what the chips do.
+            // the app's name; hovering reveals the complete condition.
             for group in groups do
                 let members = rules |> List.filter(fun rule -> rule.groupId=group.id)
                 let enabled = members |> List.filter(fun rule -> rule.enabled) |> List.length
@@ -475,7 +582,14 @@ type AppGroupingRulesView() as this =
                                        ChipsDimmed=(not members.IsEmpty && enabled=0),ChipMenu=true,
                                        ChipDetails=(members |> List.exists AppGroupingRules.isConditioned))
                 row.Chips <- members |> List.map(fun rule ->
-                    { Faded=false; Note=describe rule; Text=ApplicationNames.label rule.processPath; Icon=addMenu.Icon rule.processPath; Removable=false })
+                    let _,window = addMenu.Running rule.processPath
+                    let note = describe rule
+                    let detail =
+                        if window |> Option.exists ApplicationNames.differentPermissions then
+                            row.ChipDetails <- true
+                            [tr Strings.AppRules.permissionHint;note] |> List.filter ((<>) "") |> String.concat " "
+                        else note
+                    { Faded=false; Note=detail; Text=ApplicationNames.label rule.processPath; Icon=ApplicationNames.icon rule.processPath window; Removable=false })
                 chipRules.[group.id] <- members
                 tree.Roots.Add(row)
             // Groups made by dragging tabs, kept after a restart closes their windows: shown in their
@@ -491,7 +605,7 @@ type AppGroupingRulesView() as this =
                 let swatch = Theme.parseTabColor color |> Option.map(Theme.tabColor false)
                 let row = TreeListItem("",Tag=HandMadeNode id,Glyph=(if swatch.IsSome then NoGlyph else TabsGlyph),Swatch=swatch,IconTip=tr Strings.AppRules.handMadeGroups,
                                        Checks=[|None;None|],Actions=Some [NoGlyph;UngroupGlyph],AlwaysShowActions=true,ChipColumns=3)
-                row.Chips <- members |> List.map(fun (app,title,hwnd,kept) ->
+                row.Chips <- members |> List.map(fun (app,title,hwnd,status) ->
                     // An open window's own icon; a closed one's app icon in grey, as another of its
                     // windows shows it, else from where the app last ran or the settings know it to
                     // be, else a grey window.
@@ -518,7 +632,13 @@ type AppGroupingRulesView() as this =
                                 with _ -> None
                             Some(found |> Option.defaultWith(fun () -> ApplicationNames.glyphIcon WindowGlyph) |> ApplicationNames.grey)
                     // A closed window greyed; an open one it cannot take back after a restart says so.
-                    { Faded=(hwnd=IntPtr.Zero); Note=(if hwnd<>IntPtr.Zero && not kept then tr Strings.AppRules.notKept else "")
+                    let note =
+                        match status with
+                        | GroupRestoreStatus.Temporary -> tr Strings.AppRules.temporaryGroup
+                        | GroupRestoreStatus.SharedTitle -> tr Strings.AppRules.notKept
+                        | GroupRestoreStatus.Unidentified -> tr Strings.AppRules.unidentifiedWindow
+                        | GroupRestoreStatus.Remembered -> ""
+                    { Faded=(hwnd=IntPtr.Zero); Note=note
                       Text=(if String.IsNullOrWhiteSpace title then key else title); Icon=Option.toObj icon; Removable=false })
                 dragged.Roots.Add(row))
             tree.Rebuild()
@@ -532,11 +652,6 @@ type AppGroupingRulesView() as this =
         let root = Services.settings.root
         root.["appGroupingRules"] <- AppGroupingRules.write rules
         root.["appGroupingTargets"] <- AppGroupingRules.writeTargets groups
-        let automatic =
-            match root.["autoGroupingPaths"] with
-            | :? JArray as paths -> paths |> Seq.map(fun path -> path.ToObject<string>()) |> Seq.toList
-            | _ -> []
-        root.["autoGroupingPaths"] <- JArray(AppGroupingRules.withoutAutoGrouping rules automatic)
         Services.settings.root <- root
         previous |> Option.iter(fun before ->
             // An app whose rule changed, in what it takes or where to, has its windows grouped
@@ -544,7 +659,7 @@ type AppGroupingRulesView() as this =
             // group at once rather than at the next restart.
             let same (old:AppGroupingRule) (rule:AppGroupingRule) =
                 old.id=rule.id && old.enabled && rule.enabled && old.processPath=rule.processPath && old.groupId=rule.groupId
-                && old.field=rule.field && old.title=rule.title && old.matchType=rule.matchType
+                && old.field=rule.field && old.title=rule.title && old.alternatives=rule.alternatives && old.matchType=rule.matchType
             let changed = rules |> List.filter(fun rule -> rule.enabled && not(before |> List.exists(fun old -> same old rule)))
             let gone = before |> List.filter(fun old -> old.enabled && not(rules |> List.exists(fun rule -> same old rule)))
             changed@gone |> List.map(fun rule -> rule.processPath) |> Services.program.regroupApplications)
@@ -568,6 +683,7 @@ type AppGroupingRulesView() as this =
                     if window.isWindow && Services.filter.isAppWindow(window.hwnd) && AppIdentity.same window.pid.processPath rule.processPath then
                         match field with
                         | WindowTitle -> Some window.text
+                        | RuleField.TabTitle -> Some(Services.program.getWindowNameOverride window.hwnd |> Option.defaultValue (WindowTitle.tabName window.text))
                         | WindowClass -> Some window.className
                         | CommandLine -> Some(CommandLineText.arguments window.pid.commandLine)
                         | AppOnly -> None
@@ -578,7 +694,7 @@ type AppGroupingRulesView() as this =
         with _ -> []
     let askCondition (rule:AppGroupingRule) (field:RuleField) =
         let kept = AppGroupingRules.isConditioned rule && rule.field=field
-        let withCondition matchType pattern = {rule with field=field;title=pattern;matchType=matchType}
+        let withCondition matchType pattern = {rule with field=field;title=pattern;alternatives=[];matchType=matchType}
         let values = valuesOf rule field
         let examples = values |> List.filter((<>) "") |> List.distinct |> List.truncate 8
         let examplesNote =
@@ -588,16 +704,19 @@ type AppGroupingRulesView() as this =
             else Strings.AppRules.noOpenWindows
         use dialog = new RuleConditionDialog(tr (Strings.AppRules.conditionFor (ApplicationNames.label rule.processPath) (tr (RuleField.label field))),
                                              tr (RuleField.label field),tr (RuleField.hint field),tr examplesNote,examples,
-                                             (if kept then rule.matchType else 3),(if kept then rule.title else ""),
+                                             (if kept then rule.matchType else 3),(if kept then String.concat Environment.NewLine (AppGroupingRules.patterns rule) else ""),
                                              (fun matchType pattern -> AppGroupingRules.problem (withCondition matchType pattern)))
         let result = match this.FindForm() with null -> dialog.ShowDialog() | owner -> dialog.ShowDialog(owner)
-        if result=DialogResult.OK then replaceRule rule (withCondition dialog.MatchType dialog.PatternText)
+        if result=DialogResult.OK then
+            match dialog.Patterns with
+            | first::rest -> replaceRule rule {(withCondition dialog.MatchType first) with alternatives=rest}
+            | [] -> ()
     /// What the chip's menu chose: the app's every window, kept at once, or a field to match on,
     /// asked for in a dialog.
     let pickCondition (rule:AppGroupingRule) index =
         let field = fields.[max 0 (min (fields.Length-1) index)]
         if field<>AppOnly then askCondition rule field
-        else replaceRule rule {rule with field=AppOnly;title="";matchType= -1}
+        else replaceRule rule {rule with field=AppOnly;title="";alternatives=[];matchType= -1}
     let delete() =
         match selected() with
         | Some(GroupNode id) ->
@@ -610,17 +729,17 @@ type AppGroupingRulesView() as this =
     do
         addMenu.Owner <- this
         conditionMenu.Owner <- this
-        addToGroup <- fun (groupId,path) ->
+        addToGroup <- fun (groupId,paths) ->
             groups |> List.tryFind(fun group -> group.id=groupId) |> Option.iter(fun group ->
                 let previous = rules
-                // The app's rule for its every window moves here; rules for some of its windows stay.
-                let forApp (rule:AppGroupingRule) = not (AppGroupingRules.isConditioned rule) && AppIdentity.same rule.processPath path
-                let existing = rules |> List.tryFind forApp
-                let rule = {id=existing |> Option.map(fun rule -> rule.id) |> Option.defaultWith(fun () -> Guid.NewGuid().ToString("N"));enabled=true;processPath=path;title="";matchType= -1;field=AppOnly;groupId=group.id;groupName=group.name}
-                rules <- (rules |> List.filter(forApp >> not)) @ [rule]
-                // A group only gathers windows with tabs; the app leaves App rules, where its tabs
-                // could be turned off.
-                if not (Services.filter.getIsTabbingEnabledForProcess path) then Services.filter.setIsTabbingEnabledForProcess path true
+                for path in paths do
+                    // The app's rule for its every window moves here; rules for some of its windows stay.
+                    let forApp (rule:AppGroupingRule) = not (AppGroupingRules.isConditioned rule) && AppIdentity.same rule.processPath path
+                    let existing = rules |> List.tryFind forApp
+                    let rule = {id=existing |> Option.map(fun rule -> rule.id) |> Option.defaultWith(fun () -> Guid.NewGuid().ToString("N"));enabled=true;processPath=path;title="";alternatives=[];matchType= -1;field=AppOnly;groupId=group.id;groupName=group.name}
+                    rules <- (rules |> List.filter(forApp >> not)) @ [rule]
+                    // A group needs tabs, and the all-windows rule locks the app's row.
+                    if not (Services.filter.getIsTabbingEnabledForProcess path) then Services.filter.setIsTabbingEnabledForProcess path true
                 save (Some previous)
                 reload (Some(GroupNode group.id)))
         this.fitToRows()
@@ -638,6 +757,9 @@ type AppGroupingRulesView() as this =
             draggedChevron.Location <- Point(draggedCaption.Right+Dpi.scale 4,draggedCaption.Top+(draggedCaption.Height-draggedChevron.Height)/2)
             draggedHelp.Location <- Point(draggedChevron.Right+Dpi.scale 4,draggedCaption.Top-Dpi.scale 2)
         draggedCaption.SizeChanged.Add(fun _ -> placeDraggedHeading())
+        draggedCaption.MouseEnter.Add(fun _ ->
+            draggedCaption.ForeColor <- if SystemInformation.HighContrast then SystemColors.HotTrack else (SettingsColors.current()).accentText)
+        draggedCaption.MouseLeave.Add(fun _ -> draggedCaption.ForeColor <- (SettingsColors.current()).text)
         let toggleDragged () = this.DraggedOpen <- not draggedOpen
         for control in [draggedHeader :> Control;draggedCaption;draggedChevron] do control.Click.Add(fun _ -> toggleDragged())
         dragged.RowActions <- [NoGlyph;UngroupGlyph]
@@ -660,6 +782,19 @@ type AppGroupingRulesView() as this =
         // Only names and buttons: a heading row would just say "Name".
         tree.ShowHeader <- false
         tree.ShowExpanders <- false
+        tree.AllowChipMove <- true
+        tree.ChipMoved.Add(fun (source,index,target) ->
+            match source.Tag :?> GroupApplicationNode,target.Tag :?> GroupApplicationNode with
+            | GroupNode fromId,GroupNode toId when fromId<>toId ->
+                match chipRules.TryGetValue fromId with
+                | true,members when index>=0 && index<members.Length ->
+                    let previous = rules
+                    let moved = members.[index]
+                    rules <- (rules |> List.filter(fun rule -> rule.id<>moved.id)) @ [{moved with groupId=toId}]
+                    save (Some previous)
+                    reload (Some(GroupNode toId))
+                | _ -> ()
+            | _ -> ())
         tree.ChipAddTip <- tr Strings.AppRules.chooseApplication
         tree.ActionInvoked.Add(fun (item,action) ->
             match item.Tag :?> GroupApplicationNode,action with
@@ -672,9 +807,9 @@ type AppGroupingRulesView() as this =
                 // An app with a rule here for some of its windows can be added for all of them too.
                 let members = rules |> List.filter(fun rule -> rule.groupId=id && not (AppGroupingRules.isConditioned rule)) |> List.map(fun rule -> rule.processPath)
                 pickingFor <- Some id
-                addMenu.Open(tree.RectangleToScreen(box),members)
+                addMenu.OpenFresh(tree.RectangleToScreen(box),members)
             | _ -> ())
-        addMenu.Picked.Add(fun path -> pickingFor |> Option.iter(fun id -> addToGroup(id,path)))
+        addMenu.Picked.Add(fun path -> addPaths [path])
         // A chip is a menu of which of its app's windows the group takes: all, or those a field
         // matches, asked for in a dialog; and, set apart last, leaving the group.
         tree.ChipInvoked.Add(fun (item,index) ->

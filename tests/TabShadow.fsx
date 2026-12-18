@@ -11,7 +11,7 @@ open System.Runtime.InteropServices
 open Bemo
 open Bemo.Win32.Forms
 
-let referenceShadow width height (mask:byte[]) padding =
+let referenceShadow width height (mask:byte[]) padding flush =
     let w = width + padding * 2
     let h = height + padding
     let sigma = float padding / 3.0
@@ -33,16 +33,19 @@ let referenceShadow width height (mask:byte[]) padding =
                 v <- v + sample (x + k) y * kernel.[k + padding]
             horizontal.[y * w + x] <- v
     let pixels = Array.zeroCreate<byte> (w * h * 4)
-    // Fade the side tails into the window junction. No bottom shadow row.
+    // Fade the side tails into the window junction, unless the strip stands flush on an edge that
+    // goes on, where its last row is taken to go on below it. No bottom shadow row.
     let fadeHeight = max 1 (padding / 3)
     for y in 0 .. h - 1 do
-        let fade = min 1.0 (float (h - 1 - y) / float fadeHeight)
+        let fade = if flush then 1.0 else min 1.0 (float (h - 1 - y) / float fadeHeight)
         for x in 0 .. w - 1 do
             let mutable v = 0.0
             for k in -padding .. padding do
                 let sy = y + k
                 if sy >= 0 && sy < h then
                     v <- v + horizontal.[sy * w + x] * kernel.[k + padding]
+                elif flush && sy >= h then
+                    v <- v + horizontal.[(h - 1) * w + x] * kernel.[k + padding]
             // The helper is owned by (and above) the strip; cut the tabs out.
             let exterior = 1.0 - sample x y
             pixels.[(y * w + x) * 4 + 3] <- byte (Math.Round(64.0 * v * exterior * fade))
@@ -67,6 +70,16 @@ let main () =
             bytes
         finally bitmap.UnlockBits(data)
     let renderer = TabShadow.Renderer()
+    let groups = Array.init 20 (fun _ -> TabShadow.Renderer())
+    let blank = Array.zeroCreate<byte> (1200*40)
+    let before = GC.GetTotalMemory(true)
+    for group in groups do
+        use shadow = group.Render(1200,40,blank,15,TabUp)
+        check (shadow.Width=1230) "Unexpected shadow width"
+    let retained = GC.GetTotalMemory(true) - before
+    GC.KeepAlive(groups)
+    // A retained double buffer per group would cost over 10 MiB here.
+    check (retained < 4L*1024L*1024L) (sprintf "Idle shadow workspaces retained %d bytes" retained)
     let random = Random(42)
     // Compare every alpha value with the original convolution, including
     // partial alpha, direction changes and reused buffers after larger frames.
@@ -76,10 +89,11 @@ let main () =
             if partial then byte(random.Next(256))
             elif i%width>width/5 && i%width<width*4/5 && i/width>1 then 255uy else 0uy)
         for direction in [TabUp;TabDown] do
+          for flush in [false;true] do
             let input = if direction=TabUp then mask else Array.init mask.Length (fun i -> mask.[(height-1-i/width)*width+i%width])
-            use expected = referenceShadow width height input padding
+            use expected = referenceShadow width height input padding flush
             if direction=TabDown then expected.RotateFlip(RotateFlipType.RotateNoneFlipY)
-            use actual = renderer.Render(width,height,mask,padding,direction)
+            use actual = renderer.Render(width,height,mask,padding,direction,flush=flush)
             check (pixels actual = pixels expected) "Optimized shadow pixels differ from the original convolution"
     let padding = 15
     let width, height = 160, 26
@@ -103,20 +117,344 @@ let main () =
         tabBorderColor=Color.FromArgb(168,168,168) }
     let info text : TabDisplayInfo = {
         tint=None; colorStyle="Stripe"; numberBadge=None; bgColor=None; text=text; icon=SystemIcons.Application
-        textFont=SystemFonts.MenuFont; textBrush=Brushes.Black; splitTrail=None; isPinned=false; closeButton="ActiveAndHover" }
+        textFont=SystemFonts.MenuFont; textBrush=Brushes.Black; splitOwner=System.IntPtr.Zero; splitTrail=None; isPinned=false; activeIndicator="Off"; closeButton="ActiveAndHover" }
     let ts : TabStripSprite<int> = {
         tabs=Map2(List2([1,info "Active tab"; 2,info "Another window"]))
         lorder=List2([1;2]); zorder=List2([1;2]); size=Sz(420,28)
-        slide=None; direction=TabUp; alignment=TabLeft; onlyIcons=false; held=None; position=None; rowSlide=None; centerShift=0.0; blocked=[]; dock=TabDockTop; scrollOffset=0
+        slide=None; direction=TabUp; alignment=TabLeft; onlyIcons=false; held=None; position=None; rowSlide=None; showAddButton=false; reserveAddButton=false; buttonScreen=None; windowRight=None; visibleSpan=None; centerShift=0.0; blocked=[]; dock=TabDockTop; scrollOffset=0; scrollExpansion=0.0f
         transparent=true; appearance=appearance; hover=None; captured=None }
     let originalVerticalDpi = Dpi.value()
     try
-        for dpi in [96;144;192] do
+        for dpi in [96;120;144;192] do
             Dpi.set dpi
+            // A full row borrows any space on its right. A screen or caption boundary
+            // takes the missing width from the resting layout, before hover.
+            let full = {ts with size=Dpi.scaleSize(Sz(300,28)); appearance=Theme.dark.scaled; showAddButton=true}
+            let w,h = full.size.width,full.size.height
+            let buttonImage (strip:TabStripSprite<int>) =
+                strip.sprite.children.list |> List.pick(fun (_,child) ->
+                    match child with :? AddButtonSprite -> Some(child.image.bitmap) | _ -> None)
+            let joined = {full with reserveAddButton=true; appearance={full.appearance with tabStyle=JoinedTabs; tabOverlap=0}}
+            let active = joined.tabSprites.list |> List.map snd |> List.find(fun tab -> tab.isTop)
+            for style in [JoinedTabs;FolderTabs;FloatingTabs] do
+                let tab = {active with appearance={active.appearance with tabStyle=style}; roundLeft=true; roundRight=true}
+                let image = (tab :> ISprite).image
+                use pixels = image.bitmap
+                for x in [-1;0;1;tab.size.width/2;tab.size.width-1;tab.size.width] do
+                    for y in [0;1;tab.size.height/2;tab.size.height-1] do
+                        let pt = Pt(x,y)
+                        check ((tab :> ISpriteHitTest).containsPoint pt=image.containsPoint pt)
+                              (sprintf "Tab hit region disagrees with painted pixels at %A, %A" style pt)
+            let emojiTab = {active with displayInfo={active.displayInfo with text="*👍❤️ - Notes";activeIndicator="Off"}}
+            use emojiTitle = (emojiTab :> ISprite).image.bitmap
+            let longTitle = {emojiTab with displayInfo={emojiTab.displayInfo with text=String.replicate 20 "Text👩🏽‍💻"}}
+            check longTitle.titleCut "A clipped title with joined emoji needs its tooltip"
+            use clippedTitle = (longTitle :> ISprite).image.bitmap
+            check (clippedTitle.Size=emojiTitle.Size) "A long emoji title changed the tab bounds"
+            let titleRect = Rect(emojiTab.textLocation,emojiTab.textSize).Rectangle
+            let titleInk = seq { for x in titleRect.Left..titleRect.Right-1 do
+                                     for y in 0..emojiTitle.Height-1 do yield emojiTitle.GetPixel(x,y) }
+            check (titleInk |> Seq.exists(fun c -> int c.R-int c.B>100 && int c.G>120)) "The thumbs-up in the title lost its colour"
+            check (titleInk |> Seq.exists(fun c -> int c.R-int c.G>100)) "The heart in the title lost its colour"
+            for dock in [TabDockTop;TabDockBottom;TabDockLeft;TabDockRight] do
+                let vertical = dock=TabDockLeft || dock=TabDockRight
+                let near = dock=TabDockTop || dock=TabDockLeft
+                let sample style =
+                    let tab = {active with dock=dock; onlyIcon=true; size=Sz(w/2,h)
+                                           displayInfo={active.displayInfo with activeIndicator=style}}
+                    (tab :> ISprite).image.bitmap
+                use plain = sample "Off"
+                let atEdge (image:Bitmap) outer gap =
+                    let offset = if outer=near then gap else (if vertical then image.Width else image.Height)-1-gap
+                    let x,y = if vertical then offset,image.Height/2 else image.Width/2,offset
+                    image.GetPixel(x,y)<>plain.GetPixel(x,y)
+                for style in ["Edge";"Bar";"Outline"] do
+                    use image = sample style
+                    let innerBar = (style="Bar" || style="Edge") && dock<>TabDockBottom
+                    let innerMark = innerBar || (style="Outline" && dock=TabDockBottom)
+                    let gap = if style="Bar" then Dpi.scale 2 else 0
+                    if style="Bar" then
+                        check (not (atEdge image (not innerBar) 0)) "The short bar touches the tab edge"
+                    check (atEdge image true gap=(not innerMark) && atEdge image false gap=innerMark)
+                          (sprintf "Wrong edge for %s on %A at %d DPI" style dock dpi)
+                if dock=TabDockTop then
+                    use bar = sample "Bar"
+                    let y = bar.Height-2-Dpi.scale 2
+                    let width = [0..bar.Width-1] |> List.filter(fun x -> bar.GetPixel(x,y)<>plain.GetPixel(x,y)) |> List.length
+                    check (abs(width-Dpi.scale 20)<=1) "Short bar width should follow DPI"
+                use side = sample "Side"
+                let changed x y = side.GetPixel(x,y)<>plain.GetPixel(x,y)
+                let middle = side.Height/2
+                let column = Dpi.scale 3
+                let rows = [0..side.Height-1] |> List.filter(changed column)
+                check (changed column middle && abs(rows.Length-Dpi.scale 16)<=2)
+                      (sprintf "Side bar should be centered on the left on %A at %d DPI" dock dpi)
+                check (not (changed 0 middle) && not (changed (Dpi.scale 6) middle)) "Side bar should leave an inset and clear the icon"
+            // A maximized window flips the corners down, but the row is still docked at the top.
+            let inside style =
+                { joined with direction=TabDown; dock=TabDockTop
+                              tabs=Map2(List2([1,{info "Desktop" with activeIndicator=style; colorStyle="Fill"}
+                                               2,info "Local"])) }
+            let position,firstTab = (inside "Edge").tabSprites.list |> List.find(fun (_,tab) -> tab.isTop)
+            let mid = position.x+firstTab.size.width/2
+            use baseline = (inside "Off").render.bitmap
+            for style in ["Edge";"Bar"] do
+                use row = (inside style).render.bitmap
+                let changed y = row.GetPixel(mid,y)<>baseline.GetPixel(mid,y)
+                let gap = if style="Bar" then Dpi.scale 2 else 0
+                for y in position.y..position.y+gap-1 do
+                    check (not (changed y)) "Maximized short bar lost its gap"
+                check (changed (position.y+gap+1) && not (changed (row.Height-2))) (sprintf "Maximized %s indicator is not at the top at %d DPI" style dpi)
+                if style="Edge" then
+                    let solid = row.GetPixel(mid,position.y+1)
+                    for y in position.y..position.y+Dpi.scale 2-1 do
+                        check (row.GetPixel(mid,y)=solid && solid.A=255uy)
+                              (sprintf "Active edge has a seam at row %d, %d DPI: %A vs %A" y dpi (row.GetPixel(mid,y)) solid)
+                    check (not (changed (position.y+Dpi.scale 2))) "The active edge bleeds past its thickness"
+            for direction in [TabUp;TabDown] do
+                let folder style =
+                    let strip = inside style
+                    {strip with direction=direction; appearance={strip.appearance with tabStyle=FolderTabs}}
+                use plain = (folder "Off").render.bitmap
+                use edge = (folder "Edge").render.bitmap
+                let point,tab = (folder "Edge").tabSprites.list |> List.find(fun (_,tab) -> tab.isTop)
+                use outlined = (folder "Outline").render.bitmap
+                let lastColumn = point.x+tab.size.width-1
+                let middle = point.y+tab.size.height/2
+                check (TextContrast.ratio (outlined.GetPixel(lastColumn,middle)) (plain.GetPixel(lastColumn,middle)) >= 2.0)
+                      (sprintf "Folder right outline clipped beside the next tab at %d DPI (%A)" dpi direction)
+                let center = point.x+tab.size.width/2
+                let marked y = edge.GetPixel(center,y)<>plain.GetPixel(center,y)
+                check (marked point.y=(direction=TabDown) && marked (point.y+tab.size.height-1)=(direction=TabUp))
+                      (sprintf "Folder long bar missed the straight edge for %A at %d DPI" direction dpi)
+            for direction in [TabUp;TabDown] do
+                let render style = {inside style with direction=direction}.render.bitmap
+                use outline = render "Outline"
+                use plain = render "Off"
+                let stroke y = outline.GetPixel(mid,y)<>plain.GetPixel(mid,y)
+                check (stroke position.y=(direction=TabUp) && stroke (position.y+firstTab.size.height-1)=(direction=TabDown))
+                      (sprintf "Outline closed the straight edge for %A at %d DPI" direction dpi)
+                let endY = if direction=TabUp then firstTab.size.height-1 else 0
+                let cornerY = if direction=TabUp then 0 else firstTab.size.height-1
+                for left,right in [true,false; false,true; true,true; false,false] do
+                    let tab = {firstTab with direction=direction; roundLeft=left; roundRight=right
+                                             displayInfo={firstTab.displayInfo with activeIndicator="Outline"}}
+                    use pixels = (tab :> ISprite).image.bitmap
+                    for x,rounded in [0,left; pixels.Width-1,right] do
+                        let corner = pixels.GetPixel(x,cornerY)
+                        check ((if rounded then corner.A=0uy else corner.A=255uy))
+                              (sprintf "Wrong corner coverage at %d,%d for %A at %d DPI" x cornerY direction dpi)
+                        let side = pixels.GetPixel(x,pixels.Height/2)
+                        let last = pixels.GetPixel(x,endY)
+                        check (side<>tab.fillColor && last=side)
+                              (sprintf "Outline stops before the open edge at %d,%d for %A at %d DPI" x endY direction dpi)
+            for background in [Color.Black; Color.White] do
+                let tab = {active with displayInfo={active.displayInfo with activeIndicator="Outline"; bgColor=Some background}}
+                use pixels = (tab :> ISprite).image.bitmap
+                let center = pixels.Width/2
+                let contrast = TextContrast.ratio (pixels.GetPixel(center,0)) tab.fillColor
+                check (contrast>=2.0 && (System.Windows.Forms.SystemInformation.HighContrast || contrast<4.5) &&
+                       pixels.GetPixel(center,1).ToArgb()=tab.fillColor.ToArgb())
+                      "The outline should be a subtle single physical pixel at every scale"
+                let middle = {tab with roundLeft=false; roundRight=false}
+                use outlined = (middle :> ISprite).image.bitmap
+                for x in [0;outlined.Width-1] do
+                    let side = outlined.GetPixel(x,outlined.Height/2)
+                    check (TextContrast.ratio side middle.fillColor>contrast || System.Windows.Forms.SystemInformation.HighContrast)
+                          "The divider between tabs should stand out more than the outer frame"
+            use glyph = (GroupIconFile.load (EmojiChoice.prefix+"好")).Value
+            use emoji = (GroupIconFile.load (EmojiChoice.prefix+"🚀")).Value
+            use panda = (GroupIconFile.load (EmojiChoice.prefix+"🐼")).Value
+            use ball = (GroupIconFile.load (EmojiChoice.prefix+"⚽")).Value
+            check (GroupIconFile.isGlyph glyph && not (GroupIconFile.isGlyph emoji) &&
+                   not (GroupIconFile.isGlyph panda) && not (GroupIconFile.isGlyph ball))
+                  "Colour emoji and title glyphs were confused"
+            for ch in ["●";"©";"®";"™";"✓";"★";"▶";"⌘";"①";"㈱"] do
+                check (EmojiChoice.matches ch |> Seq.isEmpty) (sprintf "Ordinary symbol %s was treated as an emoji" ch)
+            for ch in ["❤️";"☝🏻";"©️";"⭐"] do
+                check (not (EmojiChoice.matches ch |> Seq.isEmpty) && EmojiChoice.valid ch) (sprintf "Valid emoji %s was rejected" ch)
+            let catalogEntries = (EmojiCatalog.current()).names.Value.Result.Keys |> Seq.toArray
+            check (catalogEntries.Length>3000 && Array.forall EmojiChoice.valid catalogEntries) "An EmojiCatalog entry failed EmojiChoice.valid"
+            do
+                use darkModeGlyph = Bemo.Win32.Forms.EmojiBitmap.RenderGrid([|"好"|],1,32,Color.White)
+                let brightest =
+                    [for y in 0..darkModeGlyph.Height-1 do for x in 0..darkModeGlyph.Width-1 do yield darkModeGlyph.GetPixel(x,y)]
+                    |> List.filter(fun p -> p.A>128uy)
+                check (not brightest.IsEmpty && brightest |> List.forall(fun p -> p.R>200uy && p.G>200uy && p.B>200uy))
+                      "RenderGrid with white ink did not render light pixels for dark mode"
+            for background in [Color.Black;Color.White] do
+                let tab = {active with displayInfo={active.displayInfo with icon=glyph; bgColor=Some background}}
+                let sprite = (tab :> ISprite).children.list |> List.pick(fun (_,child) ->
+                    match child with :? IconSprite as icon -> Some icon | _ -> None)
+                use pixels = (sprite :> ISprite).image.bitmap
+                let ink = [for y in 0..pixels.Height-1 do for x in 0..pixels.Width-1 do yield pixels.GetPixel(x,y)] |> List.maxBy(fun pixel -> pixel.A)
+                check (ink.A>0uy && TextContrast.ratio ink background>=4.5) "Text icon disappeared on a custom tab background"
+            let floatingIcon indicator =
+                let tab = {active with appearance={active.appearance with tabStyle=FloatingTabs}
+                                       displayInfo={active.displayInfo with activeIndicator=indicator}}
+                (tab :> ISprite).image.bitmap
+            use noMark = floatingIcon "Off"
+            use noOutline = floatingIcon "Outline"
+            for y in 0..noMark.Height-1 do
+                for x in 0..noMark.Width-1 do
+                    check (noMark.GetPixel(x,y)=noOutline.GetPixel(x,y)) "Floating tabs should omit the active outline"
+            for pinned in [false;true] do
+                let tab = {active with displayInfo={active.displayInfo with activeIndicator="Side";isPinned=pinned}}
+                let hovered = {tab with hover=Some TabBackground}
+                let plain = {hovered with displayInfo={hovered.displayInfo with activeIndicator="Off"}}
+                check (hovered.showCloseButton=plain.showCloseButton && tab.textSize=plain.textSize)
+                      "The side bar should not occupy the close button or title"
+                use marked = (hovered :> ISprite).image.bitmap
+                use normal = (plain :> ISprite).image.bitmap
+                check (marked.GetPixel(Dpi.scale 3,h/2)<>normal.GetPixel(Dpi.scale 3,h/2))
+                      "The side bar disappeared on hover"
+            let floating = {full with appearance={full.appearance with tabStyle=FloatingTabs}; hover=Some(1,TabNew)}
+            let add = floating.sprite.children.list |> List.pick(fun (_,child) ->
+                match child with :? AddButtonSprite as add -> Some add | _ -> None)
+            let paintedBounds (bitmap:Bitmap) matches =
+                let pixels =
+                    [ for y in 0..bitmap.Height-1 do
+                          for x in 0..bitmap.Width-1 do
+                              if matches (bitmap.GetPixel(x,y)) then yield x,y ]
+                let xs,ys = List.unzip pixels
+                Rectangle.FromLTRB(List.min xs,List.min ys,List.max xs+1,List.max ys+1)
+            use glyph = (({add with drawSurface=ignore} :> ISprite).image).bitmap
+            let ink = paintedBounds glyph (fun pixel -> pixel.A>1uy)
+            check (ink.Width=ink.Height) "The add glyph was flattened"
+            for x in 0..ink.Width-1 do
+                for y in 0..ink.Height-1 do
+                    check (glyph.GetPixel(ink.X+x,ink.Y+y)=glyph.GetPixel(ink.X+y,ink.Y+x))
+                          "The two add glyph strokes have different weights"
+            // A row of tabs sits flat on the edge row of the window it is against and covers its
+            // border line: the strip's last row above a window, the first row under one, the second
+            // row over a title bar, the last row over a lower edge.
+            for dock,direction,first,last in [TabDockTop,TabUp,1,h-1; TabDockTop,TabDown,1,h-2; TabDockBottom,TabDown,0,h-2; TabDockBottom,TabUp,1,h-1] do
+                let row = {full with dock=dock; direction=direction; showAddButton=false}
+                use image = row.render.bitmap
+                let tab = row.tabBounds 1
+                let covered = [ for y in 0..image.Height-1 do if image.GetPixel(tab.X+tab.Width/2,y).A>=250uy then yield y ]
+                check (covered=[first..last]) (sprintf "A %A row drawn %A covered the strip rows %A, not %d to %d" dock direction covered first last)
+            // Over a window's lower edge a row stands on an edge that goes on, the taskbar or the
+            // desktop: its shadow's sides run on to the row's last row. Beside a junction with a
+            // window they fade into it.
+            check (TabShadow.flushOn TabDockBottom TabUp &&
+                   not ([TabDockTop,TabUp; TabDockTop,TabDown; TabDockBottom,TabDown; TabDockLeft,TabDown; TabDockRight,TabUp]
+                        |> List.exists(fun (dock,direction) -> TabShadow.flushOn dock direction)))
+                  "Only a row over a window's lower edge should run its shadow on to the edge"
+            let lowerRow = {full with dock=TabDockBottom; direction=TabUp; showAddButton=false}
+            use lowerImage = lowerRow.render.bitmap
+            let lowerMask = TabShadow.silhouette lowerImage
+            let reach = max 3 (Dpi.scale 15)
+            let lastRow = lowerImage.Height-1
+            let edge = [0..lowerImage.Width-1] |> List.find(fun x -> lowerMask.[lastRow*lowerImage.Width+x]>0uy)
+            // The shadow beside the row's left end, at the row's last and middle rows.
+            let sides flush =
+                use shadow = TabShadow.Renderer().Render(lowerImage.Width,lowerImage.Height,lowerMask,reach,TabUp,flush=flush)
+                int(shadow.GetPixel(reach+edge-3,reach+lastRow).A),int(shadow.GetPixel(reach+edge-3,reach+lastRow/2).A)
+            let flushLast,flushMid = sides true
+            let fadedLast,fadedMid = sides false
+            check (flushMid>0 && flushLast*10>=flushMid*9) "The sides of a shadow standing on an edge fade out before reaching it"
+            check (fadedMid>0 && fadedLast*2<fadedMid) "The sides of a shadow beside a window junction no longer fade into it"
+            for style in [JoinedTabs;FolderTabs;FloatingTabs] do
+                for hover,capture in [Some(2,TabBackground),None;Some(1,TabNew),None;None,Some(1,TabNew)] do
+                    let shown = {full with appearance={full.appearance with tabStyle=style}; hover=hover; captured=capture}
+                    use onHover = buttonImage shown
+                    use always = buttonImage {shown with reserveAddButton=true}
+                    if hover=Some(1,TabNew) || capture.IsSome then
+                        use idle = buttonImage {shown with hover=None; captured=None}
+                        for x in 0..idle.Width-1 do
+                            for y in 0..idle.Height-1 do
+                                let changed = idle.GetPixel(x,y)<>onHover.GetPixel(x,y)
+                                check (changed=(glyph.GetPixel(x,y).A>1uy)) "Hover or press must highlight only the plus strokes"
+                    check (onHover.Size=always.Size &&
+                           (seq { for x in 0..always.Width-1 do for y in 0..always.Height-1 -> x,y }
+                            |> Seq.forall(fun (x,y) -> onHover.GetPixel(x,y)=always.GetPixel(x,y))))
+                          (sprintf "Hover and Always drew different add buttons in %A" style)
+            let neighbour = joined.tabSprites.list |> List.map snd |> List.find(fun tab -> tab.id=2)
+            use divider = (({neighbour with roundLeft=false; showLeftSeparator=true} :> ISprite).image).bitmap
+            use button = buttonImage joined
+            let mid = button.Height/2
+            check (button.GetPixel(0,mid)<>button.GetPixel(1,mid) &&
+                   ([1..button.Height-2] |> List.forall(fun y -> button.GetPixel(0,y)=divider.GetPixel(0,y))))
+                  "The permanent add button did not use the same short divider as a plain tab"
+            use raised = buttonImage {joined with zorder=List2([2;1])}
+            check (raised.GetPixel(0,mid)=raised.GetPixel(1,mid)) "A divider remained beside a raised tab"
+            for alignment in [TabLeft;TabCenter;TabRight] do
+                let row = {full with alignment=alignment; reserveAddButton=true}
+                let _,button = row.buttonPlacement.Value
+                check (button.Left=(row.tabBounds 2).Right && button.Right<=w && row.renderBounds.Size=row.size.Size)
+                      "The permanent button did not fit beside the final horizontal tab"
+            for extra in [Dpi.scale 40;Dpi.scale 7;0] do
+                let room = Rectangle(0,0,w+extra,h+Dpi.scale 40)
+                let row = {full with buttonScreen=Some room; windowRight=Some(w+Dpi.scale 4)}
+                let edge,button = row.buttonPlacement.Value
+                check (room.Contains button && (row.lorder.list |> List.forall(fun id -> not(button.IntersectsWith(row.tabBounds id)))))
+                      "The floating button covered a tab or fell off the screen"
+                let centre = Pt(button.X+button.Width/2,button.Y+button.Height/2)
+                use pixels = row.render.bitmap
+                let frame = row.renderBounds
+                check (pixels.Size=frame.Size && pixels.GetPixel(centre.x-frame.X,centre.y-frame.Y).A>0uy &&
+                       row.tryHit centre=Some(1,TabNew)) "The outboard button was clipped or could not receive a click"
+                use cap = buttonImage row
+                let x,y = cap.Width-1,cap.Height-1
+                let resting = {row with showAddButton=false}
+                check (edge=System.Windows.Forms.DockStyle.Right && button.Left=(row.tabBounds 2).Right &&
+                       row.renderBounds.Height=h && (row.lorder.list |> List.forall(fun id -> row.tabBounds id=resting.tabBounds id)))
+                      "A horizontal hover button moved the tabs or wrapped below the title bar"
+                check (button.Right=min room.Right (w+button.Width)) "The row did not use the available space to its right"
+                if button.Right>row.windowRight.Value then
+                    check (cap.GetPixel(x,0).A=0uy && cap.GetPixel(x,y).A=0uy &&
+                           cap.GetPixel(0,0).A=255uy && cap.GetPixel(0,y).A=255uy)
+                          "The exposed button did not round its free end or keep its joined edge solid"
+                use supported = buttonImage {row with windowRight=Some button.Right}
+                check (supported.GetPixel(x,y).A=255uy) "The button rounded its lower corner while still on the window"
             for dock,direction in [for dock in [TabDockLeft;TabDockRight] do for direction in [TabUp;TabDown] do yield dock,direction] do
                 let column = { ts with dock=dock; direction=direction; size=Dpi.scaleSize(Sz(220,300)); appearance=Theme.dark.scaled }
                 let first = column.tabLocation 1
                 let second = column.tabLocation 2
+                let natural = {column with reserveAddButton=true; showAddButton=true; size=Sz(column.size.width,column.columnContentHeight+column.rowStep)}
+                let resting = {column with size=Sz(column.size.width,column.columnContentHeight)}
+                let viewport = Rectangle(Point.Empty,resting.size.Size)
+                for above in [false;true] do
+                    let room = Rectangle(0,(if above then -column.rowStep else 0),viewport.Width,viewport.Height+column.rowStep)
+                    let shown = {resting with showAddButton=true; buttonScreen=Some room}
+                    let edge,button = shown.buttonPlacement.Value
+                    check (edge=System.Windows.Forms.DockStyle.Fill && button.Width=viewport.Width && shown.renderBounds=room &&
+                           shown.tabBounds 2=resting.tabBounds 2 && shown.scrollMaximum=resting.scrollMaximum)
+                          "The vertical hover row changed the tab layout or did not extend the full column"
+                    use pixels = shown.render.bitmap
+                    use highlighted = ({shown with hover=Some(1,TabNew)}).render.bitmap
+                    let sample = Point(button.Width/4,button.Top-room.Top+button.Height/2)
+                    check (highlighted.GetPixel(sample.X,sample.Y)<>pixels.GetPixel(sample.X,sample.Y)) "The floating vertical add row lost its hover highlight"
+                    let outerX = if (dock=TabDockRight) <> (direction=TabUp) then 0 else pixels.Width-1
+                    let attachedX = pixels.Width-1-outerX
+                    let seam = if above then -room.Top else viewport.Height
+                    check (pixels.GetPixel(outerX,0).A=0uy && pixels.GetPixel(outerX,pixels.Height-1).A=0uy &&
+                           pixels.GetPixel(attachedX,0).A=255uy && pixels.GetPixel(attachedX,pixels.Height-1).A=255uy)
+                          "The hover row lost the column's rounded outer corners or its flush attached edge"
+                    for x in [outerX;attachedX] do
+                        for y in seam-2..seam+2 do
+                            check (pixels.GetPixel(x,y).A=255uy) "The old column corner left a notch at the hover row"
+                        check (shown.tryHit(Pt(x,button.Top+button.Height/2))=Some(1,TabNew))
+                              "The full-width hover row did not receive clicks at its edges"
+                for hovered in [false;true] do
+                    let tab = natural.tabSprites.list |> List.map snd |> List.find(fun tab -> tab.id=2)
+                    use expected = (({tab with onlyIcon=true; hover=(if hovered then Some TabBackground else None)} :> ISprite).image).bitmap
+                    use actual = buttonImage {natural with hover=(if hovered then Some(1,TabNew) else None)}
+                    for x in 0..actual.Width/3 do
+                        for y in 0..actual.Height-1 do
+                            check (expected.GetPixel(x,y)=actual.GetPixel(x,y)) "The add row's fill or hover inset differed from a vertical tab"
+                let short = {natural with size=Sz(natural.size.width,natural.size.height-natural.rowStep)}
+                for bar in [natural;short;{short with scrollOffset=short.scrollMaximum}] do
+                    let _,button = bar.buttonPlacement.Value
+                    check (button.Width=(bar.tabBounds 2).Width && button.Height=bar.rowHeight &&
+                           button.Top=bar.tabAreaHeight && button.Bottom<=bar.size.height &&
+                           bar.tryHit(Pt(button.Right-2,button.Top+button.Height/2))=Some(1,TabNew))
+                          "The permanent button did not occupy a clickable row below the tabs"
+                let scrolled = {short with scrollOffset=short.scrollMaximum}
+                check (natural.scrollMaximum=0 && (scrolled.tabBounds 2).Bottom<=scrolled.tabAreaHeight &&
+                       scrolled.buttonPlacement=short.buttonPlacement && short.scrollTrack.bottom<=short.tabAreaHeight)
+                      "Scrolling a short column hid its final tab or moved its permanent button"
                 check (first.x=second.x && second.y>first.y) "Vertical tabs did not stack in rows"
                 check (column.tryHit(second.add(Pt(Dpi.scale 12,Dpi.scale 16))) |> Option.exists(fun (id,_) -> id=2)) "Vertical hit testing selected a neighbouring row"
                 let sprite = snd (column.tabSprites.list |> List.find(fun (_,tab) -> tab.id=1))
@@ -128,7 +466,32 @@ let main () =
                 // A tab dragged along the strip is drawn over the others, held up as a pressed one,
                 // though another is the one chosen: not chosen as it was pressed in a group behind, or
                 // carried into another strip, it went under the tabs it passed.
-                for strip in [column;{ ts with size=Dpi.scaleSize(Sz(420,28)) }] do
+                for strip in [column;{ ts with size=Dpi.scaleSize(Sz(520,28)); appearance=Theme.dark.scaled }] do
+                    let buttons = {strip with showAddButton=true}
+                    let parts = buttons.sprite.children.list |> List.choose(fun (pt,child) ->
+                        match child with
+                        | :? AddButtonSprite as button ->
+                            Some(buttons.tryHit(pt.add(Pt(button.size.width/2,button.size.height/2))))
+                        | _ -> None)
+                    check (parts=[Some(1,TabNew)]) "The single add button did not target the front tab"
+                    check (buttons.layout=strip.layout && buttons.scrollMaximum=strip.scrollMaximum &&
+                           (strip.lorder.list |> List.forall(fun id -> buttons.tabBounds id=strip.tabBounds id)))
+                          "The add button changed tab alignment, size or scrolling"
+                    let last = buttons.tabBounds 2
+                    let pt,button = buttons.sprite.children.list |> List.pick(fun (pt,child) ->
+                        match child with :? AddButtonSprite as button -> Some(pt,button) | _ -> None)
+                    check ((if strip.isVertical then pt.y=last.Bottom else pt.x=last.Right)) "The add button left a gap after the last tab"
+                    use joined = buttons.render.bitmap
+                    let crossing =
+                        if strip.isVertical then
+                            let x = pt.x+button.size.width/2
+                            [for y in pt.y-2..pt.y+button.size.height/2 -> Pt(x,y)]
+                        else
+                            [for y in [pt.y+1;pt.y+button.size.height/2;pt.y+button.size.height-2] do
+                                for x in pt.x-2..pt.x+button.size.width/2 -> Pt(x,y)]
+                    for pixel in crossing do
+                        check (joined.GetPixel(pixel.x,pixel.y).A>0uy && (buttons.tryHit pixel).IsSome)
+                              "The pointer crossed a transparent or inactive pixel on its way to the add button"
                     let tabsDrawn (s:TabStripSprite<int>) =
                         s.sprite.children.list |> List.choose(fun (_,sprite) -> match sprite with :? TabSprite<int> as tab -> Some tab | _ -> None)
                     let dragged = { strip with slide=Some(2,(if strip.isVertical then strip.rowStep/2 else 40)) }
@@ -176,6 +539,11 @@ let main () =
                 check overflow.scrollThumb.IsSome "An overflowing column has no scrollbar"
                 let thumb = overflow.scrollThumb.Value
                 check (thumb.x+thumb.width<=overflow.size.width) "Scrollbar escaped the column at high DPI"
+                if not System.Windows.Forms.SystemInformation.HighContrast then
+                    use thin = overflow.render.bitmap
+                    use wide = { overflow with scrollExpansion=1.0f }.render.bitmap
+                    let different = seq { for y in 0..thin.Height-1 do for x in max 0 (thin.Width-Dpi.scale 14)..thin.Width-1 do yield thin.GetPixel(x,y)<>wide.GetPixel(x,y) } |> Seq.exists id
+                    check different "Hovering did not widen the vertical tab scrollbar"
                 let bottom = { overflow with scrollOffset=overflow.scrollMaximum }
                 check (bottom.scrollThumb.Value.bottom=bottom.scrollTrack.bottom) "Scrollbar thumb cannot reach the last row"
                 check (column.scrollThumb.IsNone) "A short column shows an unnecessary scrollbar"
@@ -198,9 +566,33 @@ let main () =
     check (({ pinnedRow with slide=Some(1,pinnedRow.size.width) }).movedTab=Some(1,0)) "A pinned tab dragged right left the pinned tabs"
     for appearance in [Theme.light;Theme.dark] do
         for icons in [false;true] do
-            let badges = { ts with appearance=appearance;onlyIcons=icons;tabs=Map2(List2([1,{info "One" with numberBadge=Some "1"};2,{info "Ten" with numberBadge=Some "A"}])) }
+            let badges = { ts with appearance=appearance;onlyIcons=icons;tabs=Map2(List2([1,{info "One" with numberBadge=Some "1"};2,{info "Ten" with numberBadge=Some "LA"}])) }
             let drawn = badges.sprite.children.list |> List.collect(fun (_,tab) -> tab.children.list) |> List.choose(fun (_,child) -> match child with :? NumberBadgeSprite as badge -> Some badge | _ -> None)
-            check (drawn.Length=1 && drawn.Head.label="A") "Active tab hint was shown or inactive letter hint was missing"
+            check (drawn.Length=1 && drawn.Head.label="LA") "Active tab hint was shown or inactive letter hint was missing"
+            check (drawn.Head.size.width < 2*drawn.Head.size.height) "Two-letter hint still reserves two full squares"
+            use hint = ((drawn.Head :> ISprite).image).bitmap
+            let ink = [| for y in 0..hint.Height-1 do
+                             for x in 0..hint.Width-1 do
+                                 let pixel = hint.GetPixel(x,y)
+                                 if pixel.A>200uy && abs(int pixel.R-int drawn.Head.foreground.R)<100 then yield x,y |]
+            let centred length coords = abs (Array.min coords + Array.max coords - (length-1)) <= 2
+            check (ink.Length>0 && centred hint.Width (Array.map fst ink) && centred hint.Height (Array.map snd ink))
+                  "Visible hint letters were off-centre"
+            for y in [0;hint.Height-1] do
+                let alpha x = int (hint.GetPixel(x,y).A)
+                check (alpha 0 < 128 && abs (alpha 0-alpha (hint.Width-1)) < 20)
+                      "The hint's left and right corners have different coverage"
+            let children = (spriteOf badges 2 :> ISprite).children.list
+            let badgePoint = children |> List.pick(fun (pt,s) -> match s with :? NumberBadgeSprite -> Some pt | _ -> None)
+            let iconBounds (tab:TabSprite<int>) =
+                (tab :> ISprite).children.list |> List.pick(fun (pt,s) -> match s with :? IconSprite as icon -> Some(pt.add(Pt(icon.padding,icon.padding)),icon.size) | _ -> None)
+            let hinted = spriteOf badges 2
+            let plain = { hinted with displayInfo={hinted.displayInfo with numberBadge=None} }
+            let iconPoint,iconSize = iconBounds hinted
+            check (abs (2*(badgePoint.y-iconPoint.y)+drawn.Head.size.height-iconSize.height)<=1) "Floating hint missed the icon's vertical centre"
+            check (badgePoint.x < iconPoint.x && iconBounds hinted = iconBounds plain &&
+                   hinted.textLocation = plain.textLocation && hinted.textSize = plain.textSize)
+                  "Floating hint shifted the tab contents or missed the left side of the icon"
     for appearance in [Theme.light;Theme.dark] do
         for style in [JoinedTabs;FolderTabs;FloatingTabs] do
             let plain = { ts with appearance={appearance with tabStyle=style} }
@@ -357,7 +749,7 @@ let main () =
     for h in [12;18;26] do
         use font = TabMetrics.font h FontStyle.Regular
         check (font.Height <= max h (SystemFonts.MenuFont.Height)) (sprintf "Text line does not fit a %dpx tab" h)
-        let info text : TabDisplayInfo = { tint=None; colorStyle="Stripe"; numberBadge=None; bgColor=None; text=text; icon=SystemIcons.Application; textFont=font; textBrush=Brushes.Black; splitTrail=None; isPinned=false; closeButton="ActiveAndHover" }
+        let info text : TabDisplayInfo = { tint=None; colorStyle="Stripe"; numberBadge=None; bgColor=None; text=text; icon=SystemIcons.Application; textFont=font; textBrush=Brushes.Black; splitOwner=System.IntPtr.Zero; splitTrail=None; isPinned=false; activeIndicator="Off"; closeButton="ActiveAndHover" }
         let strip = { ts with appearance={ appearance with tabHeight=h }; size=Sz(420,h+1)
                               tabs=Map2(List2([1,info "Active tab"; 2,info "Another window"])) }
         for _,tab in strip.sprite.children.list do
@@ -369,7 +761,7 @@ let main () =
     // edge; a stripe leaves the bar as it was, so its icons need none.
     do
         let rims style =
-            let info : TabDisplayInfo = { tint=Some Color.Red; colorStyle=style; numberBadge=None; bgColor=None; text="Tab"; icon=SystemIcons.Application; textFont=SystemFonts.MenuFont; textBrush=Brushes.White; splitTrail=None; isPinned=false; closeButton="ActiveAndHover" }
+            let info : TabDisplayInfo = { tint=Some Color.Red; colorStyle=style; numberBadge=None; bgColor=None; text="Tab"; icon=SystemIcons.Application; textFont=SystemFonts.MenuFont; textBrush=Brushes.White; splitOwner=System.IntPtr.Zero; splitTrail=None; isPinned=false; activeIndicator="Off"; closeButton="ActiveAndHover" }
             let strip = { ts with size=Sz(420,28); tabs=Map2(List2([1,info; 2,info])) }
             strip.sprite.children.list |> List.collect(fun (_,tab) ->
                 tab.children.list |> List.choose(fun (_,child) -> match child with :? IconSprite as icon -> Some icon.rim | _ -> None))
@@ -390,7 +782,7 @@ let main () =
         let handle = square.GetHicon()
         try
             use icon = Icon.FromHandle(handle)
-            let sprite : IconSprite = { icon=icon; size=Sz(16,16); opacity=1.0f; rim=true }
+            let sprite : IconSprite = { glyphColor=Color.Empty; icon=icon; size=Sz(16,16); opacity=1.0f; rim=true }
             use edged = (sprite :> ISprite).image.bitmap
             let pad = sprite.padding
             check (pad>0 && edged.Width=16+2*pad) "An edged icon has no room for its edge"
@@ -464,6 +856,13 @@ let main () =
             all |> List.map(fun (location,_) -> location.x) |> List.min,
             all |> List.map(fun (location,tab) -> location.x+tab.size.width) |> List.max
         let wide count = { strip count with size=Sz(800,28) }
+        for l,r in [0,560;240,800] do
+            let first,last = span { wide 2 with visibleSpan=Some(l,r) }
+            check (abs(first+last-l-r)<=1) "Clipped tabs missed the visible midpoint"
+        let crowded = { wide 6 with visibleSpan=Some(0,480); buttonScreen=Some(Rectangle(0,0,480,28)); showAddButton=true }
+        check (crowded.buttonPlacement |> Option.exists(fun (_,r) -> r.Right<=480)) "The hover button fell off the exposed row"
+        check (span { wide 2 with visibleSpan=Some(0,480);position=Some 0.6 } = span { wide 2 with position=Some 0.6 })
+              "Clipping overrode a manually positioned row"
         let left,right = span { wide 2 with centerShift=40.0 }
         let plainLeft,plainRight = span (wide 2)
         check (left-plainLeft=40 && right-plainRight=40) "Centred tabs in the title bar did not centre on the window"
@@ -476,6 +875,10 @@ let main () =
         check (barRight<=300 || barLeft>=500) (sprintf "A centred tab stayed under the app's bar: %d-%d" barLeft barRight)
         check (span { wide 1 with blocked=[(0.0,100.0)] } = span (wide 1)) "A tab moved for a bar that did not cover it"
         check (span { wide 2 with blocked=[(300.0,500.0)] } = (plainLeft,plainRight)) "Tabs too wide for either side of a bar left their alignment"
+        let bottomAdd = { wide 1 with dock=TabDockBottom; direction=TabUp; alignment=TabLeft; showAddButton=true }
+        let _,addRect = bottomAdd.buttonPlacement.Value
+        check ({ bottomAdd with blocked=[float addRect.Left, float addRect.Right] }.buttonPlacement = None)
+              "A bottom row put its add button over an app's own bar"
     // Folder and floating styles: the inactive tabs are the bar, the active tab a shape raised on it.
     // Three 140px tabs, the middle one active, each 27px tall from y=1.
     do
@@ -494,10 +897,11 @@ let main () =
                 check (right-left>=636 && [left..right-1] |> List.forall(fun x -> bitmap.GetPixel(x,14).A=255uy))
                     (sprintf "A column between %A tabs facing %A is left uncovered" style direction)
         // The active floating tab sits in the middle of the strip, as much bar above it as below,
-        // with no half-covered row at its edges, facing either way.
+        // with no half-covered row at its edges, along either horizontal edge and facing either way.
         let heights =
-            [ for direction in [TabUp;TabDown] ->
-                let floating = { strip FloatingTabs with size=Sz(420,28); direction=direction }
+            [ for dock in [TabDockTop;TabDockBottom] do
+                for direction in [TabUp;TabDown] ->
+                let floating = { strip FloatingTabs with size=Sz(420,28); dock=dock; direction=direction }
                 use bitmap = floating.render.bitmap
                 let location,tab = floating.tabSprites.list |> List.find(fun (_,tab) -> tab.id=2)
                 let fill = appearance.tabActiveBgColor.ToArgb()
@@ -509,36 +913,39 @@ let main () =
                     [location.x+tab.size.width/2..location.x+tab.size.width-1]
                     |> List.tryFind(fun x -> column x |> List.forall(fun pixel -> isFill pixel || isBar pixel) && column x |> List.exists isFill)
                 match x with
-                | None -> failwithf "No plain column in the active floating tab facing %A" direction
+                | None -> failwithf "No plain column in the active floating tab on %A facing %A" dock direction
                 | Some x ->
                     let pixels = column x
                     let above = pixels |> List.takeWhile isBar |> List.length
                     let below = pixels |> List.rev |> List.takeWhile isBar |> List.length
-                    check (above=below) (sprintf "The floating tab facing %A is off the middle: %d rows above, %d below" direction above below)
-                    // 4 pixels of bar above and below the shape, however much room the icon leaves.
+                    check (above=below) (sprintf "The floating tab on %A facing %A is off the middle: %d rows above, %d below" dock direction above below)
+                    // No more bar above and below the shape than a third of the gap at its sides, so
+                    // the icon and title have room in it.
                     let shape = bitmap.Height-above-below
-                    check (shape <= tab.size.height-2*Dpi.scale 4)
-                        (sprintf "The floating tab facing %A leaves less than 4px of bar above and below: %d of %d rows" direction shape tab.size.height)
+                    let most = (Dpi.scale 6+1)/3
+                    check (shape >= tab.size.height-1-2*most)
+                        (sprintf "The floating tab on %A facing %A leaves more than %dpx of bar above and below: %d of %d rows" dock direction most shape tab.size.height)
                     shape ]
-        check (List.distinct heights |> List.length=1) (sprintf "The floating tab is not the same height facing up and down: %A" heights)
-        // A raised folder tab's edge over the bar is crisp, as much bar showing facing either way,
-        // and at an end of the strip as much bar beside it at the left end as at the right.
+        check (List.distinct heights |> List.length=1) (sprintf "The floating tab is not the same height across edges and directions: %A" heights)
+        // A raised folder tab's edge over the bar is crisp, as much bar showing along either edge and
+        // facing either way, and at an end of the strip as much bar beside it at the left end as at the right.
         let isBar (pixel:Color) = pixel.A=0uy || pixel.ToArgb()=appearance.tabNormalBgColor.ToArgb()
         let isFill (pixel:Color) = pixel.ToArgb()=appearance.tabActiveBgColor.ToArgb()
         let showing =
-            [ for direction in [TabUp;TabDown] ->
-                let folders = { strip FolderTabs with size=Sz(420,28); direction=direction }
+            [ for dock in [TabDockTop;TabDockBottom] do
+                for direction in [TabUp;TabDown] ->
+                let folders = { strip FolderTabs with size=Sz(420,28); dock=dock; direction=direction }
                 use bitmap = folders.render.bitmap
                 let location,tab = folders.tabSprites.list |> List.find(fun (_,tab) -> tab.id=2)
                 let column x = [ for y in 0..bitmap.Height-1 -> bitmap.GetPixel(x,y) ]
                 let plain x = column x |> List.forall(fun pixel -> isFill pixel || isBar pixel) && column x |> List.exists isFill
                 match [location.x+tab.size.width/2..location.x+tab.size.width-1] |> List.tryFind plain with
-                | None -> failwithf "The raised folder tab facing %A has a half-covered edge" direction
+                | None -> failwithf "The raised folder tab on %A facing %A has a half-covered edge" dock direction
                 | Some x ->
                     let pixels = column x
                     if direction=TabUp then pixels |> List.takeWhile isBar |> List.length
                     else pixels |> List.rev |> List.takeWhile isBar |> List.length ]
-        check (List.distinct showing |> List.length=1) (sprintf "A folder tab shows a different amount of bar facing up and down: %A" showing)
+        check (List.distinct showing |> List.length=1) (sprintf "A folder tab shows a different amount of bar across edges and directions: %A" showing)
         let beside front =
             let folders = { strip FolderTabs with size=Sz(420,28); zorder=List2(front :: ([1;2;3] |> List.filter((<>) front))) }
             use bitmap = folders.render.bitmap

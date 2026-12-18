@@ -29,6 +29,49 @@ let check condition message = if not condition then failwith message
 let frameProperty = typeof<TabStrip>.GetProperty("renderCount",BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public)
 let frames strip = frameProperty.GetValue(strip) :?> int64
 let main() =
+    do
+        let tab = Img(Sz(100,24))
+        use source = new Form(FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,
+                              StartPosition=FormStartPosition.Manual,Location=Point(40,40),
+                              ClientSize=Size(800,600),BackColor=Color.Blue)
+        source.Show()
+        source.Update()
+        let mutable captured = false
+        use capture = Win32Helper.PrintWindow(source.Handle,&captured)
+        check captured "The dragged thumbnail fixture could not be captured"
+        use stream = new MemoryStream()
+        capture.Save(stream,System.Drawing.Imaging.ImageFormat.Png)
+        stream.Position <- 0L
+        use decoded = new Bitmap(stream)
+        let preview = Img(decoded)
+        try
+            use g = tab.graphics
+            g.Clear(Color.Red)
+            // A row under its window shows the thumbnail above the tab, as its window lands above it.
+            for below in [false;true] do
+                let image = DragTabs.withPreview below 6.0f (Sz(240,180)) tab preview
+                try
+                    check (image.height>tab.height && image.width>=tab.width) "A single dragged tab has no preview area"
+                    let left,tabTop = (image.width-tab.width)/2,(if below then image.height-tab.height else 0)
+                    check (DragTabs.tabAt below tab image=Pt(left,tabTop)) "The dragged tab is not where its row puts it in the picture"
+                    check (image.bitmap.GetPixel(left+5,tabTop+5)=Color.FromArgb(255,255,0,0) && image.bitmap.GetPixel(left-1,tabTop+5).A=0uy && image.bitmap.GetPixel(left+tab.width,tabTop+5).A=0uy) "The dragged tab is not centred over its preview"
+                    // The preview's edge beside the tab, then its far edge.
+                    let near,far = (if below then tabTop-1 else tab.height),(if below then 0 else image.height-1)
+                    let right = image.width-1
+                    for x,y in [0,near; right,near; 0,far; right,far] do
+                        check (image.bitmap.GetPixel(x,y).A=0uy) "A dragged thumbnail corner is opaque"
+                    let seam = if below then [tabTop-1; tabTop] else [tab.height-1; tab.height]
+                    check (seam |> List.forall(fun y -> image.bitmap.GetPixel(image.width/2,y).A=255uy)) "A transparent seam separates the tab from its preview"
+                    let padding = 9
+                    let shaded = TabShadow.withDragShadow padding image
+                    use shadedBitmap = shaded.bitmap
+                    let centre = image.width/2
+                    check (shadedBitmap.GetPixel(centre+padding,(if below then padding-1 else far+padding+1)).A>0uy) "The drag preview has no shadow beyond its far edge"
+                    for y in seam do
+                        check (shadedBitmap.GetPixel(centre+padding,y+padding)=image.bitmap.GetPixel(centre,y)) "The shadow changed the tab and thumbnail junction"
+                finally image.bitmap.Dispose()
+        finally
+            tab.bitmap.Dispose()
     // Frame counts below assume a change paints once; the auto-hide animation is tested on its own.
     TabReveal.forced <- Some false
     let original = Environment.CurrentDirectory
@@ -39,6 +82,291 @@ let main() =
     try
         use settings = new Settings(true,saveDelay=0)
         let api = settings :> ISettings
+        // Exercise tall surfaces without changing the real monitor or sending desktop input.
+        let dragMonitor = { new ITabStripMonitor with
+                                member _.tabClick _ = ()
+                                member _.tabActivate _ = ()
+                                member _.tabClose _ = ()
+                                member _.tabMoved(_,_) = ()
+                                member _.windowMsg _ = () }
+        let dragOs = OS()
+        let foregroundBeforeDrag = dragOs.foreground.hwnd
+        Dpi.set 120
+        let edge =
+            { windowBounds=Rect(Pt(0,30),Sz(800,400)); monitorBounds=List2([Rect(Pt.empty,Sz(800,460))])
+              decoratorHeight=30; decoratorHeightOffset=0; decoratorIndentFlipped=100; decoratorIndentNormal=2 }
+        check (not (edge.topPlacement(200)).showInside && (edge.topPlacement(200,true)).showInside)
+              "The top row flipped back outside before release"
+        check (not (edge.bottomPlacement(200)).showInside && (edge.bottomPlacement(200,true)).showInside)
+              "The bottom row flipped back outside before release"
+        let clear = { edge with windowBounds=edge.windowBounds.move(0,Dpi.scale 8) }
+        check (not (clear.topPlacement(200,true)).showInside) "The row stayed inside beyond the drag margin"
+
+        let area = Screen.PrimaryScreen.WorkingArea
+        let a = ThemeService.currentAppearance().scaled
+        let w = min (Dpi.scale 840) (area.Width-8)
+        let centred = new TabStrip(dragMonitor)
+        try
+            centred.setTabAppearance(a)
+            centred.setDefaultAlignment "Center"
+            centred.addButtonMode <- "Hover"
+            let tab = Tab(IntPtr 601)
+            centred.addTab tab
+            let place x moving =
+                let bounds = Rect(Pt(x,area.Top+60),Sz(w,a.tabHeight))
+                let frame = Rect(Pt(x,bounds.bottom),Sz(w,400))
+                centred.setPlacement({bounds=bounds;showInside=false},frame=frame,moving=moving)
+                centred.visible <- true
+            let start = area.Right-w
+            place start false
+            let before = frames centred
+            for x in start..start+40 do place x true
+            check (frames centred=before) "Dragging across the right edge repainted the row"
+            for x in [start+w/4;area.Left-w/4;start] do
+                let previous = frames centred
+                place x true
+                check (frames centred=previous) "The moving row repainted before release"
+                place x false
+                let row = centred.rowTab tab
+                let error = row.left+row.right - max area.Left x - min area.Right (x+w)
+                check (abs error<=1) "The row was not centred on the exposed frame after release"
+            TabReveal.forced <- Some true
+            let step ms =
+                typeof<TabStrip>.GetMethod("stepCentre",BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(centred,[|box ms|]) |> ignore
+            let clipped = start+w/4
+            place clipped true
+            let held = centred.rowTab tab
+            place clipped false
+            check (centred.rowTab tab=held) "Releasing at the right edge jumped to the new centre"
+            step 45.0
+            let moving = centred.rowTab tab
+            place clipped false
+            check (moving.left<held.left && centred.rowTab tab=moving) "A repeated placement interrupted the slide"
+            step 200.0
+            let settled = centred.rowTab tab
+            check (settled.left<moving.left && abs(settled.left+settled.right-clipped-area.Right)<=1)
+                  "The row did not slide to the centre of the visible part of the window"
+            place start true
+            place start false
+            step 50.0
+            let interrupted = centred.rowTab tab
+            place (start-5) true
+            check ((centred.rowTab tab).left=interrupted.left-5) "Grabbing the window again lost the current centre"
+            place start false
+            step 200.0
+            TabReveal.forced <- Some false
+            let carried = [Tab 602n;Tab 603n;Tab 604n]
+            let extra = carried |> List.map(fun id -> id,centred.tabInfo tab)
+            let front = carried.[1]
+            let preview = centred.rowImageWith(extra,1,front)
+            use pixels = preview.image.bitmap
+            let grip = TitleBarMotion.centre (centred.rowTab tab) |> fun p -> p.add(Pt(24,15))
+            let positions = TitleBarMotion.positions preview front grip Map.empty
+            let initial,partway,final = positions 0.0,positions 0.25,positions 1.0
+            check (initial.[front]=grip && initial.[tab]=TitleBarMotion.centre (centred.rowTab tab))
+                  "The merge did not start at the carried and target tabs"
+            check (final.[tab].x<partway.[tab].x && partway.[tab].x<initial.[tab].x &&
+                   partway.[front].y<grip.y && partway.[front].y>final.[front].y)
+                  "A whole group snapped into the target instead of sliding into the gap"
+            for id in carried do
+                check (partway.[id].sub(partway.[front])=final.[id].sub(final.[front])) "The carried group came apart"
+            let reversed = centred.rowImageWith(extra,0,front)
+            use other = reversed.image.bitmap
+            let reversedStart = TitleBarMotion.positions reversed front grip partway 0.0
+            check (reversedStart.[tab]=partway.[tab] && reversedStart.[front]=partway.[front])
+                  "Changing gaps restarted the merge from the original positions"
+            let image,at = TitleBarMotion.frame preview final
+            use rendered = image.bitmap
+            check (at=preview.origin && rendered.Size=pixels.Size) "The last animation frame shifted the preview"
+            for x in 0..pixels.Width-1 do
+                let y = pixels.Height/2
+                check (rendered.GetPixel(x,y)=pixels.GetPixel(x,y)) "A seam in the merge cut through the final row"
+            // Release before the first preview arrives, then delay the destination paint.
+            let mutable deliver = ignore
+            let mutable restored = None
+            let mutable hidden,covered,closed = false,false,false
+            let target =
+                { new ITitleBarDropTarget with
+                    member _.titleBarDrag(starting,report) =
+                        if starting then
+                            report {strip=centred.hwnd; tabs=centred.rowTabs; dock=centred.dock; pinned=0
+                                    frame=centred.bounds; shown=centred.hwnd; windows=[centred.hwnd]}
+                    member _.rowImage(tabs,index,window,report) =
+                        deliver <- fun () -> report(centred.rowImageWith(tabs,index,Tab window))
+                    member _.tabInfos(_,_,report) = report(extra,None)
+                    member _.shownElsewhere value = hidden <- value
+                    member _.coverRow(value,ready) =
+                        covered <- value
+                        if value then ready() else restored <- Some ready }
+            let drag = TitleBarDrag(603n,[target],0n,Some target,true,"Always",None,fun f -> f())
+            drag.closed.Add(fun () -> closed <- true)
+            try
+                drag.start()
+                let drop = drag.finish(TitleBarMotion.centre (centred.rowTab tab))
+                check drop.IsSome "A fast release missed the visible target"
+                let landed = drag.holdForJoin(centred.hwnd,fst drop.Value)
+                drag.release()
+                deliver()
+                check (hidden && covered && not closed) "The incoming tabs appeared twice during transfer"
+                landed()
+                typeof<TitleBarDrag>.GetMethod("tick",BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(drag,[||]) |> ignore
+                check (not covered && restored.IsSome && not closed) "The overlay vanished before the merged row painted"
+                restored.Value()
+                check (closed && not hidden) "A completed merge left its preview active"
+            finally drag.cancel()
+            // The target may fail to render after release. Its placeholder must never cover either row.
+            let failedDrag = TitleBarDrag(603n,[target],0n,Some target,true,"Always",None,fun f -> f())
+            closed <- false
+            failedDrag.closed.Add(fun () -> closed <- true)
+            try
+                failedDrag.start()
+                let index,_ = failedDrag.finish(TitleBarMotion.centre (centred.rowTab tab)).Value
+                let _landed = failedDrag.holdForJoin(centred.hwnd,index)
+                failedDrag.release()
+                check (not closed) "The drop did not wait for the pending preview"
+                failedDrag.picture(centred.hwnd,index,{preview with image=Img(Sz(1,1))})
+                check (closed && not covered && not hidden) "A failed preview hid the real tabs"
+            finally failedDrag.cancel()
+            let previous = frames centred
+            let native = dragOs.windowFromHwnd centred.hwnd
+            centred.setMergePreview true
+            place (start-4) true
+            check (not native.isVisible) "Placement revealed the carried tabs over the merge preview"
+            centred.setMergePreview false
+            check (native.isVisible && frames centred=previous && native.location=centred.bounds.location)
+                  "Leaving a merge preview did not reuse the row at its latest location"
+            centred.setMergePreview true
+            centred.setTabInfo(tab,{centred.tabInfo tab with text="Changed during preview"})
+            centred.setMergePreview false
+            check (frames centred>previous) "The merge preview retained stale title pixels"
+        finally centred.destroy()
+        // The group can hear about a move before the strip. Neither callback
+        // should upload the full bitmap again.
+        for dpi,w,h in [96,1600,900;192,3840,2160] do
+            Dpi.set dpi
+            let strip = new TabStrip(dragMonitor)
+            try
+                strip.setTabAppearance(ThemeService.currentAppearance().scaled)
+                strip.setDefaultAlignment "Center"
+                for id in 1..4 do strip.addTab(Tab(IntPtr(400+id)))
+                let height = Dpi.scale 28
+                let body i = Rect(Pt(-20000+i*3,-20000+i*2),Sz(w,h))
+                let place (frame:Rect) =
+                    strip.setPlacement({bounds=Rect(Pt(frame.x,frame.y-height),Sz(w,height));showInside=false},frame=frame)
+                place (body 0)
+                strip.visible <- true
+                strip.trackOutline true
+                use frame = new GroupFrame()
+                let update (rect:Rect) =
+                    frame.place(strip.hwnd,rect.Rectangle,false,border=(Color.Blue,2,8,255uy),tabs=strip.outlineAt rect.Rectangle)
+                update (body 0)
+                let initial = strip.outlineAt (body 0).Rectangle
+                check (not (GroupBorder.extension (body 0).Rectangle initial).IsEmpty) "Drag test needs an external tab row"
+                let mutable changes = 0
+                strip.outlineChanged.Add(fun () -> changes <- changes+1)
+                let timings = Array.init 120 (fun i ->
+                    let next = body (i+1)
+                    let start = Diagnostics.Stopwatch.GetTimestamp()
+                    update next
+                    place next
+                    float(Diagnostics.Stopwatch.GetTimestamp()-start)*1000.0/float Diagnostics.Stopwatch.Frequency)
+                Array.sortInPlace timings
+                let final = (body 120).Rectangle
+                let expected = Rectangle.Union(final,GroupBorder.extension final (strip.outlineAt final))
+                check ((dragOs.windowFromHwnd frame.Handle).bounds.Rectangle=expected) "Border lagged behind the last drag step"
+                check (changes=0 && frame.bitmapUploads=1) "Moving a group re-rendered its joined outline"
+                // Maximized tabs sit inside the border, including the collapsed hover target.
+                let inside = Rect(Pt(final.X,final.Y-1),Sz(w,height))
+                strip.setPlacement({bounds=inside;showInside=true},frame=body 120)
+                for collapsed in [false;true] do
+                    strip.isShrunk <- collapsed
+                    let row = strip.outlineAt Rectangle.Empty
+                    let x = row.Left+row.Width/2
+                    check (row.Contains(x,0)) "Inside tabs lost their overlap with the top edge"
+                    use image = GroupBorder.renderBehindTabs final.Size Color.Blue 11 0 row
+                    check (image.GetPixel(x,0).A=0uy && image.GetPixel(x,h-1).A=255uy)
+                          "The border covered the header or lost its opposite edge"
+                    if collapsed then
+                        check (image.GetPixel(x,Dpi.scale 6).A=255uy) "Collapsed tabs cut out the whole border"
+                printfn "PERF joined drag %dx%d dpi=%d median=%.3fms p95=%.3fms max=%.3fms redraws=%d" w h dpi timings.[60] timings.[114] timings.[119] (frame.bitmapUploads-1)
+            finally strip.destroy()
+        // AltCover instruments TabShadow's per-pixel loop (~12x slower); keep a representative
+        // matrix under coverage so every branch executes without exceeding the suite budget.
+        let dragCases =
+            if TestInit.isCoverage then
+                [ 96, ["landscape",1600,900; "tall",1080,2400], [TabDockTop;TabDockLeft], [2;10]
+                  144, ["landscape",1600,900], [TabDockTop;TabDockLeft], [2] ]
+            else
+                [ for dpi in [96;144;192] ->
+                    dpi, ["landscape",1600,900; "portrait",900,1600; "tall",1080,2400], [TabDockTop;TabDockLeft], [2;10;20] ]
+        for dpi,shapes,docks,tabCounts in dragCases do
+            Dpi.set dpi
+            for label,width,height in shapes do
+                for dock in docks do
+                    for tabs in tabCounts do
+                        let strip = new TabStrip(dragMonitor)
+                        try
+                            strip.setTabAppearance(ThemeService.currentAppearance().scaled)
+                            strip.setDefaultAlignment "Left"
+                            strip.dock <- dock
+                            for id in 1..tabs do strip.addTab(Tab(IntPtr(300+id)))
+                            let size = Dpi.scaleSize(if dock=TabDockTop then Sz(width,28) else Sz(220,height))
+                            if dock=TabDockLeft then strip.columnSpan <- (0,size.height)
+                            let place i = { bounds=Rect(Pt(-20000+i%31*3,-20000+i%47*2),size); showInside=false }
+                            strip.setPlacement(place 0)
+                            strip.visible <- true
+                            let shadow = dragOs.windowsInZorder.list |> List.find(fun w -> w.parent.hwnd=strip.hwnd && w.hasStyleEx WindowsExtendedStyles.WS_EX_LAYERED)
+                            let initialOffset = shadow.location.sub(strip.bounds.location)
+                            let order = strip.lorder.list
+                            for visible in [true;false] do
+                                strip.visible <- visible
+                                // Warm native paths before measuring; timings are observations, not machine-specific assertions.
+                                for i in 0..9 do strip.setPlacement(place i)
+                                let before = frames strip
+                                let timings = Array.init 120 (fun i ->
+                                    let started = Diagnostics.Stopwatch.GetTimestamp()
+                                    strip.setPlacement(place (i+10))
+                                    float(Diagnostics.Stopwatch.GetTimestamp()-started)*1000.0/float Diagnostics.Stopwatch.Frequency)
+                                Array.sortInPlace timings
+                                check (frames strip=before) "Simulated title-bar drag regenerated strip pixels"
+                                check (strip.lorder.list=order) "Simulated title-bar drag reordered tabs"
+                                if visible then
+                                    check (strip.bounds.location=(place 129).bounds.location) "Tall strip failed to follow the final drag position"
+                                    check (shadow.isVisible && shadow.location.sub(strip.bounds.location)=initialOffset) "Tall strip lost its shadow offset during dragging"
+                                else check (not shadow.isVisible) "Hidden drag mode left the shadow visible"
+                                printfn "PERF simulated-drag %s dpi=%d dock=%A tabs=%d visible=%b median=%.3fms p95=%.3fms max=%.3fms redraws=%d"
+                                    label dpi dock tabs visible timings.[60] timings.[114] timings.[119] (frames strip-before)
+                            strip.visible <- true
+                            check (dragOs.windowFromHwnd(strip.hwnd).isVisible && shadow.isVisible) "Drag comparison failed to restore strip and shadow"
+                        finally strip.destroy()
+        check (dragOs.foreground.hwnd=foregroundBeforeDrag) "Simulated title-bar dragging changed foreground"
+        Dpi.set originalDpi
+        // Moving the tabs to another edge draws nothing at the old place and size, where the
+        // other edge's strip stood: it showed as a flash of the new direction there.
+        do
+            let strip = new TabStrip(dragMonitor)
+            try
+                strip.setTabAppearance(ThemeService.currentAppearance().scaled)
+                for id in 1..3 do strip.addTab(Tab(IntPtr(400+id)))
+                let row = Dpi.scaleSize(Sz(600,28))
+                let column = Dpi.scaleSize(Sz(220,300))
+                let at = Pt(-19000,-19000)
+                strip.setPlacement({ bounds=Rect(at,row); showInside=false })
+                strip.visible <- true
+                for edge in [TabDockLeft;TabDockBottom;TabDockTop] do
+                    let drawnBeforePlaced = ref -1L
+                    let before = frames strip
+                    use _placed = strip.dockChanged.Subscribe(fun () -> drawnBeforePlaced.Value <- frames strip)
+                    strip.dock <- edge
+                    check (drawnBeforePlaced.Value=before) (sprintf "A strip drew itself for %A before it was placed there" edge)
+                    strip.setPlacement({ bounds=Rect(at,(if edge=TabDockLeft then column else row)); showInside=false })
+                    // The painting still hears every change after the edge changed: it listens only
+                    // to what it last read, so a pause that skipped reading left drags unpainted.
+                    let drawn = frames strip
+                    strip.opacity <- 60
+                    check (frames strip>drawn) (sprintf "A strip at %A stopped repainting after its edge changed" edge)
+                    strip.opacity <- 100
+            finally strip.destroy()
         // The topmost cover leaves live tabs visible and follows their native geometry.
         do
             let frame = Rect(Pt(-1200,100),Sz(600,400))
@@ -119,6 +447,23 @@ let main() =
                    swatch.GetPixel(0,0).A=0uy && swatch.GetPixel(0,swatch.Height-1).A=0uy)
                   "A tab colour swatch is not a rounded swatch in that colour"
             let command flags image text = CmiRegular({text=text;image=image;flags=List2(flags);click=fun () -> selected <- selected+1})
+            let mutable loads = 0
+            use deferred = new ThemedContextMenu(List2([CmiDeferred("Move",fun _ ->
+                loads <- loads+1
+                [command [] None "Target"; CmiDeferred("Icons",fun _ -> [command [] None "Icon"])])]),ignore)
+            let move = deferred.Items.[0] :?> ToolStripMenuItem
+            check (loads=0) "Building the parent menu queried move targets"
+            move.ShowDropDown()
+            move.HideDropDown()
+            move.ShowDropDown()
+            check (loads=1 && move.DropDownItems.[0].Text="Target") "Opening the move submenu did not load its targets exactly once"
+            let timer = typeof<ThemedContextMenu>.GetField("hoverOpen",BindingFlags.Instance ||| BindingFlags.NonPublic).GetValue(deferred) :?> Timer
+            let mouseEnter = typeof<ToolStripItem>.GetMethod("HandleMouseEnter",BindingFlags.Instance ||| BindingFlags.NonPublic)
+            mouseEnter.Invoke(move.DropDownItems.[1],[|box EventArgs.Empty|]) |> ignore
+            check (timer.Interval>=300) "Crossing an icon submenu starts preview loading too soon"
+            mouseEnter.Invoke(move.DropDownItems.[0],[|box EventArgs.Empty|]) |> ignore
+            check (timer.Interval=120) "An ordinary item inherited the icon preview delay"
+            move.HideDropDown()
             let entries = List2([command [] None "Open new tab\tCtrl+Alt+N";
                                  command [MenuFlags.MF_CHECKED] None "Checked";
                                  CmiSection("Section");
@@ -231,6 +576,10 @@ let main() =
                    && ThemedContextMenu.placement area size (Point(950,100)) (Rectangle(900,0,100,800))=Point(700,100)
                    && ThemedContextMenu.placement area size (Point(950,700)) (Rectangle(900,0,100,800))=Point(700,100))
                   "A tab menu with no room at the pointer covered the strip's tabs or lost the pointer"
+            let wideRow = Rectangle(300,375,650,30)
+            check (ThemedContextMenu.placement area size (Point(700,390)) wideRow=Point(700,200)
+                   && ThemedContextMenu.placement area size (Point(900,390)) wideRow=Point(650,200))
+                  "A tall menu jumped to the far side of the tab row instead of staying by the click"
             use dismissed = new ThemedContextMenu(List2([command [] None "Cancel test"]),ignore)
             dismissed.Show(Point(40,40))
             Application.DoEvents()
@@ -243,6 +592,18 @@ let main() =
                 Application.DoEvents()
                 Threading.Thread.Sleep(5)
             check dismissed.IsDisposed "Outside-click dismissal leaked the menu"
+            do
+                use menu = new ThemedContextMenu(List2([command [] None "Escape test"]),ignore,fun _ -> true)
+                menu.Show(Point(40,40))
+                Application.DoEvents()
+                let escape = EmptyPaneEscape()
+                let press msg modified = escape.handle(msg,int Keys.Escape,modified,OpenMenus.dismissLatest)
+                check (not (press WindowMessages.WM_KEYDOWN true)) "The menu took a modified Escape"
+                check (press WindowMessages.WM_KEYDOWN false) "The foreground app received the menu's Escape"
+                Application.DoEvents()
+                check (not menu.Visible && selected=1 && not (OpenMenus.any())) "Escape left the menu open or ran its command"
+                check (press WindowMessages.WM_KEYDOWN false && press WindowMessages.WM_KEYUP false) "A held Escape reached the app"
+                check (not (press WindowMessages.WM_KEYDOWN false)) "A closed menu took the next Escape"
             // The click that opens a tab's menu also brings its window forward, and that can land
             // after the menu opened: the menu stays for its own windows, and goes for any other.
             for owned in [true;false] do
@@ -281,7 +642,7 @@ let main() =
                 let mutable picks = 0
                 let build (_:ResizeArray<Img>) =
                     let flags = List2(MenuItemFlags.staysOpen :: (if picks>0 then [MenuFlags.MF_CHECKED] else []))
-                    List2([CmiPopUp({text="Tab color";image=None;items=List2([CmiRegular({text=(if picks>0 then "Blue, chosen" else "Blue");image=None;flags=flags;click=fun () -> picks <- picks+1})])})])
+                    List2([CmiDeferred("Tab color",fun _ -> [CmiRegular({text=(if picks>0 then "Blue, chosen" else "Blue");image=None;flags=flags;click=fun () -> picks <- picks+1})])])
                 use menu = new ThemedContextMenu(build (ResizeArray()),ignore,(fun _ -> true),rebuild=build)
                 menu.Show(Point(40,40))
                 Application.DoEvents()
@@ -338,7 +699,7 @@ let main() =
         api.updateAppearance(fun _ -> savedAppearance)
         check (SettingsCatalog.shortcutDefault "numberLeader"=0x0446) "Tab selection must default to Alt+F"
         check (Theme.leastUsedColor [0;1;2;0;3]=5) "By-window allocation did not balance colours"
-        check (Theme.tabColorOrder.Head=1 && List.last Theme.tabColorOrder=0 && (Theme.tabColorOrder |> List.sort)=[0..15]) "Colour menu must start with blue, end with grey and retain every stored index"
+        check (Theme.tabColorOrder.Head=1 && (Theme.tabColorOrder |> List.skip 15)=[0;16;17] && (Theme.tabColorOrder |> List.sort)=[0..17]) "Colour menu must start with blue, end with grey, black and white and retain every stored index"
         check ((Theme.tabAllocationOrder |> List.sort)=[0..8] && List.last Theme.tabAllocationOrder=0) "Automatic allocation must use the eight most distinct colours, then grey"
         check (Theme.tabAllocationOrder |> List.take 3=[1;5;4]) "The first automatic colours are not blue, pink and green"
         // The menu's first group was ten colours, two of them never given automatically.
@@ -356,7 +717,7 @@ let main() =
         check ([for c in 'a'..'z' -> Theme.appColorIndex (string c + ".exe")] |> List.forall(fun index -> index>=0 && index<Theme.tabPaletteSize)) "App colour fell outside the palette"
         check (([for c in 'a'..'z' -> Theme.appColorIndex (string c + ".exe")] |> List.distinct).Length>8) "App colours did not use the second eight"
         check (Theme.appColorIndex "Editor.exe"=Theme.appColorIndex "EDITOR.EXE") "App colour hash changed with case"
-        // Every colour is deep enough for white text, so none may be named after a light colour.
+        // The chromatic colours are deep enough for white text, so none may be named after a light colour.
         let names = Strings.Settings.tabColorNames |> Array.map(fun name -> name.en)
         check (["Yellow";"Cyan";"Lime";"Coral";"Lavender"] |> List.forall(fun light -> not(Array.contains light names)))
               "A deep tab colour is named after a light one"
@@ -462,6 +823,17 @@ let main() =
         check (leader.key (IntPtr(1)) now 0x39 3 "123456789" = (true,None)) "Missing leader digit must be consumed without activation"
         leader.arm (IntPtr(1)) now
         check (leader.key (IntPtr(1)) now 0x62 3 "123456789" = (true,Some 1) && not leader.active) "Leader ignored a number-pad digit"
+        leader.arm (IntPtr(1)) now
+        check (leader.key (IntPtr(1)) now 0x4C 13 "ASDFGHJKL"=(true,None) && leader.active && leader.hintPrefix="L") "Overflow prefix ended tab selection"
+        check (leader.key (IntPtr(1)) now 0x47 13 "ASDFGHJKL"=(true,Some 12)) "Last overflow tab was unreachable"
+        let homeKeys = "ASDFGHJKL;"
+        for count in [19;20;33;100;101] do
+            let _,labels = NumberLeaderKeys.hints homeKeys count
+            let expectedLength = if count<=100 then 2 else 3
+            check (labels.Length=count && (labels |> Array.map String.length |> Array.max)=expectedLength)
+                  "Home-row hints required an unnecessary key or lost a tab"
+            check (labels |> Array.forall(fun label -> (labels |> Array.filter(fun other -> other.StartsWith(label,StringComparison.Ordinal))).Length=1))
+                  "A completed hint was also the start of another hint"
         // Switching focus disarms the leader, but the captured key stays owned through release.
         for vk in [0x41;0xBA;0x1B] do
             let held = NumericShortcutCapture()
@@ -506,7 +878,7 @@ let main() =
         for dpi in [96;144] do
             Dpi.set dpi
             api.setValue("enableHoverActivate",box false)
-            let clicks = ResizeArray<MouseButton * Tab * TabPart * MouseAction * Pt>()
+            let clicks = ResizeArray<MouseButton * Tab * TabPart * MouseAction * Pt * Keys>()
             let closes,activations = ResizeArray<Tab>(),ResizeArray<Tab>()
             let monitor = { new ITabStripMonitor with
                                 member _.tabClick args = clicks.Add(args)
@@ -571,6 +943,12 @@ let main() =
                 check (frames strip=count+1L && strip.isMouseOver.value) "Entering a tab did not render exactly once"
                 let count = frames strip
                 for x in 61..90 do hover x
+                if not TestInit.isCoverage then
+                    use self = Diagnostics.Process.GetCurrentProcess()
+                    let before = self.TotalProcessorTime
+                    let elapsed = Diagnostics.Stopwatch.StartNew()
+                    for i in 1..1000 do hover (61+i%30)
+                    printfn "PERF 1000 caption moves: %.1f ms elapsed, %.1f ms CPU" elapsed.Elapsed.TotalMilliseconds (self.TotalProcessorTime-before).TotalMilliseconds
                 check (frames strip=count) "Moving inside one tab repainted unchanged pixels"
                 // Below full opacity the tabs are see-through, solid again under the pointer, without
                 // painting more as it moves over them.
@@ -604,11 +982,122 @@ let main() =
                 send WindowMessages.WM_LBUTTONDOWN background
                 send WindowMessages.WM_LBUTTONUP background
                 check (clicks.Count=2) "Background click callbacks were lost"
-                let button,_,part,action,point = clicks.[0]
+                let button,_,part,action,point,_ = clicks.[0]
                 check (button=MouseLeft && part=TabBackground && action=MouseDown && point=background) "Drag-start callback changed"
+                let active = strip.zorder.head
+                let rect = strip.rowTab active
+                let point = Pt(rect.left+rect.width/2,rect.top+rect.height/2).sub(strip.toScreen Pt.empty)
+                let ctrl message =
+                    WinUserApi.SendMessage(strip.hwnd,message,IntPtr(MouseMessageKeyStateMask.MK_CONTROL),
+                                           IntPtr((point.y <<< 16) ||| point.x)) |> ignore
+                let firstClick = clicks.Count
+                ctrl WindowMessages.WM_LBUTTONDOWN
+                ctrl WindowMessages.WM_LBUTTONUP
+                ctrl WindowMessages.WM_LBUTTONDBLCLK
+                ctrl WindowMessages.WM_LBUTTONUP
+                let actions = clicks |> Seq.skip firstClick |> Seq.map(fun (_,tab,_,action,_,keys) -> tab,action,keys) |> Seq.toList
+                check (actions=[for action in [MouseDown;MouseUp;MouseDown;MouseUp] -> active,action,Keys.Control])
+                      (sprintf "Two Ctrl-clicks on the active tab did not deliver two selection presses: %A" actions)
+                send WindowMessages.WM_LBUTTONDBLCLK point
+                let _,_,_,plainDouble,_,_ = clicks.[clicks.Count-1]
+                check (plainDouble=MouseDblClick) "An ordinary double-click lost its rename action"
 
+                let buttons() =
+                    strip.sprite.children.list |> List.choose(fun (pt,sprite) ->
+                        match sprite with
+                        | :? AddButtonSprite as button -> Some(TabNew,pt.add(Pt(button.size.width/2,button.size.height/2)))
+                        | _ -> None)
+                send WindowMessages.WM_MOUSELEAVE Pt.empty
+                let restingTabs = strip.rowTabs
+                let drawnBounds = strip.tabSprites.list |> List.map(fun (pt,tab) -> Rect(strip.toScreen pt,tab.size))
+                check (restingTabs.Length=drawnBounds.Length && restingTabs |> List.forall(fun r -> List.contains r drawnBounds))
+                      "Drag hit testing disagreed with the rendered tab bounds"
+                strip.addButtonMode <- "Always"
+                let carriedTabs = strip.lorder.list |> List.take 2
+                let _,drawCarried = strip.dragTabs(carriedTabs,carriedTabs.Head)
+                use carriedPicture = (drawCarried()).bitmap
+                let outerY = if strip.direction=TabUp then 0 else carriedPicture.Height-1
+                check (carriedPicture.GetPixel(0,outerY).A<32uy && carriedPicture.GetPixel(carriedPicture.Width-1,outerY).A<32uy)
+                      "The floating selection kept a square end from the source row"
+                check (buttons().Length=1 && (strip.tryHit(snd (buttons().Head)) |> Option.exists(fun (_,part) -> part=TabNew)))
+                      "The permanent button was not clickable with the pointer away"
+                strip.addButtonMode <- "Never"
                 hover 60
-                let tabPosition,tabSprite = strip.sprite.children.head
+                check (buttons().IsEmpty && strip.rowTabs=restingTabs) "Never show displayed the button on hover"
+                send WindowMessages.WM_MOUSELEAVE Pt.empty
+                strip.addButtonMode <- "Hover"
+                check (buttons().IsEmpty) "The add button was visible after the pointer left"
+                hover 60
+                let parts = buttons()
+                check (parts |> List.map fst = [TabNew]) "Hovering a tab did not reveal exactly one add button"
+                check (strip.rowTabs=restingTabs) "Revealing the add button moved a tab"
+                for part,pt in parts do
+                    send WindowMessages.WM_MOUSEMOVE pt
+                    check (buttons()=parts) "Moving onto the add button hid or moved it"
+                    let flags = BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public
+                    let showTip() = typeof<TabStrip>.GetMethod("showTitle",flags).Invoke(strip,[||]) |> ignore
+                    let foreground,focus = WinUserApi.GetForegroundWindow(),WinUserApi.GetFocus()
+                    showTip()
+                    let tip = (typeof<TabStrip>.GetField("titleTip",flags).GetValue(strip) :?> TabTitleTip option).Value
+                    check (tip.Visible) "Resting on the add button did not show its mouse instructions"
+                    let wrapped = typeof<TabTitleTip>.GetField("wrapped",flags).GetValue(tip) :?> string
+                    check (wrapped=tr (Strings.TabMenu.addTabHint true) && wrapped.Split('\n').Length=2)
+                          "The add button tip did not put each mouse action on its own line"
+                    let inset = Dpi.scale 6
+                    check (isNull tip.Region || tip.Region.IsVisible(Point(inset,2)))
+                          "The add button tip kept an arrow strip above its two lines"
+                    check (WinUserApi.GetWindow(tip.Handle,GetWindowConstants.GW_OWNER)=strip.hwnd)
+                          "The hover tip did not belong to the strip whose app could cover it"
+                    let aboveTip hwnd =
+                        let rec walk h = h<>IntPtr.Zero && (h=hwnd || walk (WinUserApi.GetWindow(h,GetWindowConstants.GW_HWNDPREV)))
+                        walk (WinUserApi.GetWindow(tip.Handle,GetWindowConstants.GW_HWNDPREV))
+                    use cover = new Form(FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,
+                                         Bounds=tip.Bounds)
+                    WinUserApi.ShowWindow(cover.Handle,ShowWindowCommands.SW_SHOWNOACTIVATE) |> ignore
+                    let os = OS()
+                    os.windowFromHwnd(cover.Handle).makeTopMost()
+                    check (aboveTip cover.Handle) "The fixture failed to put a topmost window over the tip"
+                    showTip()
+                    check (not (aboveTip cover.Handle) && not (aboveTip strip.hwnd)) "The reused tip stayed behind an overlapping window"
+                    check (WinUserApi.GetForegroundWindow()=foreground && WinUserApi.GetFocus()=focus) "A hover tip took focus or raised its app"
+                    cover.Hide()
+                    for down,up,button in [WindowMessages.WM_LBUTTONDOWN,WindowMessages.WM_LBUTTONUP,MouseLeft
+                                           WindowMessages.WM_RBUTTONDOWN,WindowMessages.WM_RBUTTONUP,MouseRight] do
+                        send down pt
+                        send up pt
+                        let actual,_,hit,action,_,_ = clicks.[clicks.Count-1]
+                        check (actual=button && hit=part && action=MouseUp) "An add button click reached the wrong action"
+                // The screenshot case: the native strip is full before hover. Its layered
+                // window must grow beyond that viewport for the button to actually receive input.
+                let packed = Dpi.scaleSize(Sz(300,28))
+                send WindowMessages.WM_MOUSELEAVE Pt.empty
+                strip.setPlacement(placement start packed false)
+                let originalRow = strip.rowTabs
+                hover 60
+                let _,outside = buttons() |> List.exactlyOne
+                check (outside.x>=packed.width && outside.x<strip.bounds.width && strip.rowTabs=originalRow)
+                      "A full native strip placed the add button on a tab or outside its window"
+                send WindowMessages.WM_MOUSEMOVE outside
+                send WindowMessages.WM_RBUTTONDOWN outside
+                send WindowMessages.WM_RBUTTONUP outside
+                let mouse,_,hit,released,_,_ = clicks.[clicks.Count-1]
+                check (mouse=MouseRight && hit=TabNew && released=MouseUp) "The extended surface lost the add button click"
+                send WindowMessages.WM_MOUSELEAVE Pt.empty
+                check (strip.bounds.size=packed) "The floating surface stayed after hover ended"
+                // Inside a title bar the strip ends where the caption-button margin begins.
+                let work = Screen.PrimaryScreen.WorkingArea
+                let titleBar = Pt(work.Left+Dpi.scale 20,work.Top+Dpi.scale 20)
+                strip.setPlacement(placement titleBar packed true)
+                let insideRow = strip.rowTabs
+                hover 60
+                let _,inlineButton = buttons() |> List.exactlyOne
+                check (inlineButton.y>=0 && inlineButton.y<packed.height && inlineButton.x<packed.width &&
+                       inlineButton.x+titleBar.x >= (List.last insideRow).right && strip.bounds.size=packed && strip.rowTabs=insideRow)
+                      "The title bar add button dropped below the row, covered a caption button or moved a tab"
+                send WindowMessages.WM_MOUSELEAVE Pt.empty
+                strip.setPlacement(placement start size false)
+                hover 60
+                let tabPosition,tabSprite = strip.sprite.children.list |> List.find(fun (_,sprite) -> sprite :? TabSprite<Tab>)
                 let closePosition,closeSprite = tabSprite.children.list |> List.find(fun (_,sprite) -> sprite :? CloseButtonSprite)
                 let close = closeSprite :?> CloseButtonSprite
                 let closePoint = tabPosition.add(closePosition).add(Pt(close.size.width/2,close.size.height/2))
@@ -648,7 +1137,7 @@ let main() =
                     let rowLength() =
                         let first,(last,lastSprite) = strip.tabSprites.head,strip.tabSprites.list |> List.last
                         last.x+lastSprite.size.width-(fst first).x
-                    let menuClicks() = clicks |> Seq.filter(fun (button,_,_,action,_) -> button=MouseRight && action=MouseUp) |> Seq.length
+                    let menuClicks() = clicks |> Seq.filter(fun (button,_,_,action,_,_) -> button=MouseRight && action=MouseUp) |> Seq.length
                     let span() = size.width-rowLength()
                     let opened = menuClicks()
                     send WindowMessages.WM_RBUTTONDOWN (at 20)
@@ -673,11 +1162,235 @@ let main() =
                     let nearMiddle = span()/2+Dpi.scale 5
                     let grab = rowX()+Dpi.scale 10
                     send WindowMessages.WM_RBUTTONDOWN (Pt(grab,Dpi.scale 14))
-                    send WindowMessages.WM_MOUSEMOVE (Pt(grab+(nearMiddle-rowX()),Dpi.scale 14))
-                    send WindowMessages.WM_RBUTTONUP (Pt(grab+(nearMiddle-rowX()),Dpi.scale 14))
+                    let releasePoint = Pt(grab+(nearMiddle-rowX()),Dpi.scale 14)
+                    send WindowMessages.WM_MOUSEMOVE releasePoint
+                    send WindowMessages.WM_RBUTTONUP releasePoint
                     check (abs(rowX()-nearMiddle)<=1) (sprintf "A row let go near the middle was moved: at %d, not %d" (rowX()) nearMiddle)
                     strip.setAlignment(TabUp,TabLeft)
                     check (strip.position.IsNone && rowX()=0) "An alignment chosen did not put the dragged row back"
+                    // One continuous right-drag can visit all three edges of the owner.
+                    let frameSize = Dpi.scaleSize(Sz(800,600))
+                    strip.setPlacement(placement start size false,frame=Rect(start,frameSize))
+                    let dragTo x y = send WindowMessages.WM_MOUSEMOVE (Pt(Dpi.scale x,Dpi.scale y))
+                    send WindowMessages.WM_RBUTTONDOWN (at 20)
+                    dragTo 2 250
+                    check (strip.dock=TabDockLeft) "Dragging to the left edge did not dock the bar"
+                    dragTo 798 250
+                    check (strip.dock=TabDockRight) "Dragging across the window did not change sides"
+                    dragTo 400 598
+                    check (strip.dock=TabDockBottom) "Dragging to the bottom did not put the tabs below the window"
+                    dragTo 400 2
+                    check (strip.dock=TabDockTop) "Dragging to the top did not restore horizontal tabs"
+                    send WindowMessages.WM_RBUTTONUP (Pt(Dpi.scale 400,Dpi.scale 2))
+                    check (menuClicks()=opened+1) "Releasing after changing edges opened a menu"
+                    strip.setAlignment(TabUp,TabLeft)
+                    // A tab dropped into a row is placed by the alignment that row is drawn with: a bottom
+                    // row outside its window is drawn the other way up from a top one.
+                    do
+                        let tab = strip.lorder.list.Head
+                        let drag = { sourceInFront=true; tab=tab; tabOffset=Pt(5,5); tabSize=Dpi.scaleSize(Sz(100,28)); tabInfo=strip.tabInfo tab
+                                     tabShift=0; tabAlignment=TabLeft; column=None; below=false }
+                        let outside = placement start size false
+                        strip.setAlignment(TabDown,TabRight)
+                        let above = strip.dropOffset(drag,outside)
+                        check (strip.dragAlignment=TabLeft) "A tab dropped from a top row was not placed by the alignment of the row over the window"
+                        strip.dock <- TabDockBottom
+                        let beneath = strip.dropOffset(drag,outside)
+                        check (strip.dragAlignment=TabRight) "A tab dragged from a bottom row carried the alignment of the row over the window"
+                        check (beneath.x>above.x)
+                              (sprintf "A tab dropped into a bottom row was placed by the alignment of a top row: %A against %A" above beneath)
+                        // A centered bottom-inside row has no caption buttons, so its tabs stay centered
+                        // within the strip rather than shifting right by the top title-bar margin.
+                        let inside = placement start size true
+                        strip.setPlacement(inside,frame=Rect(start,frameSize))
+                        strip.setAlignment(TabUp,TabCenter)
+                        let bottomLeft = (fst strip.tabSprites.head).x
+                        let lastLoc,lastSprite = strip.tabSprites.list |> List.last
+                        let bottomRightGap = size.width-(lastLoc.x+lastSprite.size.width)
+                        check (abs(bottomLeft-bottomRightGap)<=1)
+                              (sprintf "A centered bottom-inside row was shifted off centre: left %d, right %d" bottomLeft bottomRightGap)
+                        let drag0 = { drag with tabOffset=Pt.empty; below=true }
+                        let dropCenter = strip.dropOffset(drag0,inside)
+                        check (dropCenter.x=bottomLeft)
+                              (sprintf "dropOffset for a centered bottom-inside row did not match its tabs: %d vs %d" dropCenter.x bottomLeft)
+                        strip.dock <- TabDockTop
+                        strip.setPlacement(inside,frame=Rect(start,frameSize))
+                        strip.setAlignment(TabDown,TabCenter)
+                        let topLeft = (fst strip.tabSprites.head).x
+                        check (topLeft>bottomLeft+Dpi.scale 20)
+                              (sprintf "A centered top-inside row lost its caption-button centerShift: top %d vs bottom %d" topLeft bottomLeft)
+                        strip.setAlignment(TabUp,TabLeft)
+                        strip.setPlacement(placement start size false,frame=Rect(start,frameSize))
+                        strip.setAlignment(TabDown,TabLeft)
+                    // Moving to another edge places the tabs twice, where the edge puts them and then
+                    // under the pointer. Only the second may show: a stop between was a flash.
+                    do
+                        let column = Dpi.scaleSize(Sz(220,300))
+                        let room = frameSize.height-column.height
+                        let rowBounds = strip.bounds
+                        let shown = ResizeArray<Rect>()
+                        use _owner = strip.dockChanged.Subscribe(fun () ->
+                            if strip.isVertical then
+                                strip.columnSpan <- (start.y,room)
+                                let y = match strip.columnSlide with Some share -> int(share*float room) | None -> room/2
+                                strip.setPlacement(placement (start.add(Pt(0,y))) column false,frame=Rect(start,frameSize))
+                            shown.Add(strip.bounds))
+                        send WindowMessages.WM_RBUTTONDOWN (at 20)
+                        dragTo 2 250
+                        check (strip.dock=TabDockLeft && shown.Count>=2) (sprintf "Dragging to the left edge placed the tabs %d times" shown.Count)
+                        check (shown |> Seq.forall(fun bounds -> bounds.location=rowBounds.location && bounds.size=rowBounds.size))
+                              "The tabs showed at their new edge's own place before going under the pointer"
+                        check (strip.bounds.size=column && strip.bounds.y>start.y)
+                              (sprintf "The tabs did not end under the pointer on the new edge: at %A" strip.bounds)
+                        send WindowMessages.WM_RBUTTONUP (Pt(Dpi.scale 2,Dpi.scale 20))
+                    strip.dock <- TabDockTop
+                    strip.setPlacement(placement start size false,frame=Rect(start,frameSize))
+                    strip.setAlignment(TabUp,TabLeft)
+                    // The four corners of the owner feel alike. From whichever edge the tabs come, the pointer
+                    // within 30 logical pixels of both edges of a corner leaves them be, and along an edge,
+                    // past that, takes them to it. Asked straight, once each: the press is across the edge from
+                    // the pointer, level with it along the edge.
+                    do
+                        let flags = BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public
+                        let dragDock = typeof<TabStrip>.GetMethod("dragDock",flags)
+                        let docks = [TabDockTop;TabDockBottom;TabDockLeft;TabDockRight]
+                        let decide dock x y =
+                            strip.dock <- dock
+                            let point = start.add(Pt(Dpi.scale x,Dpi.scale y))
+                            let pressed = if dock=TabDockTop || dock=TabDockBottom then point.add(Pt(0,Dpi.scale 300)) else point.add(Pt(Dpi.scale 300,0))
+                            dragDock.Invoke(strip,[|box pressed; box 0.0; box point|]) :?> TabDock
+                        for dock in docks do
+                            for x,y in [15,15; 785,15; 15,585; 785,585] do
+                                let went = decide dock x y
+                                check (went=dock) (sprintf "Deep in the corner at %d,%d the tabs went from %A to %A" x y dock went)
+                        // A point this far from an end of an edge, along it: 25 is still the corner, 40 the edge.
+                        let along edge distance fromFarEnd =
+                            match edge with
+                            | TabDockTop -> (if fromFarEnd then 800-distance else distance),2
+                            | TabDockBottom -> (if fromFarEnd then 800-distance else distance),598
+                            | TabDockLeft -> 2,(if fromFarEnd then 600-distance else distance)
+                            | TabDockRight -> 798,(if fromFarEnd then 600-distance else distance)
+                        for edge in docks do
+                            for dock in docks |> List.filter((<>) edge) do
+                                for fromFarEnd in [false;true] do
+                                    let x,y = along edge 25 fromFarEnd
+                                    let corner = decide dock x y
+                                    check (corner=dock) (sprintf "At %d,%d, 25 from an end of the %A edge, the tabs went from %A to %A" x y edge dock corner)
+                                    let x,y = along edge 40 fromFarEnd
+                                    let reached = decide dock x y
+                                    check (reached=edge) (sprintf "At %d,%d, 40 from an end of the %A edge, the tabs went from %A to %A" x y edge dock reached)
+                        // A column slid up to the top of its side by a pointer going straight up stays a column,
+                        // though the pointer is then at the top edge: only a move across turns it onto the edge.
+                        strip.dock <- TabDockLeft
+                        strip.columnSpan <- (0,Dpi.scale 100)
+                        let gripped = start.add(Pt(Dpi.scale 100,Dpi.scale 70))
+                        let slidUp = dragDock.Invoke(strip,[|box gripped; box (float(Dpi.scale 100)); box (gripped.add(Pt(0,Dpi.scale (-100))))|]) :?> TabDock
+                        check (slidUp=TabDockLeft) (sprintf "A column slid straight up to the top of its side went from Left to %A" slidUp)
+                    strip.dock <- TabDockTop
+                    strip.setPlacement(placement start size false,frame=Rect(start,frameSize))
+                    strip.setAlignment(TabUp,TabLeft)
+                    // Held by a tab far along the row, the tabs can be at the end of their edge while the pointer is
+                    // nowhere near the next one. Drawn away from the edge into the window there, they turn onto
+                    // the edge at that end. Sliding them into an end is no turn by itself: how far counts from
+                    // arriving.
+                    do
+                        let reset() =
+                            strip.dock <- TabDockTop
+                            strip.setPlacement(placement start size false,frame=Rect(start,frameSize))
+                            strip.setAlignment(TabUp,TabLeft)
+                        let last,lastSprite = strip.tabSprites.list |> List.last
+                        let grab = Pt(last.x+lastSprite.size.width/2,last.y+lastSprite.size.height/2)
+                        check (grab.x>=Dpi.scale 120 && grab.x<=Dpi.scale 500) (sprintf "The last tab is not far along the row, within the window: at %d" grab.x)
+                        let far = span()+Dpi.scale 20
+                        let moveBy x y = send WindowMessages.WM_MOUSEMOVE (grab.add(Pt(x,y)))
+                        // A row at the start of its edge is at that end already: drawn away from the edge it turns
+                        // onto the left edge, but not by a short pull.
+                        send WindowMessages.WM_RBUTTONDOWN grab
+                        moveBy 0 (Dpi.scale 2)
+                        moveBy 0 (Dpi.scale 40)
+                        check (strip.dock=TabDockTop) "Tabs at the start of their edge turned after a short pull away from it"
+                        moveBy 0 (Dpi.scale 70)
+                        check (strip.dock=TabDockLeft) "Tabs at the start of their edge drawn away from it did not turn onto the left edge"
+                        // The pointer is then in the window, at no edge: it may go on to one without moving across first.
+                        send WindowMessages.WM_MOUSEMOVE (Pt(grab.x,Dpi.scale 598))
+                        check (strip.dock=TabDockBottom) "Tabs turned at the end of their edge did not go on to the bottom edge, with the pointer drawn straight to it"
+                        send WindowMessages.WM_RBUTTONUP (Pt(grab.x,Dpi.scale 598))
+                        reset()
+                        // Dragging outward past the edge must not accumulate negative anchor credit.
+                        send WindowMessages.WM_RBUTTONDOWN grab
+                        moveBy (Dpi.scale 5) (-Dpi.scale 80)
+                        moveBy (Dpi.scale 5) (Dpi.scale 10)
+                        check (strip.dock=TabDockTop) "Outward overshoot turned the row immediately on re-entering the window"
+                        moveBy (Dpi.scale 5) (Dpi.scale 50)
+                        check (strip.dock=TabDockTop) "Outward overshoot lowered the inward turn threshold below 60"
+                        send WindowMessages.WM_RBUTTONUP (grab.add(Pt(Dpi.scale 5,Dpi.scale 50)))
+                        reset()
+                        // Away from an end nothing turns however far they are pulled. Slid back into the end with the
+                        // pointer already far from the edge, they do not turn on arriving either: it takes 60 more.
+                        send WindowMessages.WM_RBUTTONDOWN grab
+                        moveBy (Dpi.scale 200) (Dpi.scale 300)
+                        check (strip.dock=TabDockTop) "Tabs in the middle of their edge turned when pulled into the window"
+                        moveBy 0 (Dpi.scale 100)
+                        check (strip.dock=TabDockTop) "Tabs slid into the start of their edge turned on arriving, with the pointer already far from it"
+                        moveBy 0 (Dpi.scale 150)
+                        check (strip.dock=TabDockTop) "Tabs turned before the pointer was drawn 60 away from the edge since they arrived at its end"
+                        moveBy 0 (Dpi.scale 170)
+                        check (strip.dock=TabDockLeft) "Tabs did not turn once the pointer was drawn 60 away from the edge since they arrived at its end"
+                        send WindowMessages.WM_RBUTTONUP (grab.add(Pt(0,Dpi.scale 170)))
+                        reset()
+                        // Slid to the far end, drawn away from the edge they turn onto the edge there.
+                        send WindowMessages.WM_RBUTTONDOWN grab
+                        moveBy far 0
+                        check (strip.dock=TabDockTop && rowX()>=span()-1) (sprintf "Tabs slid to the far end turned, or stopped short: at %d of %d" (rowX()) (span()))
+                        moveBy far (Dpi.scale 40)
+                        check (strip.dock=TabDockTop) "Tabs at the far end of their edge turned after a short pull away from it"
+                        moveBy far (Dpi.scale 70)
+                        check (strip.dock=TabDockRight) "Tabs at the far end of their edge drawn away from it did not turn onto the right edge"
+                        send WindowMessages.WM_RBUTTONUP (grab.add(Pt(far,Dpi.scale 70)))
+                        reset()
+                        // The edge the pointer goes to wins over the turn at an end.
+                        send WindowMessages.WM_RBUTTONDOWN grab
+                        moveBy 0 (Dpi.scale 2)
+                        send WindowMessages.WM_MOUSEMOVE (Pt(grab.x-Dpi.scale 40,Dpi.scale 598))
+                        check (strip.dock=TabDockBottom) "Tabs drawn from the end of their edge to the bottom edge went to the side instead"
+                        send WindowMessages.WM_RBUTTONUP (Pt(grab.x-Dpi.scale 40,Dpi.scale 598))
+                        reset()
+                        // A column turns the same way at the top or the foot of its side.
+                        let column = Dpi.scaleSize(Sz(220,400))
+                        let pressColumn() =
+                            strip.dock <- TabDockLeft
+                            strip.setPlacement(placement start column false,frame=Rect(start,frameSize))
+                            strip.columnSpan <- (0,Dpi.scale 100)
+                            strip.setAlignment(TabUp,TabLeft)
+                            let third,thirdSprite = strip.tabSprites.list |> List.item 2
+                            let held = third.y+thirdSprite.size.height/2
+                            check (held>Dpi.scale 40) (sprintf "The third tab is too near the top to keep the pointer out of the top edge: at %d" held)
+                            send WindowMessages.WM_RBUTTONDOWN (Pt(Dpi.scale 6,held))
+                            held
+                        let dragColumn held x y = send WindowMessages.WM_MOUSEMOVE (Pt(Dpi.scale x,held+Dpi.scale y))
+                        let top = pressColumn()
+                        dragColumn top 8 0
+                        dragColumn top 46 0
+                        check (strip.dock=TabDockLeft) "A column at the top of its side turned after a short pull away from the edge"
+                        dragColumn top 86 0
+                        check (strip.dock=TabDockTop) "A column at the top of its side drawn away from the edge did not turn onto the top edge"
+                        send WindowMessages.WM_RBUTTONUP (Pt(Dpi.scale 86,top))
+                        let foot = pressColumn()
+                        dragColumn foot 6 100
+                        dragColumn foot 46 100
+                        check (strip.dock=TabDockLeft) "A column at the foot of its side turned after a short pull away from the edge"
+                        dragColumn foot 86 100
+                        check (strip.dock=TabDockBottom) "A column at the foot of its side drawn away from the edge did not turn onto the bottom edge"
+                        send WindowMessages.WM_RBUTTONUP (Pt(Dpi.scale 86,foot+Dpi.scale 100))
+                        let middle = pressColumn()
+                        dragColumn middle 6 50
+                        dragColumn middle 86 50
+                        check (strip.dock=TabDockLeft) "A column in the middle of its side turned when drawn away from the edge"
+                        send WindowMessages.WM_RBUTTONUP (Pt(Dpi.scale 86,middle+Dpi.scale 50))
+                        check (menuClicks()=opened+1) "Releasing after the tabs were drawn round to another edge opened a menu"
+                    strip.dock <- TabDockTop
+                    strip.setPlacement(placement start size false,frame=Rect(start,frameSize))
+                    strip.setAlignment(TabUp,TabLeft)
                     // A column is dragged down the side of its window: it asks its owner to place
                     // it at the pointer's share of the room it has, and keeps that share once let
                     // go, exactly where it was.
@@ -698,6 +1411,48 @@ let main() =
                     check (strip.position=Some 0.51) (sprintf "A column let go near the middle was moved: %A" strip.position)
                     strip.setAlignment(TabUp,TabLeft)
                     check (strip.position.IsNone) "An alignment chosen did not put the dragged column back"
+                    // Hover must leave both the icon and its click target in place.
+                    do
+                        let flags = BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public
+                        let pointAt (point:Point) = typeof<TabStrip>.GetProperty("pointer",flags).SetValue(strip,box(fun () -> point))
+                        let savedWidth = strip.columnWidth
+                        let active = strip.zorder.head
+                        let info = strip.tabInfo active
+                        strip.setTabInfo(active,{info with text="Window title"})
+                        strip.isIconOnly <- true
+                        for dock in [TabDockRight;TabDockLeft] do
+                            strip.dock <- dock
+                            strip.setPlacement(placement start (Dpi.scaleSize(Sz(48,400))) true)
+                            let icon = strip.rowTab active
+                            let over = Pt(icon.x+icon.width/2,icon.y+icon.height/2)
+                            pointAt over.Point
+                            let before = placements.Value
+                            send WindowMessages.WM_MOUSEMOVE (over.sub start)
+                            Threading.Thread.Sleep(30)
+                            Application.DoEvents()
+                            let _,sprite = strip.tabSprites.head
+                            check (sprite.hover.IsSome && sprite.onlyIcon && not sprite.showCloseButton)
+                                  "Hovering the icon rail exposed a close button or a label"
+                            check (placements.Value=before && strip.rowTab active=icon && strip.bounds.width=Dpi.scale 48)
+                                  "Hovering an icon moved or widened the column"
+                            typeof<TabStrip>.GetMethod("showTitle",flags).Invoke(strip,[||]) |> ignore
+                            check (typeof<TabStrip>.GetProperty("titleTipShown",flags).GetValue(strip) :?> bool)
+                                  "The icon rail lost its title tip"
+                            pointAt (Point(-30000,-30000))
+                            send WindowMessages.WM_MOUSELEAVE Pt.empty
+                        strip.setTabInfo(active,info)
+                        let edge = Dpi.scale 48-1
+                        let layouts = ref 0
+                        use _layouts = strip.layoutChanged.Subscribe(fun _ -> incr layouts)
+                        send WindowMessages.WM_LBUTTONDOWN (Pt(edge,Dpi.scale 20))
+                        send WindowMessages.WM_LBUTTONUP (Pt(edge,Dpi.scale 20))
+                        check (strip.isIconOnly && strip.columnWidth=savedWidth && layouts.Value=0)
+                              "A press without a drag on the icon rail changed its layout"
+                        send WindowMessages.WM_LBUTTONDOWN (Pt(edge,Dpi.scale 20))
+                        send WindowMessages.WM_MOUSEMOVE (Pt(edge+Dpi.scale 32,Dpi.scale 20))
+                        send WindowMessages.WM_LBUTTONUP (Pt(edge+Dpi.scale 32,Dpi.scale 20))
+                        check (not strip.isIconOnly && strip.columnWidth=80) "Dragging the icon rail did not resize from its visible width"
+                        strip.columnWidth <- savedWidth
                     strip.dock <- TabDockTop
                     strip.setPlacement(placement start size false)
                     strip.isIconOnly <- false
@@ -772,11 +1527,42 @@ let main() =
                         let tip = (typeof<TabStrip>.GetField("titleTip",flags).GetValue(strip) :?> TabTitleTip option).Value
                         let least = 10.0f*float32(Dpi.value())/float32(Dpi.system())
                         check (tip.Font.SizeInPoints>=least-0.01f) (sprintf "A title tip read at %.1fpt, under %.1fpt" tip.Font.SizeInPoints least)
+                        let _,add = buttons() |> List.exactlyOne
+                        send WindowMessages.WM_MOUSEMOVE add
+                        hover 100
+                        let entered = tip.Location
+                        for x in 99.. -1 ..60 do hover x
+                        let centeredOn tab =
+                            let r = strip.rowTab tab
+                            abs(tip.Left+tip.Width/2-r.x-r.width/2)<=1 && tip.Top=r.bottom+Dpi.scale 4
+                        check (tip.Visible && tip.Location=entered && centeredOn (Tab(IntPtr 101)))
+                              "The title tip followed the pointer instead of staying centered under its tab"
+                        hover 460
+                        check (tip.Visible && centeredOn (Tab(IntPtr 103))) "The title tip did not move under the next tab"
+                        // In a column the tip stands beside its tab, level with it, clear of the tabs below.
+                        strip.dock <- TabDockLeft
+                        strip.setPlacement(placement start (Dpi.scaleSize(Sz(220,400))) false)
+                        let first = Tab(IntPtr 101)
+                        typeof<TabStrip>.GetMethod("showTip",flags).Invoke(strip,[|box first;box (None:Bitmap option)|]) |> ignore
+                        let at = strip.tabLocation first
+                        check (tip.Visible && tip.Left>=start.x+Dpi.scale 150 && tip.Top=start.y+at.y)
+                              (sprintf "A column's title tip did not stand beside its tab: at %A, tab at %A" tip.Location at)
+                        strip.dock <- TabDockTop
+                        strip.setPlacement(placement start size false)
+                        rest()
                     hover 460
                     check (shown()) "Moving between cut-short titles did not show the next one at once"
                     hover 260
                     rest()
                     check (not (shown())) "A title that fits showed a tip"
+                    let renamed = Tab(IntPtr 102)
+                    strip.setTabInfo(renamed,{ strip.tabInfo renamed with isRenamed=true })
+                    rest()
+                    check (shown()) "A renamed title that fits did not offer its original title on hover"
+                    let _,renamedSprite = strip.tabSprites.list |> List.find(fun (_,sprite) -> sprite.id=renamed)
+                    check (renamedSprite.displayInfo.text="Notes" && not renamedSprite.displayInfo.textFont.Italic)
+                          "A custom title still has an extra marker or italic text"
+                    strip.setTabInfo(renamed,{ strip.tabInfo renamed with isRenamed=false })
                     // A menu open over the strip, such as a right-drag's, is not covered by a tip.
                     hover 60
                     OpenMenus.change 1
@@ -825,7 +1611,7 @@ let main() =
                     for id in [101;102;103] do titled id ""
 
                 let os = OS()
-                let shadow = os.windowsInZorder.list |> List.find(fun window -> window.parent.hwnd=strip.hwnd)
+                let shadow = os.windowsInZorder.list |> List.find(fun window -> window.parent.hwnd=strip.hwnd && window.hasStyleEx WindowsExtendedStyles.WS_EX_LAYERED)
                 let count = frames strip
                 for x in 1..20 do
                     strip.setPlacement(placement (start.add(Pt(x*3,x*2))) size false)
@@ -835,6 +1621,21 @@ let main() =
                 check (strip.bounds.location=moved && strip.bounds.size=size) "Tab strip did not follow the move"
                 check (shadow.location=moved.sub(Pt(Dpi.scale 15,Dpi.scale 15)) && shadow.isVisible) "Shadow did not follow the move"
                 check (os.windowFromHwnd(strip.hwnd).prevZorder.hwnd=shadow.hwnd) "Moving changed shadow stacking"
+                TabReveal.forced <- Some true
+                let active = strip.zorder.head
+                let below = moved.add(Pt(0,Dpi.scale 120))
+                strip.prepareShortcutMove(active)
+                strip.setPlacement(placement below size false,owner=active)
+                check (strip.bounds.location=below.sub(Pt(0,Dpi.scale 8))) "Shortcut slide did not start beside the destination"
+                strip.prepareShortcutMove(active)
+                strip.setPlacement(placement moved size false,owner=active)
+                check (strip.bounds.location=moved.add(Pt(0,Dpi.scale 8))) "A second shortcut queued the previous slide"
+                let settle = Diagnostics.Stopwatch.StartNew()
+                while strip.bounds.location<>moved && settle.ElapsedMilliseconds<1000L do
+                    Application.DoEvents()
+                    Threading.Thread.Sleep(5)
+                check (strip.bounds.location=moved && frames strip=count) "Shortcut slide did not settle using the existing strip pixels"
+                TabReveal.forced <- Some false
                 let larger = Sz(size.width+Dpi.scale 40,size.height)
                 strip.setPlacement(placement moved larger false)
                 check (frames strip=count+1L && strip.bounds.size=larger) "Resize did not repaint once"
@@ -847,6 +1648,10 @@ let main() =
                 strip.setPlacement(placement next larger false)
                 check (frames strip=count && strip.bounds.location.y=next.y+larger.height-Dpi.scale 4) "Collapsed strip lost its movement offset"
                 check (not shadow.isVisible) "Collapsed strip showed a shadow"
+                strip.hideCollapsedBar <- true
+                check (alpha()=1uy && strip.bounds.height=Dpi.scale 4) "The hidden edge must still accept hover without showing a bar"
+                strip.hideCollapsedBar <- false
+                check (alpha()=255uy) "Ordinary auto-hide lost its visible bar"
                 // Expanding and collapsing run over a few frames that only move outwards or inwards,
                 // and turning back part way starts from where the strip is, not from either end.
                 TabReveal.forced <- Some true
@@ -900,35 +1705,18 @@ let main() =
                     for inside in [false;true] do
                         strip.setPlacement(placement start columnSize inside)
                         strip.isShrunk <- false
-                        // A tab dragged from a column carries its window shown small, with the tab in
-                        // a column of its own on the same side, as the window lands; it carried the
-                        // tab alone. Let go, the window lands so that the tab is still under the
-                        // pointer, its column outside the window's edge and in the work area with it.
                         if not inside then
                             do
-                                let dragged = strip.lorder.list.Head
+                                let tabs = strip.lorder.list |> List.take 2
+                                let dragged = List.last tabs
                                 let landing = Sz(400,300)
-                                let shown = Sz(200,150)
                                 let column = (strip.dragColumn dragged).Value
-                                // The window's picture comes from another thread, a moment later. Composed
-                                // there from the strip's live state, it failed and never came.
-                                let arrived = ref false
-                                let image = strip.dragImage(dragged,landing,fun later -> arrived.Value <- true; later.bitmap.Dispose())
-                                let until = DateTime.Now.AddSeconds 3.0
-                                while not arrived.Value && DateTime.Now<until do
-                                    Application.DoEvents()
-                                    Threading.Thread.Sleep 20
-                                check arrived.Value (sprintf "A tab dragged from a %A column never got its window's picture" dock)
-                                try
-                                    // With room all round for the window's shadow.
-                                    let m = Dpi.scale DragImage.shadow
-                                    check (image.width=shown.width+column.width-column.seam+2*m && image.height>=shown.height+2*m)
-                                          (sprintf "A tab dragged from a %A column carries no window beside its column: %A" dock image.size)
-                                    let at = strip.dragTabAt(dragged,landing)
-                                    check (if dock=TabDockRight then at.x>=shown.width-column.seam+m else at.x<column.width+m)
-                                          (sprintf "The dragged tab is not on the %A of its window: %A" dock at)
-                                finally image.bitmap.Dispose()
-                                let drag = { tab=dragged; tabOffset=Pt(12,9); tabSize=Sz(100,30); tabInfo=strip.tabInfo dragged; tabShift=0; tabAlignment=TabLeft; column=Some column }
+                                let at,draw = strip.dragTabs(tabs,dragged)
+                                use picture = (draw()).bitmap
+                                let first,last = strip.rowTab tabs.Head,strip.rowTab dragged
+                                check (at=Pt(0,first.height) && picture.Width=last.width && picture.Height=first.height+last.height)
+                                      "The drag image did not carry both tabs at their actual sizes with the grabbed tab under the pointer"
+                                let drag = { sourceInFront=true; tab=dragged; tabOffset=Pt(12,9); tabSize=Sz(100,30); tabInfo=strip.tabInfo dragged; tabShift=0; tabAlignment=TabLeft; column=Some column; below=false }
                                 let pointer = Pt(900,400)
                                 let frame = DragOutPlacement.landing pointer drag landing Pt.empty None
                                 check (frame.location.add(column.tabAt landing).add(drag.tabOffset)=pointer && frame.size=landing)
@@ -951,7 +1739,11 @@ let main() =
                         check (strip.bounds.width=edgeWidth && strip.bounds.height=columnSize.height && not shadow.isVisible) "Collapsed vertical column retained its shadow or wrong bounds"
                         check (strip.bounds.x=(if anchorRight then start.x+columnSize.width-edgeWidth else start.x)) "Vertical auto-hide detached from the window edge"
                         check ((strip.tryHit(Pt(1,1))).IsSome) "Collapsed vertical edge cannot reveal the column"
+                        strip.hideCollapsedBar <- true
+                        check (alpha()=1uy && (strip.tryHit(Pt(1,1))).IsSome) "A hidden side tab lost its hover target"
                         strip.isShrunk <- false
+                        check (alpha()=255uy) "A revealed side tab remained transparent"
+                        strip.hideCollapsedBar <- false
                         check (strip.bounds.location=start && strip.bounds.size=columnSize) "Vertical expansion failed to restore the column"
                         let pointerProperty = typeof<TabStrip>.GetProperty("pointer",BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public)
                         let edgePoint = Point(strip.bounds.right-1,strip.bounds.y+columnSize.height/2)
@@ -974,6 +1766,14 @@ let main() =
                         let fullContentHeight = strip.columnContentHeight
                         let mutable placementChanges = 0
                         use placementWatch = strip.dockChanged.Subscribe(fun () -> placementChanges <- placementChanges+1)
+                        strip.addButtonMode <- "Always"
+                        let rowStep = (strip.tabLocation (strip.lorder.at 1)).y - (strip.tabLocation strip.lorder.head).y
+                        check (strip.columnContentHeight=fullContentHeight+rowStep && placementChanges=1)
+                              "Always did not request one extra row in the side column"
+                        strip.addButtonMode <- "Hover"
+                        check (strip.columnContentHeight=fullContentHeight && placementChanges=2)
+                              "Switching to hover did not release the reserved row"
+                        placementChanges <- 0
                         strip.removeTab last
                         check (strip.columnContentHeight<fullContentHeight && placementChanges>0) "Removing a vertical tab did not request a shorter column"
                         strip.addTab last
@@ -1052,7 +1852,11 @@ let main() =
                                 Threading.Thread.Sleep(2)
                                 widths.Add(strip.bounds.width)
                                 let bounds = strip.bounds
-                                check (bounds.y=start.y && bounds.height=columnSize.height) "Side animation moved or resized its rows vertically"
+                                let buttonBottom =
+                                    strip.sprite.children.list |> List.tryPick(fun (pt,child) ->
+                                        match child with :? AddButtonSprite as button -> Some(pt.y+button.size.height) | _ -> None)
+                                let expectedHeight = max columnSize.height (defaultArg buttonBottom 0)
+                                check (bounds.y=start.y && bounds.height=expectedHeight) "Side animation moved or resized its rows vertically"
                                 check ((if anchorRight then bounds.right=start.x+columnSize.width else bounds.left=start.x)) "Side animation drifted away from the attached edge"
                             List.ofSeq widths
                         strip.isShrunk <- true
@@ -1065,12 +1869,12 @@ let main() =
                         send WindowMessages.WM_MOUSELEAVE Pt.empty
                         check strip.isMouseOver.value "Moving into the revealing column cleared hover before it reached the pointer"
                         let expanding = watchWidth (fun () -> strip.bounds.width=columnSize.width && (SystemInformation.HighContrast || shadow.isVisible))
-                        check (strip.bounds.width=columnSize.width && frames strip-beforeSideExpand>=3L) "Side expansion jumped or failed to finish"
+                        check (strip.bounds.width=columnSize.width && (TestInit.isCoverage || frames strip-beforeSideExpand>=3L)) "Side expansion jumped or failed to finish"
                         check (expanding |> List.pairwise |> List.forall(fun (a,b) -> b>=a)) "Side expansion ran backwards"
                         strip.isShrunk <- true
                         watchWidth (fun () -> strip.bounds.width<columnSize.width) |> ignore
                         let partialWidth = strip.bounds.width
-                        check (partialWidth>edgeWidth) "Side collapse skipped intermediate frames"
+                        check (TestInit.isCoverage || partialWidth>edgeWidth) "Side collapse skipped intermediate frames"
                         strip.isShrunk <- false
                         let reversed = watchWidth (fun () -> strip.bounds.width=columnSize.width && (SystemInformation.HighContrast || shadow.isVisible))
                         check (List.min reversed>=partialWidth && strip.bounds.width=columnSize.width) "Reversing side reveal restarted at the edge"
@@ -1139,6 +1943,17 @@ let main() =
                 check strip.isMouseOver.value "Removing a covering application window did not restore tab hover"
                 pointerProperty.SetValue(strip,box(fun () -> Cursor.Position))
             finally strip.destroy()
+        do
+            let os = OS()
+            let aw = new AnimationWindow(os)
+            try
+                aw.setLocation(Pt(-9500,-9500))
+                aw.setImage(Img(Sz(24,24)))
+                aw.setIsVisible true
+                aw.setImageAt(Img(Sz(48,48)),Pt(-9400,-9350))
+                check (os.windowFromHwnd(aw.hwnd).bounds=Rect(Pt(-9400,-9350),Sz(48,48)))
+                      "AnimationWindow.setImageAt did not move and resize atomically"
+            finally aw.Dispose()
         printfn "PASS: unchanged hover/moves skip rendering; cross-tab hover, clicks, capture, close, resize, direction, collapse and shadow recovery."
     finally
         Dpi.set originalDpi

@@ -1,0 +1,70 @@
+# Background timers
+
+Source review on 2026-12-13. Intervals are requested delays. A busy UI thread can
+delay a tick. A tick can also skip work, especially a network request.
+
+## What can keep running on an idle desktop
+
+| Work and owner | Interval | Why it runs and what stops it |
+| --- | --- | --- |
+| [Update check](../WtProgram/ManagerViewService/UpdateDialog.fs) · one per tray plugin | First at 30 s, then every 15 min | Checks whether a release lookup is due. Automatic updates default to on. A successful lookup or cached result is good for a day, a failure delays retry by an hour. Turning updates off suppresses automatic requests but the timer still wakes until the tray plugin is disposed. |
+| [Native notification badges](../WtProgram/GroupPlugins/SuperBarPlugin.fs) · one per eligible combined button | First at 520 ms, then every 5 s | Settle temporary taskbar styles once. Request release of the proxy overlay slot so silent app badge changes reach Explorer. Stops when the last registered source leaves, membership changes or the button is disposed. |
+| [Standalone pinned outlines](../WtProgram/WindowGroup.fs) · one shared fallback | 2 s | Recover missed window events and refresh the theme. Only windows pinned without a tab strip are tracked, even while hidden or minimized. Removing the last one releases the timer and event hooks. |
+| [Screen edges and hot corners](../WtProgram/DesktopPlugins/MouseTriggerInput.fs) · one shared `cornerTimer` | 2 s when idle | Recover missed pointer events and monitor changes. Active only with an edge or corner binding. Stops when both maps are empty (the default) or the handler is disposed. |
+| [Resource history](../WtProgram/Shared/RuntimeDiagnostics.fs) · one per app | Immediately, then every 5 s | Sample resources in memory for charts even with Settings closed. Recording is off by default. Turning it off disposes the timer and clears the history. |
+| [Deferred notices](../WtProgram/Notice.fs) · per notice window | 2 s | A full-screen window can cover the primary monitor while another monitor has focus. Once a notice encounters this, check until the monitor clears or the notice window is disposed. |
+| [Command pipe recovery](../WtProgram/CommandLine.fs) · one listener thread | 500 ms after each listener error | Retry creating or waiting on the pipe until it works or the listener stops. A healthy listener blocks on the connection event and has no periodic wake-up. |
+
+[Native badge refresh](performance.md#grouped-notification-badges) starts after placement
+when the combined button owns at least two members and at least one registers
+without overriding an application AppID. Explorer-only groups have no badge timer.
+
+## Checks that end with an operation
+
+| Trigger | Interval and stopping condition |
+| --- | --- |
+| [Group template capture](../WtProgram/GroupTemplateLauncher.fs) | Check Explorer queries every 100 ms during a save. Stop when all finish, after 3 s or on disposal. Keep completed results and report unavailable locations. |
+| [Explorer title change](../WtProgram/Shared/WindowIconCache.fs) | Read the icon immediately and once more after 250 ms because Explorer can update it after the title. A new navigation restarts the delay for that window. Removing the entry or closing the group cancels it. |
+| [Standalone outline changes](../WtProgram/WindowGroup.fs) | Coalesce WinEvents for 16 ms. Refresh affected windows on movement, visibility, minimization or destruction. A desktop stacking change refreshes all tracked windows. |
+| [Screen gesture input](../WtProgram/DesktopPlugins/InputManagerPlugin.fs) | Mouse movement, button changes and full-screen pause transitions request a check within one 50 ms tick. Keep that rate for corner dwell and flash feedback, then return to the 2 s fallback. |
+| [Overlay release](../WtProgram/GroupPlugins/SuperBarPlugin.fs) | Batch refresh requests and new shell flashes for 160 ms so the app can publish its overlay first. Stops on delivery or when native badge refresh ends. |
+| [Full-screen state change](../WtProgram/Program.fs) | Check immediately on the first event, then every 250 ms for eight ticks. New events renew the budget. |
+| [Window discovery and grouping](../WtProgram/Program.fs) | Queue a refresh after 100 ms while waiting for desktop placement (up to 1 s) or browser drag release. Recheck settling titles every 1 s with a 10 s deadline per window. Automatic merging schedules another 1 s pass after finding a pair. |
+| [Remembered window closes](../WtProgram/RememberedGroups.fs) | [Recheck pending closes](../WtProgram/Program.fs) every 1 s until the 5 s grace expires for each window or shutdown cancels the queue. |
+| [Native window changes](../WtProgram/WindowGroup.fs) | Check pending minimize or restore events every 16 ms for up to 1 s and hidden closes every 16 ms within a 250 ms grace period. Check split placement every 100 ms until settled or the [2 s deadline](../WtProgram/Shared/SplitView.fs). |
+| [Restored window order](../WtProgram/WindowGroup.fs) | After a group finishes minimizing or restoring, check once after 250 ms for a window that Windows raised late. Skip the correction if the group has closed, split, changed its selected tab or started another placement that is still settling. |
+| [Group border order](../WtProgram/WindowGroup.fs) | While a group border is visible, window order changes trigger a check for apps that cover it after activation. The strip and split guards combine events within 30 ms. Unowned strips also check immediately. Hiding the border ends its watch. Closing the group disposes the guards. |
+| [Combined taskbar buttons](../WtProgram/GroupPlugins/SuperBarPlugin.fs) | Retry failed placement after 1 s and 2 s. Repeat preview ordering once after 500 ms for new registrations, a recreated button or a burst of group z-order changes. Retry failed syncs twice at 500 ms intervals, stopping on success, popup release or disposal. When previews are released for a thumbnail popup, check every 400 ms until the popup closes to restore ownership. During exit, check restoration every 50 ms until confirmed or 3 s elapse. |
+| [Window launches](../WtProgram/Workspace/WindowLaunchTracker.fs) | One 200 ms timer while launches are active. New Explorer windows wait for folder identification before automatic grouping. The same tick releases unmatched windows when their path is known or the launch ends. Templates and new tabs allow 20 s for a match and again for attachment, command-line groups allow 60 s. After other edits save, each group editor placeholder independently waits for one new window, settling for 1.5 s with a 20 s total limit. Workspace launches collect matching windows until stable for 1.5 s or 20 s total. |
+| [Shortcut launch](../WtProgram/Shared/CustomCommands.fs) | Every 100 ms until foreground handling finishes, the child exits, another launch supersedes it or 5 s elapse. |
+| [Settings write failure](../WtProgram/SettingsFileStore.fs) | Retry transient errors after 200 ms, up to three attempts including the first write. Disposal uses a separate bounded synchronous retry. |
+| [Startup tracing](performance.md#startup-stalls) | Opt-in only. [Readiness](../WtProgram/Program.fs) ticks every 20 ms until ready or the 14 s startup deadline. The [trace writer](../WtProgram/Shared/RuntimeDiagnostics.fs) flushes every 1 s and disposes itself after 16 s. |
+
+## Visible UI and input
+
+- [Diagnostics](../WtProgram/ManagerViewService/Views/DiagnosticsView.fs) reads live
+  resources once per second while the overview is visible. The chart has its own
+  1 s check for new history while visible. Hiding each control stops its timer.
+- [Settings help](../WtProgram/ManagerViewService/SettingsControls.fs) checks pointer
+  and focus every 200 ms while the popup is shown. [Number shortcuts](../WtProgram/DesktopPlugins/InputManagerPlugin.fs)
+  validate the foreground every 50 ms while the leader is armed (up to 10 s).
+- [Tab strips](../WtProgram/TabStrip.fs) recheck a suspect pointer leave every
+  30 ms until capture ends and, for vertical strips, the pointer moves outside.
+- [Title bar drags](../WtProgram/TitleBarDrag.fs) check the target every 30 ms
+  from move start until cancellation or release. A whole-group drop keeps the
+  preview until the animation ends and the destination paints, up to 500 ms
+  after release. A new drag cancels the previous preview.
+  [Drag and drop](../WtProgram/DragDropController.fs) checks
+  target dwell every 25 ms and lost capture every 500 ms during the drag.
+
+## Keeping this list current
+
+Prefer events. When a check must repeat, record its owner, reason, interval,
+trigger and stop condition here. Include callbacks that reschedule themselves
+and retry loops that sleep. Remove entries when the work goes away.
+
+To review the app and interop code, start with
+`rg -n 'Timer\b|SetTimer|Sleep|Delay\(|CoalescedAction|RegisterWait' WtProgram Win32 -g '*.fs' -g '*.cs'`.
+Follow the start, rearm and disposal paths. A [coalesced action](../WtProgram/Shared/Lifetime.fs)
+stops before its callback and only repeats if requested again. Ordinary one-shot
+delays, animation frames, test harnesses and event subscriptions are outside this list.

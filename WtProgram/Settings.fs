@@ -6,7 +6,54 @@ open System.IO
 open System.Windows.Forms
 open Microsoft.FSharp.Reflection
 open Bemo.Json
- 
+
+module BorderSettings =
+    let tryFlag (obj:JObject) (key:string) =
+        match obj.[key] with
+        | :? JValue as v when v.Type=JTokenType.Boolean -> Some(unbox<bool> v.Value)
+        | _ -> None
+
+    let read (token:JToken) =
+        let defaults = GroupBorderStyle.Default
+        match token with
+        | :? JObject as b ->
+            let readNumber (key:string) fallback =
+                match b.[key] with
+                | null -> fallback
+                | value when value.Type=JTokenType.Integer ->
+                    match Int32.TryParse(value.ToString()) with true,n -> n | _ -> fallback
+                | _ -> fallback
+            let style =
+                { visibility=tryFlag b "visible"
+                  width=readNumber "width" defaults.width; radius=readNumber "radius" defaults.radius
+                  activeOnly=tryFlag b "activeOnly" |> Option.defaultValue defaults.activeOnly
+                  includeTabs=tryFlag b "includeTabs" |> Option.defaultValue defaults.includeTabs
+                  opacity=readNumber "opacity" defaults.opacity; color=Theme.parseTabColor(string b.["color"]) }
+            if style.valid then Some style else None
+        | _ -> None
+
+    let write (style:GroupBorderStyle) =
+        let b = JObject(JProperty("width",style.width),JProperty("radius",style.radius),JProperty("opacity",style.opacity),JProperty("includeTabs",style.includeTabs),JProperty("activeOnly",style.activeOnly))
+        style.visibility |> Option.iter(fun visible -> b.["visible"] <- JValue(visible))
+        style.color |> Option.iter(fun c -> b.["color"] <- JValue(Theme.formatTabColor c))
+        b
+
+module SettingsPaths =
+    let resolve (isStandAlone:bool) =
+        let fileName = "WindowTabsSettings.json"
+        /// The name older versions use: still read when no .json file exists yet, never written.
+        let legacyFileName = "WindowTabsSettings.txt"
+        // Resolved once, so a later working-directory change cannot redirect pending saves.
+        // A debug or test run (standalone) keeps its file in the working directory. Otherwise a file
+        // next to WindowTabs.exe makes that copy portable; this used to look in the working
+        // directory, which is not the exe's folder when Windows starts the app at sign-in.
+        let exeFolder = AppDomain.CurrentDomain.BaseDirectory
+        let folder =
+            if isStandAlone then Path.GetFullPath(".")
+            elif File.Exists(Path.Combine(exeFolder,fileName)) || File.Exists(Path.Combine(exeFolder,legacyFileName)) then exeFolder
+            else Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"WindowTabs")
+        Path.GetFullPath(Path.Combine(folder,fileName)),Path.GetFullPath(Path.Combine(folder,legacyFileName))
+
 type Settings(isStandAlone, ?saveDelay:int) as this =
     let mutable cachedSettingsString = None
     let mutable cachedSettingsRec = None
@@ -17,20 +64,7 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
     let valueCache = Dictionary<string, obj>()
     // Values already handed to other threads; cleared on every write, like valueCache.
     let published = Collections.Concurrent.ConcurrentDictionary<string, obj>()
-    let fileName = "WindowTabsSettings.json"
-    /// The name older versions use: still read when no .json file exists yet, never written.
-    let legacyFileName = "WindowTabsSettings.txt"
-    // Resolved once, so a later working-directory change cannot redirect pending saves.
-    // A debug or test run (standalone) keeps its file in the working directory. Otherwise a file
-    // next to WindowTabs.exe makes that copy portable; this used to look in the working
-    // directory, which is not the exe's folder when Windows starts the app at sign-in.
-    let exeFolder = AppDomain.CurrentDomain.BaseDirectory
-    let folder =
-        if isStandAlone then Path.GetFullPath(".")
-        elif File.Exists(Path.Combine(exeFolder,fileName)) || File.Exists(Path.Combine(exeFolder,legacyFileName)) then exeFolder
-        else Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"WindowTabs")
-    let settingsPath = Path.GetFullPath(Path.Combine(folder,fileName))
-    let legacyPath = Path.GetFullPath(Path.Combine(folder,legacyFileName))
+    let settingsPath,legacyPath = SettingsPaths.resolve isStandAlone
     let store = new SettingsFileStore(settingsPath,defaultArg saveDelay 250,(fun ex ->
         Alert.show AlertKind.Warning (tr Strings.Messages.settingsSaveFailed) (tr (Strings.Messages.unableToSaveSettings settingsPath ex.Message))),
                                       legacyPath)
@@ -78,7 +112,7 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
             with ex ->
                 let errorMessage = tr (Strings.Messages.errorLoadingSettings this.path ex.Message)
                 Alert.showSystem AlertKind.Warning (tr Strings.Messages.settingsError) errorMessage
-                failwith "Error parsing settings json"
+                failwith (tr Strings.Messages.settingsError)
         and set(settingsJson:JObject) = this.settingsString <- Some(settingsJson.ToString())
 
     /// The settings to read from, never to change: `settingsJson` gives a copy for that. Parsed again
@@ -155,21 +189,38 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
                     let lightColors = AppearanceJson.readPalette (settingsJson.getObject("tabLightColors").def(JObject())) (if custom && not legacyDark then legacyPalette else Theme.lightPalette)
                     let darkColors = AppearanceJson.readPalette (settingsJson.getObject("tabDarkColors").def(JObject())) (if custom && legacyDark then legacyPalette else Theme.darkPalette)
                                      |> Theme.upgradeDarkPalette
+                    let gestures = MouseGestures.readTable settingsJson.["mouseGestures"]
+                    let triggers = MouseTriggers.read settingsJson.["mouseTriggers"]
+                    let savedOrder =
+                        match settingsJson.["globalGestureOrder"] with
+                        | :? JArray as ids -> ids |> Seq.choose(fun t -> if t.Type=JTokenType.String then Some(t.ToObject<string>()) else None) |> List.ofSeq
+                        | _ -> []
                     let settings = {
                         includedPaths = Set2(settingsJson.getStringArray("includedPaths").def(List2()))
                         excludedPaths = Set2(settingsJson.getStringArray("excludedPaths").def(List2()))
-                        autoGroupingPaths = Set2(settingsJson.getStringArray("autoGroupingPaths").def(List2()).where(fun path -> not(AppGroupingRules.hasEnabled (AppGroupingRules.read settingsJson) path)))
+                        autoGroupingPaths = Set2(settingsJson.getStringArray("autoGroupingPaths").def(List2()))
                         appGroupingRules = AppGroupingRules.read settingsJson
                         appGroupingTargets = AppGroupingRules.readTargets settingsJson
                         tabSearchScope = settingsJson.getString("tabSearchScope").def(SettingsCatalog.tabSearchScopeDefault) |> SettingsCatalog.normalizeTabSearchScope
                         runAtStartup = settingsJson.getBool("runAtStartup").def(SettingsCatalog.toggleDefault "runAtStartup" hasExistingSettings)
                         hideInactiveTabs = settingsJson.getBool("hideInactiveTabs").def(SettingsCatalog.toggleDefault "hideInactiveTabs" hasExistingSettings)
                         showIconsOnly = settingsJson.getBool("showIconsOnly").def(SettingsCatalog.toggleDefault "showIconsOnly" hasExistingSettings)
+                        groupBorderStyle =
+                            let style = BorderSettings.read settingsJson.["groupBorderStyle"] |> Option.defaultValue GroupBorderStyle.Default
+                            // Older builds stored the two behavior switches outside the style.
+                            let behavior (field:string) key value =
+                                match settingsJson.["groupBorderStyle"] with
+                                | :? JObject as b when not (isNull b.[field]) -> value
+                                | _ -> BorderSettings.tryFlag settingsJson key |> Option.defaultValue value
+                            {style with visibility=None
+                                        includeTabs=behavior "includeTabs" "borderIncludesTabs" style.includeTabs
+                                        activeOnly=behavior "activeOnly" "activeGroupBorderOnly" style.activeOnly}
+                        showGroupBorders = settingsJson.getBool("showGroupBorders").def(SettingsCatalog.toggleDefault "showGroupBorders" hasExistingSettings)
                         enableTabbingByDefault = settingsJson.getBool("enableTabbingByDefault").def(SettingsCatalog.toggleDefault "enableTabbingByDefault" hasExistingSettings)
                         combineIconsInTaskbar = settingsJson.getBool("combineIconsInTaskbar").def(SettingsCatalog.toggleDefault "combineIconsInTaskbar" hasExistingSettings)
                         replaceAltTab = settingsJson.getBool("replaceAltTab").def(SettingsCatalog.toggleDefault "replaceAltTab" hasExistingSettings)
+                        switcherShortcuts = settingsJson.getBool("switcherShortcuts").def(SettingsCatalog.toggleDefault "switcherShortcuts" hasExistingSettings)
                         groupWindowsInSwitcher = settingsJson.getBool("groupWindowsInSwitcher").def(SettingsCatalog.toggleDefault "groupWindowsInSwitcher" hasExistingSettings)
-                        resourceHistory = settingsJson.getBool("resourceHistory").def(SettingsCatalog.toggleDefault "resourceHistory" hasExistingSettings)
                         enableCtrlNumberHotKey = settingsJson.getBool("enableCtrlNumberHotKey").def(SettingsCatalog.toggleDefault "enableCtrlNumberHotKey" hasExistingSettings)
                         enableNumberLeader = settingsJson.getBool("enableNumberLeader").def(SettingsCatalog.toggleDefault "enableNumberLeader" hasExistingSettings)
                         appTabColors =
@@ -192,7 +243,12 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
                         disabledShortcutPaths = Set2(settingsJson.getStringArray("disabledShortcutPaths").def(List2()))
                         enableMouseGestures = settingsJson.getBool("enableMouseGestures").def(SettingsCatalog.toggleDefault "enableMouseGestures" hasExistingSettings)
                         showGestureHint = settingsJson.getBool("showGestureHint").def(SettingsCatalog.toggleDefault "showGestureHint" hasExistingSettings)
-                        mouseGestures = MouseGestures.readTable settingsJson.["mouseGestures"]
+                        showGestureTrail = settingsJson.getBool("showGestureTrail").def(SettingsCatalog.toggleDefault "showGestureTrail" hasExistingSettings)
+                        mouseGestures = gestures
+                        freehandSimilarity = settingsJson.getInt32("freehandSimilarity").def(SettingsCatalog.freehandSimilarityDefault) |> between SettingsCatalog.freehandSimilarityRange
+                        hotCornerDelay = settingsJson.getInt32("hotCornerDelay").def(SettingsCatalog.hotCornerDelayDefault) |> between SettingsCatalog.hotCornerDelayRange
+                        mouseTriggers = triggers
+                        globalGestureOrder = MouseTriggers.globalOrder gestures triggers savedOrder
                         numberLeaderKeys = settingsJson.getString("numberLeaderKeys").def(SettingsCatalog.textDefault "numberLeaderKeys") |> NumberLeaderKeys.normalize
                         numberHotKeyModifier = settingsJson.getString("numberHotKeyModifier").def(SettingsCatalog.choiceDefault "numberHotKeyModifier") |> SettingsCatalog.normalizeChoice "numberHotKeyModifier"
                         sessionRestore = settingsJson.getString("sessionRestore").def(SettingsCatalog.choiceDefault "sessionRestore") |> SettingsCatalog.normalizeChoice "sessionRestore"
@@ -201,7 +257,14 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
                         tabTextWeight =
                             settingsJson.getString("tabTextWeight").def(if settingsJson.getBool("tabTextBold").def(false) then "All" else SettingsCatalog.choiceDefault "tabTextWeight")
                             |> SettingsCatalog.normalizeChoice "tabTextWeight"
+                        tabAddButton = settingsJson.getString("tabAddButton").def(SettingsCatalog.choiceDefault "tabAddButton") |> SettingsCatalog.normalizeChoice "tabAddButton"
+                        activeTabIndicator = settingsJson.getString("activeTabIndicator").def(SettingsCatalog.choiceDefault "activeTabIndicator") |> SettingsCatalog.normalizeChoice "activeTabIndicator"
                         tabCloseButton = settingsJson.getString("tabCloseButton").def(SettingsCatalog.choiceDefault "tabCloseButton") |> SettingsCatalog.normalizeChoice "tabCloseButton"
+                        autoHideStyle = settingsJson.getString("autoHideStyle").def(SettingsCatalog.choiceDefault "autoHideStyle") |> SettingsCatalog.normalizeChoice "autoHideStyle"
+                        singleTabMode =
+                            settingsJson.getString("singleTabMode").def(
+                                if settingsJson.getBool("hideSingleTab").def(false) then "Full" else SettingsCatalog.choiceDefault "singleTabMode")
+                            |> SettingsCatalog.normalizeChoice "singleTabMode"
                         // Older versions stored two toggles: minimalMode (every window) and autoHide (maximized only).
                         autoHideMode =
                             settingsJson.getString("autoHideMode").def(
@@ -219,7 +282,14 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
                         enableCtrlScroll = settingsJson.getBool("enableCtrlScroll").def(SettingsCatalog.toggleDefault "enableCtrlScroll" hasExistingSettings)
                         enableMiddleClickClose = settingsJson.getBool("enableMiddleClickClose").def(SettingsCatalog.toggleDefault "enableMiddleClickClose" hasExistingSettings)
                         tabHoverPreview = settingsJson.getBool("tabHoverPreview").def(SettingsCatalog.toggleDefault "tabHoverPreview" hasExistingSettings)
+                        groupEditorPreviews = settingsJson.getBool("groupEditorPreviews").def(SettingsCatalog.toggleDefault "groupEditorPreviews" hasExistingSettings)
+                        workspaceIncludeIndependent = settingsJson.getBool("workspaceIncludeIndependent").def(SettingsCatalog.toggleDefault "workspaceIncludeIndependent" hasExistingSettings)
+                        workspaceLaunchMissing = settingsJson.getBool("workspaceLaunchMissing").def(SettingsCatalog.toggleDefault "workspaceLaunchMissing" hasExistingSettings)
                         pauseInFullScreen = settingsJson.getBool("pauseInFullScreen").def(SettingsCatalog.toggleDefault "pauseInFullScreen" hasExistingSettings)
+                        automaticUpdates = settingsJson.getBool("automaticUpdates").def(SettingsCatalog.toggleDefault "automaticUpdates" hasExistingSettings)
+                        prereleaseUpdates = settingsJson.getBool("prereleaseUpdates").def(SettingsCatalog.toggleDefault "prereleaseUpdates" hasExistingSettings)
+                        ignoredReleaseTag = settingsJson.getString("ignoredReleaseTag").def("")
+                        recordResources = settingsJson.getBool("recordResources").def(SettingsCatalog.toggleDefault "recordResources" hasExistingSettings)
                         version = settingsJson.getString("version").def(String.Empty)
                         alignment = settingsJson.getString("alignment").def(SettingsCatalog.choiceDefault "alignment") |> SettingsCatalog.normalizeChoice "alignment"
                         tabPosition = settingsJson.getString("tabPosition").def(SettingsCatalog.choiceDefault "tabPosition") |> SettingsCatalog.normalizeChoice "tabPosition"
@@ -256,12 +326,11 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
                 with ex ->
                     let errorMessage = tr (Strings.Messages.errorLoadingSettings this.path ex.Message)
                     Alert.showSystem AlertKind.Warning (tr Strings.Messages.settingsError) errorMessage
-                    failwith "Error parsing settings json"
+                    failwith (tr Strings.Messages.settingsError)
                     
             cachedSettingsRec.Value
 
         and set(settings) =
-            let settings = {settings with autoGroupingPaths=Set2(settings.autoGroupingPaths.items.where(fun path -> not(AppGroupingRules.hasEnabled settings.appGroupingRules path)))}
             let settingsJson = this.settingsJson
             settingsJson.setString("version", settings.version)
             settingsJson.setString("alignment", settings.alignment)
@@ -281,11 +350,15 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
             settingsJson.setBool("runAtStartup", settings.runAtStartup)
             settingsJson.setBool("hideInactiveTabs", settings.hideInactiveTabs)
             settingsJson.setBool("showIconsOnly", settings.showIconsOnly)
+            settingsJson.["groupBorderStyle"] <- BorderSettings.write settings.groupBorderStyle
+            settingsJson.setBool("showGroupBorders", settings.showGroupBorders)
+            settingsJson.Remove("borderIncludesTabs") |> ignore
+            settingsJson.Remove("activeGroupBorderOnly") |> ignore
             settingsJson.setBool("enableTabbingByDefault", settings.enableTabbingByDefault)
             settingsJson.setBool("combineIconsInTaskbar", settings.combineIconsInTaskbar)
             settingsJson.setBool("replaceAltTab", settings.replaceAltTab)
+            settingsJson.setBool("switcherShortcuts", settings.switcherShortcuts)
             settingsJson.setBool("groupWindowsInSwitcher", settings.groupWindowsInSwitcher)
-            settingsJson.setBool("resourceHistory", settings.resourceHistory)
             settingsJson.setString("tabSearchScope", settings.tabSearchScope)
             settingsJson.setBool("enableCtrlNumberHotKey", settings.enableCtrlNumberHotKey)
             settingsJson.setBool("enableNumberLeader", settings.enableNumberLeader)
@@ -303,14 +376,25 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
             settingsJson.setStringArray("disabledShortcutPaths", settings.disabledShortcutPaths.items)
             settingsJson.setBool("enableMouseGestures", settings.enableMouseGestures)
             settingsJson.setBool("showGestureHint", settings.showGestureHint)
+            settingsJson.setBool("showGestureTrail", settings.showGestureTrail)
             settingsJson.["mouseGestures"] <- MouseGestures.writeTable settings.mouseGestures
+            settingsJson.setInt32("freehandSimilarity", settings.freehandSimilarity)
+            settingsJson.setInt32("hotCornerDelay", settings.hotCornerDelay)
+            settingsJson.["mouseTriggers"] <- MouseTriggers.write settings.mouseTriggers
+            let order = MouseTriggers.globalOrder settings.mouseGestures settings.mouseTriggers settings.globalGestureOrder
+            settingsJson.setStringArray("globalGestureOrder",List2(order))
             settingsJson.setString("numberLeaderKeys",settings.numberLeaderKeys)
             settingsJson.setString("numberHotKeyModifier", settings.numberHotKeyModifier)
             settingsJson.setString("sessionRestore", settings.sessionRestore)
             settingsJson.setBool("enableHoverActivate", settings.enableHoverActivate)
             settingsJson.setString("tabTextWeight", settings.tabTextWeight)
+            settingsJson.setString("tabAddButton", settings.tabAddButton)
+            settingsJson.setString("activeTabIndicator", settings.activeTabIndicator)
             settingsJson.setString("tabCloseButton", settings.tabCloseButton)
             settingsJson.setString("autoHideMode", settings.autoHideMode)
+            settingsJson.setString("autoHideStyle", settings.autoHideStyle)
+            settingsJson.setString("singleTabMode", settings.singleTabMode)
+            settingsJson.Remove("hideSingleTab") |> ignore
             settingsJson.setString("titleBarDrop", settings.titleBarDrop)
             settingsJson.setBool("showTabsOnSwitch", settings.showTabsOnSwitch)
             settingsJson.Remove("autoHide") |> ignore
@@ -322,7 +406,14 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
             settingsJson.setBool("enableCtrlScroll", settings.enableCtrlScroll)
             settingsJson.setBool("enableMiddleClickClose", settings.enableMiddleClickClose)
             settingsJson.setBool("tabHoverPreview", settings.tabHoverPreview)
+            settingsJson.setBool("groupEditorPreviews", settings.groupEditorPreviews)
+            settingsJson.setBool("workspaceIncludeIndependent", settings.workspaceIncludeIndependent)
+            settingsJson.setBool("workspaceLaunchMissing", settings.workspaceLaunchMissing)
             settingsJson.setBool("pauseInFullScreen", settings.pauseInFullScreen)
+            settingsJson.setBool("automaticUpdates", settings.automaticUpdates)
+            settingsJson.setBool("prereleaseUpdates", settings.prereleaseUpdates)
+            settingsJson.setString("ignoredReleaseTag", settings.ignoredReleaseTag)
+            settingsJson.setBool("recordResources", settings.recordResources)
             settingsJson.setString("tabPosition",settings.tabPosition)
             settingsJson.setInt32("tabColumnWidth",settings.tabColumnWidth)
             settingsJson.setInt32("tabOpacity",settings.tabOpacity)
@@ -345,6 +436,15 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
             json.setObject("hotKeys",hotKeys)
             x.settingsJson <- json
             settingChangedEvent.Trigger("hotKeys",box key)
+
+        // A trigger can move between the two tables. Publish the whole edit before notifying either reader.
+        member x.saveGestureActions(gestures,triggers,order) =
+            let current = x.settings
+            let nextOrder = MouseTriggers.globalOrder gestures triggers order
+            x.settings <- {current with mouseGestures=gestures; mouseTriggers=triggers; globalGestureOrder=nextOrder}
+            if gestures<>current.mouseGestures then settingChangedEvent.Trigger("mouseGestures",box gestures)
+            if triggers<>current.mouseTriggers then settingChangedEvent.Trigger("mouseTriggers",box triggers)
+            if nextOrder<>current.globalGestureOrder then settingChangedEvent.Trigger("globalGestureOrder",box nextOrder)
 
         member x.appearance = x.settings.appearance
         member x.updateAppearance update =
@@ -371,10 +471,14 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
             let api = x :> ISettings
             let value = if key="tabSearchScope" then box(SettingsCatalog.normalizeTabSearchScope (unbox value)) else value
             let value = if key="numberLeaderKeys" then box(NumberLeaderKeys.normalize (unbox value)) else value
-            let value = if key="alignment" || key="language" || key="autoHideMode" || key="titleBarDrop" || key="switcherStyle" || key="numberHotKeyModifier" || key="tabColorStyle" || key="tabColorMode" || key="tabPosition" || key="sessionRestore" || key="tabCloseButton" || key="tabTextWeight" then box(SettingsCatalog.normalizeChoice key (unbox value)) else value
+            let value = if key="alignment" || key="language" || key="autoHideMode" || key="autoHideStyle" || key="singleTabMode" || key="titleBarDrop" || key="switcherStyle" || key="numberHotKeyModifier" || key="tabColorStyle" || key="tabColorMode" || key="tabPosition" || key="sessionRestore" || key="tabAddButton" || key="activeTabIndicator" || key="tabCloseButton" || key="tabTextWeight" then box(SettingsCatalog.normalizeChoice key (unbox value)) else value
             let value = if key="tabColumnWidth" then box(between SettingsCatalog.columnWidthRange (unbox<int> value)) else value
             let value = if key="tabOpacity" then box(between SettingsCatalog.opacityRange (unbox<int> value)) else value
+            let value = if key="freehandSimilarity" then box(between SettingsCatalog.freehandSimilarityRange (unbox<int> value)) else value
+            let value = if key="hotCornerDelay" then box(between SettingsCatalog.hotCornerDelayRange (unbox<int> value)) else value
             match key with
+            | "activeGroupBorderOnly" -> api.setValue("groupBorderStyle",box {x.settings.groupBorderStyle with activeOnly=unbox value})
+            | "borderIncludesTabs" -> api.setValue("groupBorderStyle",box {x.settings.groupBorderStyle with includeTabs=unbox value})
             | "tabAppearance" ->
                 let appearance = value :?> TabAppearanceInfo
                 api.updateAppearance(fun s -> {s with geometry=TabGeometry.fromAppearance appearance;legacyPalette=TabPalette.fromAppearance appearance})
@@ -393,9 +497,14 @@ type Settings(isStandAlone, ?saveDelay:int) as this =
                 let settings = Serialize.writeField x.settings key value
                 x.settings <- unbox<SettingsRec>(settings)
                 settingChangedEvent.Trigger(key,value)
+                if key="groupBorderStyle" then
+                    settingChangedEvent.Trigger("activeGroupBorderOnly",box x.settings.groupBorderStyle.activeOnly)
+                    settingChangedEvent.Trigger("borderIncludesTabs",box x.settings.groupBorderStyle.includeTabs)
         member x.getValue(key) =
             let appearance = x.settings.appearance
             match key with
+            | "activeGroupBorderOnly" -> box x.settings.groupBorderStyle.activeOnly
+            | "borderIncludesTabs" -> box x.settings.groupBorderStyle.includeTabs
             | "tabAppearance" -> box(TabPalette.compose appearance.geometry appearance.legacyPalette)
             | "tabThemeMode" -> box(ThemeMode.serialize appearance.mode)
             | "tabStyle" -> box(TabStyle.serialize appearance.geometry.style)

@@ -121,6 +121,26 @@ let cacheChecks() =
     forcedRelease.Set()
     pumpUntil(fun () -> forcedChanges=2)
     check (forcedCalls=2) "Icon changes during a query were lost or caused duplicate workers"
+    let mutable navigationReads,navigationChanges = 0,0
+    use explorer = new WindowIconCache(dispatcher,(fun _ -> navigationChanges <- navigationChanges+1),
+        clock=(fun () -> 0L),identity=(fun _ -> 1,1),load=(fun _ ->
+            let index = Interlocked.Increment(&navigationReads)
+            // Explorer still reports the previous folder when the title first changes.
+            let icon = if index<3 then SystemIcons.Information else SystemIcons.Warning
+            new WindowIconPair(icon.Clone() :?> Icon,icon.Clone() :?> Icon)))
+    explorer.get(hwnd) |> ignore
+    pumpUntil(fun () -> navigationChanges=1)
+    explorer.explorerNavigation(hwnd)
+    pumpUntil(fun () -> navigationChanges=2)
+    check (navigationReads=3) "Explorer kept the previous folder icon after navigation"
+    let home = "shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}"
+    check (WindowIconPair.forLocation @"C:\Home" |> Option.isNone) "A regular Home folder got the shell location icon"
+    use homeImage = LaunchIcons.file home 32
+    if not (isNull homeImage) then
+        let expected = GroupIconFile.fromBitmap homeImage
+        use template = new WindowIconPair(expected,expected)
+        use tab = WindowIconPair.forLocation home |> Option.get
+        check (tab.fingerprint=template.fingerprint) "Explorer Home did not use the template's shell icon"
     printfn "PASS: nonblocking icon cache, merged requests, unchanged/changed refresh, removal, HWND reuse and dropped-dispatcher disposal."
 
 let main () =
@@ -171,6 +191,18 @@ let main () =
             check (Win32Helper.GetWindowIcon(native.hwnd,IconTypeCodes.ICON_SMALL)=replacement.Handle) "Native small icon retained a released cached handle"
             check (Win32Helper.GetWindowIcon(native.hwnd,IconTypeCodes.ICON_BIG)=replacement.Handle) "Native big icon retained a released cached handle"
         finally (native :?> IDisposable).Dispose()
+        // Tray frames must use their small canvas rather than inherit logo whitespace.
+        for side in [16;20;24;32;48] do
+            use stream = typeof<IconSprite>.Assembly.GetManifestResourceStream("Bemo.ico")
+            use icon = new Icon(stream,side,side)
+            use bitmap = icon.ToBitmap()
+            let occupied = [for y in 0..bitmap.Height-1 do
+                                for x in 0..bitmap.Width-1 do
+                                    if bitmap.GetPixel(x,y).A >= 128uy then yield x,y]
+            check (not occupied.IsEmpty) "Application icon is empty"
+            let xs,ys = occupied |> List.unzip
+            check (List.max xs - List.min xs + 1 >= side-3 &&
+                   List.max ys - List.min ys + 1 >= side-3) "Small application icon has excessive transparent padding"
         // A large icon with colour only in its bottom-right quadrant used to
         // render blank because IconSprite cropped the top-left 20x20 pixels.
         for side in [16;32;40;48;64;256] do
@@ -183,7 +215,7 @@ let main () =
             let handle = source.GetHicon()
             try
                 use icon = Icon.FromHandle(handle)
-                let sprite : IconSprite = { icon=icon; size=Sz(20,20); opacity=1.0f; rim=false }
+                let sprite : IconSprite = { glyphColor=Color.Empty; icon=icon; size=Sz(20,20); opacity=1.0f; rim=false }
                 use rendered = (sprite :> ISprite).image.bitmap
                 let pixel = rendered.GetPixel(17,17)
                 check (pixel.A > 0uy && pixel.R > 200uy) (sprintf "%dpx icon was cropped instead of scaled" side)

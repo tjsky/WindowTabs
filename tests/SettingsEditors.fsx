@@ -45,10 +45,17 @@ let mutable preferences = {
     mode=DarkTheme;useCustomColors=true;lightPreset="";darkPreset="";presetEdits=Map.empty }
 let settingValues = Collections.Generic.Dictionary<string,obj>(dict ["tabPosition",box "Horizontal";"tabColumnWidth",box SettingsCatalog.columnWidthDefault;"appTabColors",box(Map.empty<string,string>);"tabColorMode",box "Off";"tabColorStyle",box "Stripe";"numberLeaderKeys",box "123456789";"numberHotKeyModifier",box "Ctrl";"disabledNumberShortcutPaths",box(Set2<string>());"enabledNumberShortcutPaths",box(Set2<string>())])
 do settingValues.["appGroupingRules"] <- box ([] : AppGroupingRule list)
+do settingValues.["tabAddButton"] <- box (SettingsCatalog.choiceDefault "tabAddButton")
+do settingValues.["activeTabIndicator"] <- box "Edge"
 do settingValues.["tabCloseButton"] <- box "ActiveAndHover"
+do settingValues.["groupBorderStyle"] <- box GroupBorderStyle.Default
 do settingValues.["tabTextWeight"] <- box "Active"
 do settingValues.["appGroupingTargets"] <- box ([] : AppGroupingTarget list)
 let settings = { new ISettings with
+    member _.saveGestureActions(gestures,triggers,order) =
+        settingValues.["mouseGestures"] <- box gestures
+        settingValues.["mouseTriggers"] <- box triggers
+        settingValues.["globalGestureOrder"] <- box order
     member _.appearance = preferences
     member _.updateAppearance update = preferences <- update preferences; ThemeService.notifyChanged()
     member _.root
@@ -73,9 +80,6 @@ let paints (control:Control) what =
 let key (control:Control) k =
     control.GetType().GetMethod("OnKeyDown",BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public).Invoke(control,[|box(KeyEventArgs(k))|]) |> ignore
 let main() =
-    // The captions and descriptions asserted below are English; pin it rather than
-    // follow the machine's display language.
-    Localization.setPreference "en"
     // Opening the app list again replaces and disposes the one before; apps come with icons.
     do
         use host = new Form(ShowInTaskbar=false)
@@ -98,6 +102,46 @@ let main() =
         assertTrue (menu.Choice.Value.SearchCue.IsSome && menu.Choice.Value.MaxRows.IsNone && menu.Choice.Value.RowHeight.IsSome)
             "A long app list had no search box, cut its rows short or kept the settings' tall rows"
         menu.DropDown |> Option.iter(fun window -> window.Close())
+        // Ctrl+Space uses the Ctrl+click path without moving the real pointer.
+        let batches = ResizeArray<string list>()
+        use multi = new GroupingApplicationMenu(Owner=host,pickMany=batches.Add)
+        multi.UpdateApplications [ for index in 1..12 -> sprintf "app%d.exe" index ]
+        let openList() =
+            multi.Open(Rectangle(0,0,10,10),[])
+            let controls = multi.DropDown.Value.Items |> Seq.cast<ToolStripItem> |> Seq.choose(function :? ToolStripControlHost as h -> Some h.Control | _ -> None)
+            let list = controls |> Seq.pick(function :? SettingsListFrame as f -> Some f.List | _ -> None)
+            let search = controls |> Seq.pick(function :? SettingsSearchBox as f -> Some f.Controls.[0] | _ -> None)
+            list,search
+        let list,search = openList()
+        let footer = (multi.DropDown.Value.Items |> Seq.cast<ToolStripItem> |> Seq.last :?> ToolStripControlHost).Control
+        let hint = footer.Controls |> Seq.cast<Control> |> Seq.pick(function :? Label as label -> Some label | _ -> None)
+        let confirm = footer.Controls |> Seq.cast<Control> |> Seq.pick(function :? SettingsActionButton as button -> Some button | _ -> None)
+        assertTrue (hint.Visible && hint.Text=tr Strings.AppRules.multiPickHint && not confirm.Visible) "The app list lacks its Ctrl-click hint"
+        let toggle() = key list (Keys.Control ||| Keys.Space)
+        toggle()
+        assertTrue (confirm.Visible && not hint.Visible) "Selecting an app did not replace the hint with Confirm"
+        toggle()
+        assertTrue (hint.Visible && not confirm.Visible) "Clearing the selection did not restore the hint"
+        search.Text <- "app8.exe"
+        toggle()
+        search.Text <- "app3.exe"
+        toggle()
+        toggle()
+        search.Text <- "app5.exe"
+        toggle()
+        assertTrue (multi.DropDown.Value.Visible && batches.Count=0) "Ctrl closed the app list or saved a partial selection"
+        assertTrue (confirm.Visible && confirm.Text.EndsWith "(2)" && confirm.Height>0) "Confirm did not reflect the filtered selection"
+        confirm.PerformClick()
+        assertTrue (not multi.DropDown.Value.Visible) "Confirm left the app list open"
+        assertTrue (List.ofSeq batches=[["app8.exe";"app5.exe"]]) "App picks lost their order or identity across searches and toggles"
+        let cancel,_ = openList()
+        key cancel (Keys.Control ||| Keys.Space)
+        key cancel Keys.Escape
+        assertTrue (batches.Count=1) "Escape added the marked apps"
+        let outside,_ = openList()
+        key outside (Keys.Control ||| Keys.Space)
+        multi.DropDown.Value.Close(ToolStripDropDownCloseReason.AppClicked)
+        assertTrue (batches.Count=2 && batches.[1]=[multi.Shown.[0]]) "Clicking outside lost the marked apps"
         // An app's icon is the one its windows show, as in App rules above, not the exe's:
         // packaged apps carry a different one in the exe.
         use red = new Bitmap(32,32)
@@ -115,38 +159,69 @@ let main() =
     assertTrue (AppIdentity.same installedPaths.[0] installedPaths.[1] && not(AppIdentity.same installedPaths.[0] @"C:\Other.exe"))
                "Application identity still depends on the installation directory"
     let found query = SettingsCatalog.all |> List.filter(SettingsCatalog.matches query) |> List.map(fun item -> item.id)
-    // Ordered as the settings window lists results: caption matches first.
-    let ranked query = found query |> List.sortByDescending(fun id -> SettingsCatalog.searchRank query (SettingsCatalog.find id))
-    assertTrue (List.head (ranked "start") = "launch-at-sign-in") "A caption match is not listed first"
-    assertTrue (found "start" |> List.contains "new-tab") "A description word is not found"
+    let search = SettingsCatalog.createSearch SettingsCatalog.all
+    let ranked query = search query |> Array.map(fun item -> item.id) |> Array.toList
+    for query in ["start";"启动";"啟動";"起動";"실행"] do
+        assertTrue (found query |> List.contains "new-tab") ("Lost a search term for opening another window: "+query)
     assertTrue (found "start" |> List.contains "settings-reset") "Descriptions are not matched inside words (restart)"
     // Keywords name the setting's own subject, not words that fit half the page.
     assertTrue (not (found "switcher" |> List.contains "search-tabs")) "Search tabs is found as an Alt+Tab switcher"
     // A short description is shown whole as the reason for the match, not cut to a piece of it.
-    assertTrue (SettingsCatalog.searchEvidence "replaces" (SettingsCatalog.find "use-windowtabs-for-alt-tab") = [tr Strings.Settings.replaceAltTab.description])
+    assertTrue (SettingsCatalog.searchEvidence "replaces" (SettingsCatalog.find "use-windowtabs-for-alt-tab") = [Strings.Settings.replaceAltTab.description.en])
                "A short description shown as the reason for a match was cut short"
     assertTrue (SettingsCatalog.searchRank "start" (SettingsCatalog.find "settings-reset") = 0) "A match inside a description word is not ranked last"
-    assertTrue (List.head (ranked "TART") = "launch-at-sign-in") "Substrings ignore case and can start inside words"
     assertTrue (found "启动" |> List.contains "launch-at-sign-in") "Chinese searches work across languages"
-    assertTrue (found "start windows" = ["launch-at-sign-in"]) "All query terms must match"
+    let bothTerms = Set.intersect (set (found "start")) (set (found "windows"))
+    assertTrue (bothTerms.Contains "launch-at-sign-in" && set (found "start windows") = bothTerms)
+               "All query terms must match"
     assertTrue (SettingsCatalog.matchRanges "start" "Start and restart" = [|0,5;12,5|]) "Highlight includes matches inside words"
     let general = SettingsCatalog.all |> List.filter(fun item -> item.page=GeneralSettings && item.id<>"language") |> List.map(fun item -> item.id)
     assertTrue (found "general" = general) "Page names find their settings but not the sidebar language picker"
     assertTrue (general |> List.forall(fun id -> found "ge" |> List.contains id)) "Page names support partial matching"
     assertTrue (SettingsCatalog.matchRanges "ge" "General" = [|0,2|]) "Page-name matches are highlighted"
+    assertTrue (found "WİNDOWS İLE BAŞLAT" |> List.contains "launch-at-sign-in") "Turkish uppercase search missed the startup setting"
+    assertTrue (found "بدء التشغيل تلقائيا" |> List.contains "launch-at-sign-in") "Arabic search required optional marks"
+    assertTrue (SettingsCatalog.matchRanges "مبدل لون" "مبدّل لون" = [|0,5;6,3|]) "Arabic marks shifted the settings highlights"
     assertTrue (found "runAtStartup" = ["launch-at-sign-in"]) "Settings-file keys find their setting"
-    assertTrue (found "system" |> List.contains "launch-at-sign-in") "Description words are not searched"
-    assertTrue (SettingsCatalog.searchRank "system" (SettingsCatalog.find "launch-at-sign-in") = 0) "A description-only match is not ranked last"
+    assertTrue (found "tray" |> List.contains "launch-at-sign-in") "Description words are not searched"
+    assertTrue (SettingsCatalog.searchRank "tray" (SettingsCatalog.find "launch-at-sign-in") = 0) "A description-only match is not ranked last"
     assertTrue (found "边距" |> List.contains "tabIndentNormal") "Chinese captions or descriptions are not searched"
     Localization.setPreference "en"
     try
+        for code,_,_ in Localization.languages do
+            Localization.setPreference code
+            let columns = ProgramView.columns()
+            for column in List.tail columns do
+                let width = TextRenderer.MeasureText(column.Header,SettingsUi.bodyFont()).Width
+                assertTrue (width<=Dpi.scale column.Width-Dpi.scale 8) (code+" clips the heading "+column.Header)
+            assertTrue (List.sumBy (fun (column:TreeListColumn) -> column.Width) columns <= 290)
+                       (code+" leaves too little room for application names")
+        Localization.setPreference "en"
+        assertTrue (List.head (ranked "start") = "launch-at-sign-in") "A caption match is not listed first"
+        assertTrue (List.head (ranked "TART") = "launch-at-sign-in") "Substrings ignore case and can start inside words"
+        assertTrue (set (ranked "start windows")=bothTerms) "The index dropped matches across fields"
         let startup = SettingsCatalog.find "launch-at-sign-in"
+        let mutable reads = 0
+        let keywords = LocalizedText.Dynamic(fun _ -> reads <- reads+1; "cachedkeyword")
+        let probe = SettingsCatalog.createSearch [{startup with text={startup.text with keywords=keywords}}]
+        assertTrue (reads=0) "Creating the settings window loaded the search index"
+        assertTrue ((probe "cachedkey").Length=1 && reads>0) "The first query did not index translated keywords"
+        let firstReads = reads
+        assertTrue ((probe "cachedkeyword").Length=1 && reads=firstReads) "Typing another character reloaded translations"
+        let missing = SettingsCatalog.find "workspace-launch-missing"
+        let translatedRank = SettingsCatalog.searchRank "start" missing
+        Localization.setPreference "de"
+        assertTrue (SettingsCatalog.matches "start" missing && SettingsCatalog.searchRank "start" missing > translatedRank)
+                   "A translated caption should rank higher when it becomes visible"
+        let german = found "start" |> List.sortByDescending(fun id -> SettingsCatalog.searchRank "start" (SettingsCatalog.find id))
+        assertTrue (ranked "start"=german) "The settings index kept the previous language's caption order"
+        Localization.setPreference "en"
         assertTrue (SettingsCatalog.searchEvidence "start" startup = []) "A match the caption shows is repeated below it"
         assertTrue (SettingsCatalog.searchEvidence "windows auto" startup = ["autostart"]) "A second term's keyword is not shown on its own"
         assertTrue (SettingsCatalog.searchEvidence "runatstartup" startup = ["runAtStartup"]) "A settings-file key match is not shown"
-        assertTrue (SettingsCatalog.searchEvidence "system" startup = [tr startup.text.description]) "A short description match is not shown whole"
+        assertTrue (SettingsCatalog.searchEvidence "tray" startup = [tr startup.text.description]) "A short description match is not shown whole"
         let margin = SettingsCatalog.find "tabIndentNormal"
-        let longDescription = {en="Distance from the window edges. Centered tabs use it only once they fill the row.";zh="";zhHant="";ja="";ar=""}
+        let longDescription = LocalizedText.ofRecord { LocalizedRecord.empty with en="Distance from the window edges. Centered tabs use it only once they fill the row." }
         let margin = {margin with text={margin.text with description=longDescription}}
         match SettingsCatalog.searchEvidence "row" margin with
         | [part] -> assertTrue (part.StartsWith("…") && part.EndsWith("they fill the row.") && part.Length<longDescription.en.Length)
@@ -476,9 +551,10 @@ let main() =
     // An open window with an icon of its own stands for the Downloads folder.
     let openWindow = new Form(ShowInTaskbar=false,Icon=SystemIcons.Information)
     openWindow.CreateControl()
-    let draggedTogether() = [4711,"",["NOTEPAD.EXE","Notes - Notepad",IntPtr.Zero,true;"EXPLORER.EXE","Downloads",openWindow.Handle,false]]
+    let draggedTogether() = [4711,"",["NOTEPAD.EXE","Notes - Notepad",IntPtr.Zero,GroupRestoreStatus.Remembered;"EXPLORER.EXE","Downloads",openWindow.Handle,GroupRestoreStatus.SharedTitle]]
     let handMade = ref (draggedTogether())
     let windowKeys : WindowShortcut list ref = ref []
+    let groupKeys : GroupShortcut list ref = ref []
     let ungrouped = Collections.Generic.List<int>()
     let regrouped = Collections.Generic.List<string>()
     Services.register<IProgram>({new IProgram with
@@ -489,6 +565,8 @@ let main() =
         member _.shutdown() = ()
         member _.setWindowNameOverride _ = ()
         member _.getWindowNameOverride _ = None
+        member _.getTabIcon _ = None
+        member _.setTabIcon(_,_) = ()
         member _.getTabColorOverride _ = None
         member _.setTabColorOverride _ = ()
         member _.getTabColor(_,_) = None
@@ -504,29 +582,45 @@ let main() =
         member _.setGroupIcon(_,_) = ()
         member _.appWindows = List2()
         member _.appWindowsChanged = appWindowsChanged.Publish
-        member _.getAutoGroupingEnabled path = lock grouping (fun () -> grouping.Contains path)
+        member _.autoGroupingForApp path =
+            { selected=lock grouping (fun () -> grouping.Contains path)
+              editable=not (AppGroupingRules.hasEnabled (settingValues.["appGroupingRules"] :?> AppGroupingRule list) path) }
         member _.setAutoGroupingEnabled path enabled =
             lock grouping (fun () -> (if enabled then grouping.Add path else grouping.Remove path) |> ignore)
         member _.tabAppearanceInfo = ThemeService.currentAppearance()
         member _.setHotKey key value = (if value<>rejected then hotKeys.[key] <- value); value<>rejected
         // Shortcuts the test never set, such as the unbound split-view keys, read as none.
+        member self.tabMenuState path = TabMenuState.read self Services.filter path
         member _.getHotKey key = match hotKeys.TryGetValue key with | true,value -> value | _ -> 0
         member _.newTab _ = ()
         member _.activateWindow _ = ()
         member _.suspendTabMonitoring() = ()
         member _.resumeTabMonitoring() = ()
         member _.llMouse = mouse.Publish
-        member _.paneCandidates() = []
+        member _.windowCandidates _ = []
+        member _.switchGroupWindows _ = ()
         member _.toggleSearch _ = ()
+        member _.saveGroupTemplate _ = ()
+        member _.openGroupTemplate _ = ()
+        member _.editGroupTemplate _ = ()
         member _.saveWorkspace() = ()
         member _.restoreWorkspace() = ()
         member _.restoreWorkspaceNamed _ = ()
+        member _.moveTabTargets _ = []
         member _.detachTab _ = ()
         member _.editGroups _ = ()
         member _.windowShortcuts() = windowKeys.Value
         member _.setWindowShortcut shortcut =
             windowKeys.Value <- WindowShortcuts.set windowKeys.Value shortcut
-            true})
+            true
+        member _.customCommands() = [{ id="demo"; name="Demo"; target="demo.exe"; args=""; hidden=false; code=0; autofill=None }]
+        member _.saveCustomCommand command = command.code<>rejected
+        member _.deleteCustomCommand _ = ()
+        member _.groupShortcuts() = groupKeys.Value
+        member _.setGroupShortcut shortcut =
+            groupKeys.Value <- GroupShortcuts.set groupKeys.Value shortcut
+            true
+        member _.shortcutHolder _ = None})
     let command (control:Control) (keys:Keys) =
         let mutable msg = Message()
         let processKey = control.GetType().GetMethod("ProcessCmdKey",BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public,null,[|typeof<Message>.MakeByRefType();typeof<Keys>|],null)
@@ -540,20 +634,28 @@ let main() =
         form.Controls.Add(view.control)
         SettingsUi.apply form
         form.Show()
-        let restore = form.Controls.Find("restore-shortcuts",true).[0]
+        let restoreButton = form.Controls.Find("restore-shortcuts",true).[0] :?> Button
         Application.DoEvents()
         let next = view.control.Controls.Find("next-tab",true).[0] :?> SettingsShortcutInput
+        let customCard = form.Controls.Find("custom-commands",true).[0]
+        let rec shortcutBox (parent:Control) =
+            parent.Controls |> Seq.cast<Control> |> Seq.tryPick(function :? SettingsShortcutInput as box -> Some box | child -> shortcutBox child)
+        let custom = (shortcutBox customCard).Value
+        custom.StartRecording()
+        command custom (Keys.Control ||| Keys.B) |> ignore
+        assertTrue (custom.Shortcut=0 && custom.ShowsMessage && custom.Message=Some(tr Strings.Shortcuts.inUse))
+                   "The custom command did not show why Windows refused its shortcut"
         // The palette and the window search lead the page on a card of their own, listed once,
         // the palette first.
         do
             let entry = view.control.Controls.Find("start-here",true).[0]
             let tops =
-                [ for id in ["command-palette";"search-tabs"] do
+                [ for id in ["command-palette";"search-tabs";"switch-groups"] do
                     let found = view.control.Controls.Find(id,true) |> Array.filter(fun control -> control :? SettingsShortcutInput)
                     assertTrue (found.Length=1 && entry.Contains found.[0]) (sprintf "%s is not on the page's first card, once" id)
                     yield entry.PointToClient(found.[0].PointToScreen(Point.Empty)).Y ]
-            assertTrue (tops.[0] < tops.[1]) "The window search comes before the palette on the first card"
-            assertTrue (not (entry.Contains next)) "The first card holds more than the window search and the palette"
+            assertTrue (tops.[0] < tops.[1] && tops.[1] < tops.[2]) "The start-here shortcuts are not in palette, windows, groups order"
+            assertTrue (not (entry.Contains next)) "The first card holds more than the palette, window search and group search"
         // The tab menu's and the settings' commands are given keys in the palette, not listed here.
         assertTrue (view.control.Controls.Find("rename-tab",true).Length=0 && view.control.Controls.Find("toggle-dim-inactive-groups",true).Length=0)
                    "The Shortcuts page lists commands the palette is for"
@@ -579,8 +681,13 @@ let main() =
         do
             let rec all (control:Control) = seq { yield control; for child in control.Controls do yield! all child }
             let boxes = all view.control |> Seq.choose(function :? SettingsShortcutInput as box -> Some box | _ -> None) |> List.ofSeq
-            // Tightly padded key caps keep three keys and the clear button within that width.
-            assertTrue (not boxes.IsEmpty && boxes |> List.forall(fun box -> box.Width=Dpi.scale SettingsShapes.editorWidth))
+            // Default shortcuts fit the standard box, which also makes room for its translated prompts.
+            let expectedWidth (box:SettingsShortcutInput) =
+                let promptWidth text =
+                    let size = TextRenderer.MeasureText(tr text,box.Font,Size.Empty,TextFormatFlags.NoPadding)
+                    size.Width+2*Dpi.scale 12
+                List.max [Dpi.scale SettingsShapes.editorWidth; promptWidth Strings.Shortcuts.pressShortcut; promptWidth Strings.Shortcuts.notSet]
+            assertTrue (not boxes.IsEmpty && boxes |> List.forall(fun box -> box.Width=expectedWidth box))
                        (sprintf "Shortcut boxes are not editor width: %A" (boxes |> List.map(fun box -> box.Width)))
             use image = new Bitmap(form.Width,form.Height)
             form.DrawToBitmap(image,Rectangle(Point.Empty,image.Size))
@@ -596,6 +703,16 @@ let main() =
         let leaderKeys = view.control.Controls.Find("leader-keys",true).[0] :?> SettingsTextInput
         let keysText = leaderKeys.Controls.[0] :?> TextBox
         leaderToggle.Checked <- true
+        if Localization.current()="en" then
+            let original = form.ClientSize
+            form.ClientSize <- Size(Dpi.scale 750,original.Height)
+            Application.DoEvents()
+            for id in ["leader-keys";"pause-in-full-screen"] do
+                let row = view.control.Controls.Find(id,true).[0].Parent :?> SettingsRow
+                let labels = row.GetControlFromPosition(0,0) :?> TableLayoutPanel
+                let note = labels.GetControlFromPosition(0,1)
+                assertTrue (note.Visible && note.Height<note.Font.Height*3/2) (sprintf "%s description wraps: %s" id note.Text)
+            form.ClientSize <- original
         for index,(keys,_) in List.indexed SettingsCatalog.leaderKeyPresets do
             let preset = view.control.Controls.Find(sprintf "leader-keys-preset-%d" index,true).[0] :?> Button
             preset.PerformClick()
@@ -649,6 +766,34 @@ let main() =
         command next Keys.Escape |> ignore
         assertTrue (not next.IsRecording && next.Shortcut=3623) "Esc cancels recording"
         assertTrue (not (ShortcutRecording.isActive())) "Cancelling a recording did not give the keys back"
+        // Another app's registered chord bypasses ProcessCmdKey. The recording hook must explain
+        // it, preserve the old shortcut, and leave the box listening for a different key.
+        next.StartRecording()
+        let captureField = typeof<SettingsShortcutInput>.GetFields(BindingFlags.Instance ||| BindingFlags.NonPublic) |> Array.find(fun field -> field.FieldType=typeof<ShortcutConflictCapture option>)
+        let capture = (captureField.GetValue(next) :?> ShortcutConflictCapture option).Value
+        use competitor = new Control()
+        let reserve keys =
+            let chord = Bemo.Win32.HotKeyShortcut(HotKeyControlCode=int16(SettingsShortcut.encode keys))
+            WinUserApi.RegisterHotKey(competitor.Handle,73,chord.RegisterHotKeyModifierFlags,chord.RegisterHotKeyVirtualKeyCode)
+        let blockedKeys =
+            [Keys.G;Keys.F9;Keys.F10;Keys.F11;Keys.F14]
+            |> List.map(fun key -> Keys.Control ||| Keys.Alt ||| Keys.Shift ||| key)
+            |> List.find reserve
+        try
+            assertTrue (capture.Handle(WindowMessages.WM_SYSKEYDOWN,blockedKeys)) "A competing registered hotkey escaped the recorder"
+            Application.DoEvents()
+            assertTrue (next.IsRecording && next.Shortcut=3623 && next.LastPressed=SettingsShortcut.encode blockedKeys
+                        && next.Message=Some(tr Strings.Shortcuts.inUseByAnotherApp)) "An occupied hotkey did not explain the refusal while preserving the old key"
+            assertTrue (capture.Handle(WindowMessages.WM_SYSKEYUP,blockedKeys)) "The blocked hotkey's release escaped"
+        finally WinUserApi.UnregisterHotKey(competitor.Handle,73) |> ignore
+        assertTrue (not (capture.Handle(WindowMessages.WM_SYSKEYDOWN,blockedKeys))) "A free key was swallowed by the conflict hook"
+        assertTrue (reserve blockedKeys) "The conflict probe leaked its temporary registration"
+        WinUserApi.UnregisterHotKey(competitor.Handle,73) |> ignore
+        command next blockedKeys |> ignore
+        assertTrue (not next.IsRecording && next.Message.IsNone) "A successful recording retained the previous conflict notice"
+        next.Shortcut <- 3623
+        hotKeys.["nextTab"] <- 3623
+        assertTrue (not (capture.Handle(WindowMessages.WM_SYSKEYDOWN,blockedKeys))) "A stopped recording still captured keys"
         next.StartRecording()
         command next (Keys.Control ||| Keys.OemCloseBrackets) |> ignore
         let expected = SettingsShortcut.encode (Keys.Control ||| Keys.OemCloseBrackets)
@@ -722,24 +867,24 @@ let main() =
         // Swapped and cleared shortcuts both come back to the catalog defaults.
         hotKeys.["nextTab"] <- 3621
         next.Shortcut <- 3621
-        let rec findButton text (control:Control) =
-            if control.Text=text then Some(control :?> Button)
-            else control.Controls |> Seq.cast<Control> |> Seq.tryPick (findButton text)
         let search = view.control.Controls.Find("search-tabs",true).[0] :?> SettingsShortcutInput
         assertTrue (search.Shortcut=0) "Explicitly cleared tab search shortcut was not preserved"
         hotKeys.["searchTabs"] <- 1568
         search.Shortcut <- 1568
         // A key given in the palette to a command the page does not list goes back to none as well.
         hotKeys.["rename-tab"] <- SettingsShortcut.encode (Keys.Control ||| Keys.Alt ||| Keys.F7)
-        // So does a key given to a window in the window search.
+        // So does a key given to a window in the window search, or to a group in Switch groups.
         windowKeys.Value <- [{ path= @"C:\Apps\Notes.exe"; title="Notes"; code=SettingsShortcut.encode (Keys.Control ||| Keys.Alt ||| Keys.F8) }]
-        let restoreButton = (findButton "Restore default shortcuts" view.control).Value
+        groupKeys.Value <- [{ ruleGroupId=""; groupToken=42; paths=[@"C:\Apps\Notes.exe"]; titles=["Notes"]; label="Notes"; code=SettingsShortcut.encode (Keys.Control ||| Keys.Alt ||| Keys.F9) }]
         assertTrue (restoreButton.AccessibleDescription=tr Strings.Shortcuts.restoreDefaultsHelp) "The reset button does not say what it resets"
         restoreButton.PerformClick()
         assertTrue windowKeys.Value.IsEmpty "Restore default shortcuts left a key given to a window"
+        assertTrue groupKeys.Value.IsEmpty "Restore default shortcuts left a key given to a group"
         assertTrue (hotKeys.["nextTab"]=3623 && hotKeys.["prevTab"]=3621 && next.Shortcut=3623 && previous.Shortcut=3621) "Restore default shortcuts"
         assertTrue (hotKeys.["rename-tab"]=0) "Restore default shortcuts left a key given in the palette"
         assertTrue (hotKeys.["searchTabs"]=1620 && search.Shortcut=1620) "Restore default must set tab search to Ctrl+Alt+T"
+        let switchGroups = view.control.Controls.Find("switch-groups",true).[0] :?> SettingsShortcutInput
+        assertTrue (hotKeys.["switchGroups"]=1607 && switchGroups.Shortcut=1607) "Restore default must set group search to Ctrl+Alt+G"
         let newTab = view.control.Controls.Find("new-tab",true).[0] :?> SettingsShortcutInput
         assertTrue (hotKeys.["newTab"]=1614 && newTab.Shortcut=1614) "Restore default must set new tab to Ctrl+Alt+N"
         hotKeys.["prevTab"] <- 3621
@@ -1043,6 +1188,24 @@ let main() =
         assertTrue (hoveredAction() = -1) "A row's actions stay after the pointer leaves it"
         list.SetExpanded(workspace,true)
         assertTrue (expandedRows=["Morning",true]) "Expanding a row is not reported"
+    do
+        use list = new SettingsTreeList([TreeListColumn("App",0,TextColumn);TreeListColumn("Tabs",80,CheckColumn)],Size=Size(Dpi.scale 500,Dpi.scale 160))
+        let app = TreeListItem("Steam++.exe",Glyph=WindowGlyph,Suffix=tr Strings.AppRules.differentPermissions,WarningTip=tr Strings.AppRules.permissionHint,Checks=[|None;Some true|])
+        let other = TreeListItem("Other")
+        list.Roots.AddRange([app;other])
+        list.Rebuild()
+        let hover row x =
+            let bounds = (list.RowBounds row).Value
+            let mouse = MouseEventArgs(MouseButtons.None,0,x,bounds.Top+bounds.Height/2,0)
+            typeof<SettingsTreeList>.GetMethod("OnMouseMove",BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public).Invoke(list,[|box mouse|]) |> ignore
+            typeof<SettingsTreeList>.GetField("tooltipText",BindingFlags.Instance ||| BindingFlags.NonPublic).GetValue(list) :?> string
+        let left = list.NameLeft app
+        let suffix = left+TextRenderer.MeasureText(app.Text,list.Font).Width+Dpi.scale 12
+        for x in [left-Dpi.scale 14;left+Dpi.scale 5;suffix] do
+            assertTrue (hover app x=app.WarningTip) "The permission tip missed the icon, name or warning"
+            assertTrue (hover other x="") "The permission tip stayed on another app"
+        for x in [5;370;460;498] do
+            assertTrue (hover app (Dpi.scale x)="") "The permission tip covered empty space or a checkbox"
     // The report view scrolls its full-height text box by pixels from the settings scrollbar.
     do
         use host = new Form(ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=Point(-20000,-20000),ClientSize=Size(300,200))
@@ -1084,14 +1247,23 @@ let main() =
         assertTrue (not button.IsPressed) "A disabled button looks pressed"
     do
         let mode = preferences.mode
-        use dialog = new SettingsAlertDialog(AlertKind.Info,tr Strings.Common.ok,tr Strings.General.exported,false)
+        use dialog = new SettingsAlertDialog(AlertKind.Warning,tr Strings.Common.ok,tr Strings.General.exported,false)
         dialog.StartPosition <- FormStartPosition.Manual
         dialog.Location <- Point(-20000,-20000)
         dialog.Show()
         for theme in [LightTheme;DarkTheme;LightTheme] do
             settings.updateAppearance(fun p -> {p with mode=theme})
             Application.DoEvents()
-            assertTrue (dialog.BackColor=(SettingsColors.current()).background && dialog.ForeColor=(SettingsColors.current()).text) "An open alert did not follow the theme"
+            let p = SettingsColors.current()
+            assertTrue (dialog.BackColor=p.background && dialog.ForeColor=p.text) "An open alert did not follow the theme"
+            let layout = dialog.Controls |> Seq.cast<Control> |> Seq.pick(function :? TableLayoutPanel as panel -> Some panel | _ -> None)
+            let glyph = layout.GetControlFromPosition(0,0)
+            use image = new Bitmap(glyph.Width,glyph.Height)
+            glyph.DrawToBitmap(image,Rectangle(Point.Empty,image.Size))
+            assertTrue (image.GetPixel(image.Width/3,image.Height/2).ToArgb()=p.warning.ToArgb()) "The alert did not paint the theme's warning colour"
+            if not SystemInformation.HighContrast then
+                let amber = Color.FromRGB(if theme=DarkTheme then 0xE8A33D else 0xB06A00)
+                assertTrue (p.usedGesture=amber && p.usedGesture<>p.warning) "Used gestures lost their distinct amber colour"
         dialog.Close()
         settings.updateAppearance(fun p -> {p with mode=mode})
     // App rules: a choice made for an app outlasts a change of the default for new apps.
@@ -1213,6 +1385,25 @@ let main() =
         assertTrue (apps() |> List.forall(fun app -> app.check tabs=Some true) && isOn installed.Head) "Turning on each app's tabs did not save them"
         form.PerformLayout()
         Application.DoEvents()
+        let allWindows = {id="locked";enabled=true;processPath=installed.Head;title="";alternatives=[];matchType= -1;field=AppOnly;groupId="project";groupName="Project"}
+        grouping.Add installed.Head |> ignore
+        let scanRule (rule:AppGroupingRule) dimmed =
+            settingValues.["appGroupingRules"] <- box [rule]
+            typeof<ProgramView>.GetMethod("populateNodes",BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(view,[||]) |> ignore
+            clock.Restart()
+            while not (listed installed.Head |> Option.exists(fun row -> row.Dimmed=dimmed)) && clock.ElapsedMilliseconds<5000L do
+                Application.DoEvents()
+                Threading.Thread.Sleep(20)
+            (listed installed.Head).Value
+        let locked = scanRule allWindows true
+        assertTrue (locked.Dimmed && not (locked.checkEnabled tabs) && not (locked.checkEnabled 2) && locked.check 2=Some true)
+                   "An app covered by an all-windows rule lost its read-only row or saved preference"
+        group locked
+        assertTrue (locked.check 2=Some true) "A disabled auto-group box was toggled"
+        let editable = scanRule {allWindows with field=WindowTitle;title="Home";matchType=3} false
+        assertTrue (not editable.Dimmed && editable.checkEnabled tabs && editable.checkEnabled 2) "A title rule left the app row disabled"
+        settingValues.["appGroupingRules"] <- box ([] : AppGroupingRule list)
+        grouping.Remove installed.Head |> ignore
         appWindow.Value <- IntPtr.Zero
         // Discovery reporting a change refreshes the page on its own, without switching away and back.
         appWindowsChanged.Trigger()
@@ -1243,6 +1434,14 @@ otepad.exe"]},
         Application.DoEvents()
         let rec all (control:Control) = seq { yield control; for child in control.Controls do yield! all child }
         assertTrue dialog.TopMost "Restore result could be covered by the windows being restored"
+        use longResult = new WorkspaceRestoreDialog(WorkspaceRestoreResult.Of("Long workspace",0,[for i in 1..40 -> "app.exe",sprintf "%d %s" i longTitle],[]))
+        longResult.StartPosition <- FormStartPosition.Manual
+        longResult.Location <- Point(-20000,-20000)
+        longResult.Show()
+        Application.DoEvents()
+        assertTrue (all longResult |> Seq.exists(function :? SettingsScrollBar as bar -> bar.Visible | _ -> false)) "A long restore result did not use the shared scrollbar"
+        assertTrue (all longResult |> Seq.forall(function :? ScrollableControl as panel -> not panel.AutoScroll | _ -> true)) "A restore result retained a system scrollbar"
+        longResult.Close()
         let marks = all dialog |> Seq.choose(function :? RestoreMark as mark -> Some(mark.State,mark.Active) | _ -> None) |> Seq.truncate 3 |> List.ofSeq
         assertTrue (marks=[Restored,true;NotFound,true;Failed,true]) (sprintf "Restore states lack their marks: %A" marks)
         // A clean restore shows only its restored count, not states with none in them.
@@ -1268,6 +1467,7 @@ otepad.exe"]},
         image.Save(Path.Combine(__SOURCE_DIRECTORY__,"Debug",sprintf "workspace-restore-%A.png" mode))
         let launchButton() = all dialog |> Seq.tryFind(fun control -> control.Name="launch-apps")
         assertTrue (launchButton() |> Option.exists(fun button -> button.Text=tr (Strings.Workspaces.launchApps 2))) "Restore result did not offer to launch the apps that are not running"
+        assertTrue finish.Value.IsNone "On-demand launch started before the user clicked"
         (launchButton().Value :?> Button).PerformClick()
         assertTrue (launchButton() |> Option.exists(fun button -> not button.Enabled && button.Text=tr (Strings.Workspaces.launchingApps 2)) && finish.Value.IsSome)
                    "Launching apps did not show that it is under way"
@@ -1276,6 +1476,18 @@ otepad.exe"]},
         assertTrue (dialog.Result.restored=19 && dialog.Result.missing.IsEmpty && dialog.Result.failed.Length=2 && launchButton().IsNone)
                    (sprintf "Restore result was not updated after launching apps: %A" dialog.Result)
         dialog.Close()
+        let mutable attempts = 0
+        let autoStart _ shown =
+            attempts <- attempts+1
+            shown (WorkspaceRestoreResult.Of("Workspace 4",19,[],[]))
+        use automatic = new WorkspaceRestoreDialog({partial with launchable=["editor.exe"]},autoStart,autoLaunch=true)
+        automatic.StartPosition <- FormStartPosition.Manual
+        automatic.Location <- Point(-20000,-20000)
+        automatic.Show()
+        Application.DoEvents()
+        assertTrue (attempts=1 && automatic.Result.restored=19 && automatic.Result.missing.IsEmpty)
+                   "Automatic launch did not retry once and show the updated result"
+        automatic.Close()
     // Application mappings stay below the app list and save without a dialog.
     for mode in [LightTheme;DarkTheme] do
         handMade.Value <- draggedTogether()
@@ -1319,9 +1531,24 @@ otepad.exe"]},
                    "App rules or Groups across apps has no explanation beside its heading"
         // Groups across apps is part of App rules: its heading is a step below the page's.
         let groupingCaption = descendants groupView |> Seq.find(fun control -> control.Name="grouping-caption")
-        assertTrue (groupingCaption.Font.Size < SettingsUi.sectionFont().Size && not groupingCaption.Font.Bold)
+        assertTrue (groupingCaption.Font.Size < SettingsUi.sectionFont().Size && groupingCaption.Font.Bold)
                    "Groups across apps has a heading as large as the page's"
         let tree = descendants groupView |> Seq.pick(function :? SettingsTreeList as list when list.Name<>"dragged-groups" -> Some list | _ -> None)
+        // A dragged condition reserves its full height and pushes the add button beyond the slot.
+        do
+            use preview = new SettingsTreeList([TreeListColumn("",500,TextColumn)],Width=600,Height=200)
+            let target = TreeListItem("",ChipAdd=true,ChipMenu=true)
+            preview.Roots.Add target
+            preview.Rebuild()
+            let field name value = typeof<SettingsTreeList>.GetField(name,BindingFlags.Instance ||| BindingFlags.NonPublic).SetValue(preview,value)
+            let origin = Rectangle(40,10,180,48)
+            field "chipOrigin" (box origin)
+            field "chipDragging" (box true)
+            field "chipTarget" (box target)
+            let add = preview.ChipAddBounds(target).Value
+            let slot = typeof<SettingsTreeList>.GetField("chipSlot",BindingFlags.Instance ||| BindingFlags.NonPublic).GetValue(preview) :?> Rectangle
+            assertTrue (slot.Size=origin.Size && add.Left>slot.Right) "The drag placeholder overlaps the add button or loses the condition's height"
+        assertTrue tree.AllowChipMove "Grouping rule chips cannot be moved between groups"
         let draggedTree = descendants groupView |> Seq.pick(function :? SettingsTreeList as list when list.Name="dragged-groups" -> Some list | _ -> None)
         /// App rules' own list, whose apps open to their windows, keeps its chevrons.
         let appListShowsExpanders (view:ISettingsView) =
@@ -1404,7 +1631,7 @@ otepad.exe"]},
                 |> Seq.find(fun point -> tree.ItemAt(point) |> Option.exists(fun row -> obj.ReferenceEquals(row,item))
                                          && not(isNull (hit.Invoke(tree,[|box point|]))))
             let mouse = new MouseEventArgs(MouseButtons.Left,1,point.X,point.Y,0)
-            for method in ["OnMouseMove";"OnMouseDown"] do
+            for method in ["OnMouseMove";"OnMouseDown";"OnMouseUp"] do
                 typeof<SettingsTreeList>.GetMethod(method,BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public).Invoke(tree,[|box mouse|]) |> ignore
         // The "+" after a group's apps lists the apps that can join it.
         let menu = groupView.AddMenu
@@ -1414,8 +1641,13 @@ otepad.exe"]},
         assertTrue (menu.Applications.Length=2) "Running application choices did not merge same-name executables across directories"
         // A scan of the windows really running may have come in meanwhile: list known apps first.
         let clickAdd row =
-            menu.UpdateApplications [selectedPath;@"C:\Apps\browser.exe"]
+            menu.UpdateApplications []
+            let previous = menu.Choice
             pressChipPart "chipAddAt" row
+            let wait = Diagnostics.Stopwatch.StartNew()
+            while menu.Choice=previous && wait.ElapsedMilliseconds<3000L do
+                Application.DoEvents()
+                Threading.Thread.Sleep(5)
         let pick path =
             let choice = menu.Choice.Value
             choice.SelectedIndex <- Array.findIndex (AppIdentity.same path) menu.Shown
@@ -1432,7 +1664,7 @@ otepad.exe"]},
         // nothing until an app is picked: no row to fill in.
         let addBox = tree.RectangleToScreen((tree.ChipAddBounds tree.Roots.[0]).Value)
         assertTrue (menu.Choice.Value.DropDownAnchor=Some addBox && menu.DropDown |> Option.exists(fun window -> window.Visible)
-                    && menu.Shown.Length=2 && menu.Choice.Value.ItemText(2)=tr Strings.AppRules.browseApplication
+                    && Array.exists (AppIdentity.same selectedPath) menu.Shown && menu.Choice.Value.ItemText(menu.Shown.Length)=tr Strings.AppRules.browseApplication
                     && saved().IsEmpty && tree.Roots.[0].Children.Count=0)
                    "The plus did not open the app list below itself, or it lacks Browse"
         pick selectedPath
@@ -1450,10 +1682,9 @@ otepad.exe"]},
         let appList = descendants view.control |> Seq.pick(function :? SettingsTreeList as list -> Some list | _ -> None)
         let clock = Diagnostics.Stopwatch.StartNew()
         let mapped() = appList.Roots |> Seq.tryFind(fun row -> match row.Tag with :? string as path -> AppIdentity.same path selectedPath | _ -> false)
-        // An app in a group is set there: it has tabs, and App rules no longer lists it, where its
-        // tabs could be turned off and contradict the group.
-        while (mapped()).IsSome && clock.ElapsedMilliseconds<5000L do Application.DoEvents(); Threading.Thread.Sleep(20)
-        assertTrue ((mapped()).IsNone && rules.Value.getIsTabbingEnabledForProcess selectedPath) "An app added to a group stayed in App rules or has no tabs"
+        let locked() = mapped() |> Option.exists(fun row -> row.Dimmed && not (row.checkEnabled 1) && not (row.checkEnabled 2))
+        while not (locked()) && clock.ElapsedMilliseconds<5000L do Application.DoEvents(); Threading.Thread.Sleep(20)
+        assertTrue (locked() && rules.Value.getIsTabbingEnabledForProcess selectedPath) "Adding an app to a group did not keep its row read-only with tabs enabled"
         (button groupView (tr Strings.AppRules.addGroup)).PerformClick()
         assertTrue (tree.Roots.Count=2 && tree.Roots.[1].Text="" && targets().[1].name=Localization.plain (Strings.AppRules.newGroup 2))
                    "A second group is not stored numbered after the first"
@@ -1467,19 +1698,29 @@ otepad.exe"]},
         // title, window class or command line matches, asked for in a dialog; and, set apart
         // last, leaving the group.
         let conditionMenu = groupView.ConditionMenu
+        do
+            let row = tree.Roots.[1]
+            tree.EnsureVisible row
+            let bounds = tree.ChipMenuBounds(row,0).Value
+            let mouse = MouseEventArgs(MouseButtons.Right,1,bounds.X+bounds.Width/2,bounds.Y+bounds.Height/2,0)
+            typeof<SettingsTreeList>.GetMethod("OnMouseDown",BindingFlags.Instance ||| BindingFlags.NonPublic ||| BindingFlags.Public).Invoke(tree,[|box mouse|]) |> ignore
+            assertTrue (conditionMenu.DropDown |> Option.exists(fun menu -> menu.Visible)) "Right-clicking a rule chip did not open its menu"
+            assertTrue (not tree.Capture) "Right-clicking a rule started a drag"
+            conditionMenu.DropDown.Value.Close()
         let chooseCondition index =
             pressChipPart "chipAt" tree.Roots.[1]
             assertTrue (conditionMenu.DropDown |> Option.exists(fun window -> window.Visible)
-                        && conditionMenu.Choice.Value.ItemText(4)=tr Strings.AppRules.removeFromGroup
-                        && conditionMenu.Choice.Value.SeparatorsBefore=[4]
-                        && conditionMenu.Choice.Value.SelectedIndex=(match saved().Head.field with AppOnly -> 0 | WindowTitle -> 1 | CommandLine -> 2 | WindowClass -> 3)
+                        && conditionMenu.Choice.Value.ItemText(5)=tr Strings.AppRules.removeFromGroup
+                        && conditionMenu.Choice.Value.SeparatorsBefore=[5]
+                        && conditionMenu.Choice.Value.SelectedIndex=(match saved().Head.field with AppOnly -> 0 | WindowTitle -> 1 | CommandLine -> 2 | WindowClass -> 3 | RuleField.TabTitle -> 4)
                         && conditionMenu.Choice.Value.ItemText(1).StartsWith(tr Strings.AppRules.windowTitle)
                         && conditionMenu.Choice.Value.ItemText(2).StartsWith(tr Strings.AppRules.commandLine)
                         && conditionMenu.Choice.Value.ItemText(3).StartsWith(tr Strings.AppRules.windowClass)
                         && conditionMenu.Choice.Value.ItemText(2)=tr (Strings.AppRules.conditionChoice (tr Strings.AppRules.commandLine))
-                        && (conditionMenu.DropDown.Value.Items |> Seq.cast<ToolStripItem>
+                        && conditionMenu.DropDown.Value.AccessibleName=tr Strings.AppRules.menuHeading
+                        && not (conditionMenu.DropDown.Value.Items |> Seq.cast<ToolStripItem>
                             |> Seq.exists(function :? ToolStripControlHost as host -> (host.Control :? Label) && host.Control.Text=tr Strings.AppRules.menuHeading | _ -> false)))
-                       "Pressing a chip did not open its menu under a heading, the menu cannot remove the app, that is not set apart, the current choice is not marked, or the fields are out of order"
+                       "Pressing a chip did not open its menu directly on the choices, the menu cannot remove the app, that is not set apart, the current choice is not marked, or the fields are out of order"
             // Taken as from the list, so the current choice acts again.
             conditionMenu.Choice.Value.Choose index
         /// Drives the modal condition dialog once it opens, from a timer inside its loop; the
@@ -1499,6 +1740,17 @@ otepad.exe"]},
             act()
             driven
         let press (button:IButtonControl) = (button :?> Button).PerformClick()
+        use alternatives = new RuleConditionDialog("Rules","Window title","","",["Store";"Settings";"Calculator"],3,"",fun _ _ -> None)
+        let clickExample (example:LinkLabel) =
+            let args = LinkLabelLinkClickedEventArgs(example.Links.[0])
+            typeof<LinkLabel>.GetMethod("OnLinkClicked",BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(example,[|box args|]) |> ignore
+        clickExample alternatives.Examples.[0]
+        clickExample alternatives.Examples.[2]
+        clickExample alternatives.Examples.[0]
+        assertTrue (alternatives.Pattern.Lines=[|"Store";"Calculator"|] && alternatives.Patterns=["Store";"Calculator"])
+                   "Clicking titles did not append distinct editable lines in order"
+        alternatives.Pattern.Text <- "Calc"
+        assertTrue (alternatives.Patterns=["Calc"]) "Editing the input left a hidden alternative"
         // No tip on hover: the heading's (i) says what the chips do.
         assertTrue (tree.Roots.[1].ChipMenu && tree.Roots.[1].ChipTip=""
                     && descendants groupView |> Seq.forall(fun control -> control.Name<>"rule-condition"))
@@ -1516,25 +1768,46 @@ otepad.exe"]},
                             && dialog.Hint.Text=tr Strings.AppRules.windowTitleHint)
                            (sprintf "The condition dialog did not open ready for a pattern, or does not say what the field is: %s" dialog.Text)
                 let heading = descendants dialog |> Seq.find(fun control -> control.Name="rule-examples-heading")
+                assertTrue (dialog.Pattern.AccessibleName=tr Strings.AppRules.windowTitle &&
+                            dialog.Pattern.AccessibleDescription=dialog.Hint.Text && dialog.Method.AccessibleName=tr Strings.Workspaces.matchMethod)
+                           "The rule editor did not expose the translated field, hint and match method"
                 assertTrue (heading.Text=tr (if dialog.Examples.IsEmpty then Strings.AppRules.noOpenWindows else Strings.AppRules.openWindowsNow) && heading.Text<>"")
                            "The dialog does not say whose values it lists, or that there are none"
                 dialog.Examples |> List.tryHead |> Option.iter(fun example ->
-                    typeof<Label>.GetMethod("OnClick",BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(example,[|box EventArgs.Empty|]) |> ignore
+                    clickExample example
                     assertTrue (dialog.Pattern.Text=example.Text && example.Text<>"") "Clicking a listed value did not put it in the pattern"
                     dialog.Pattern.Text <- "")
                 press dialog.AcceptButton
                 assertTrue (dialog.Visible && dialog.Status.Text=tr Strings.AppRules.requiredTitle && saved().Head.field=AppOnly)
                            "OK with no pattern closed the dialog, saved, or did not ask for one"
-                dialog.Pattern.Text <- "Anki"
+                assertTrue (dialog.Pattern.AccessibleDescription=dialog.Status.Text) "The rule editor still announced the hint instead of the error"
+                dialog.Pattern.Lines <- [|"Anki";"Settings";"Calculator";"Notepad"|]
+                assertTrue (dialog.Pattern.AccessibleDescription=dialog.Hint.Text) "The rule editor kept an outdated error after typing"
+                let bar = descendants dialog |> Seq.pick(fun control -> match control with :? SettingsScrollBar as bar -> Some bar | _ -> None)
+                assertTrue (bar.Visible && dialog.Pattern.ScrollBars=ScrollBars.None) "Overflowing conditions should use the settings scrollbar"
+                key bar Keys.End
+                assertTrue (WinUserApi.SendMessage(dialog.Pattern.Handle,EditControlMessages.EM_GETFIRSTVISIBLELINE,IntPtr.Zero,IntPtr.Zero).ToInt32()>0) "The settings scrollbar did not move the text"
+                dialog.Pattern.Lines <- [|"1";"2";"3";"4";"5";"6";"7";"8"|]
+                assertTrue (bar.LineStep=1) "Rule condition scrollbar should scroll one line per arrow press"
+                key bar Keys.Home
+                let firstLineNow() = WinUserApi.SendMessage(dialog.Pattern.Handle,EditControlMessages.EM_GETFIRSTVISIBLELINE,IntPtr.Zero,IntPtr.Zero).ToInt32()
+                assertTrue (firstLineNow()=0) "Home key did not scroll rule pattern back to top"
+                key bar Keys.Down
+                assertTrue (firstLineNow()=1) (sprintf "Down arrow scrolled %d lines instead of 1" (firstLineNow()))
+                WinUserApi.SendMessage(dialog.Pattern.Handle,0x020A,IntPtr(-120 <<< 16),IntPtr.Zero) |> ignore
+                assertTrue (firstLineNow()>1) "Mouse wheel over rule pattern did not scroll the editor"
+                dialog.Pattern.Lines <- [|"Anki";"Settings";"Calculator"|]
+                assertTrue (not bar.Visible) "A scrollbar remained for three visible conditions"
+                assertTrue (dialog.Pattern.ClientSize.Height >= 3 * dialog.Pattern.Font.Height) "Three patterns do not fit in the editor"
                 press dialog.AcceptButton) (fun () -> chooseCondition 1)
-        assertTrue (opened && saved().Length=1 && saved().Head.field=WindowTitle && saved().Head.title="Anki" && saved().Head.matchType=3
+        assertTrue (opened && saved().Length=1 && saved().Head.alternatives=["Settings";"Calculator"] && saved().Head.field=WindowTitle && saved().Head.title="Anki" && saved().Head.matchType=3
                     && tree.Roots.[1].Chips.Head.Note<>"")
                    (sprintf "A title condition was not saved from the dialog: %A" (saved() |> List.map(fun rule -> rule.field,rule.title,rule.matchType)))
         // The field it has comes back as saved; a pattern that cannot be compiled is refused and
         // said, and Cancel leaves the rule as it was.
         let opened =
             withDialog (fun dialog ->
-                assertTrue (dialog.MatchType=3 && dialog.Pattern.Text="Anki" && dialog.Status.Text="") "A chip's condition did not come back as saved"
+                assertTrue (dialog.MatchType=3 && dialog.Pattern.Lines=[|"Anki";"Settings";"Calculator"|] && dialog.Status.Text="") "A chip's condition did not come back as saved"
                 dialog.Pattern.Text <- "("
                 dialog.Method.SelectedIndex <- 4
                 assertTrue (dialog.MatchType=4) "The last way offered is not the regular expression"
@@ -1573,8 +1846,8 @@ otepad.exe"]},
             assertTrue (tip=tr Strings.AppRules.enabled && point.X>tree.ClientSize.Width-Dpi.scale 100)
                        (sprintf "The Enabled box is not beside the buttons or has no hover tip: %A at %A" tip point)
         clock.Restart()
-        while (mapped()).IsNone && clock.ElapsedMilliseconds<5000L do Application.DoEvents(); Threading.Thread.Sleep(20)
-        assertTrue (mapped() |> Option.exists(fun row -> row.check 1=Some true && row.check 2=Some false)) "An app whose group was turned off did not come back to App rules"
+        while (mapped() |> Option.forall(fun row -> row.Dimmed)) && clock.ElapsedMilliseconds<5000L do Application.DoEvents(); Threading.Thread.Sleep(20)
+        assertTrue (mapped() |> Option.exists(fun row -> not row.Dimmed && row.checkEnabled 2 && row.check 1=Some true && row.check 2=Some false)) "Disabling the group did not unlock the app row"
         form.PerformLayout()
         Application.DoEvents()
         assertTrue (not tree.ShowHeader && tree.ItemAt(Point(Dpi.scale 20,Dpi.scale 4)).IsSome) "Groups across apps still opens with a heading row"
@@ -1593,8 +1866,8 @@ otepad.exe"]},
         do
             let dragged = handMade.Value
             menu.UpdateApplications []
-            handMade.Value <- [4712,"",[Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.Windows,"notepad.exe"),"Closed notes",IntPtr.Zero,true;
-                                        "NOT-RUNNING-APP.EXE","",IntPtr.Zero,true]]
+            handMade.Value <- [4712,"",[Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.Windows,"notepad.exe"),"Closed notes",IntPtr.Zero,GroupRestoreStatus.Remembered;
+                                        "NOT-RUNNING-APP.EXE","",IntPtr.Zero,GroupRestoreStatus.Remembered]]
             groupView.Reload()
             let row = draggedTree.Roots |> Seq.find(fun row -> row.Glyph=TabsGlyph)
             assertTrue (row.Chips |> List.map(fun chip -> chip.Text)=["Closed notes";"NOT-RUNNING-APP.EXE"]
@@ -1602,8 +1875,10 @@ otepad.exe"]},
                        "A closed window of an app not running had no icon, or not a grey one"
             // A dragged group with a colour shows it as a dot in place of its mark.
             let chosen = PaletteColor Theme.tabColorOrder.Head
-            handMade.Value <- [4713,Theme.formatTabColor chosen,["NOTEPAD.EXE","Notes - Notepad",IntPtr.Zero,true;"EXPLORER.EXE","Downloads",IntPtr.Zero,true]]
+            handMade.Value <- [4713,Theme.formatTabColor chosen,["NOTEPAD.EXE","Notes - Notepad",IntPtr.Zero,GroupRestoreStatus.Remembered;"EXPLORER.EXE","Downloads",openWindow.Handle,GroupRestoreStatus.Temporary]]
             groupView.Reload()
+            assertTrue (draggedTree.Roots.[0].Chips.[1].Note=tr Strings.AppRules.temporaryGroup)
+                       "A temporary group member showed the duplicate title warning"
             assertTrue (draggedTree.Roots.Count=1 && draggedTree.Roots.[0].Swatch=Some(Theme.tabColor false chosen) && draggedTree.Roots.[0].Glyph=NoGlyph)
                        "A dragged group's colour is not shown as a dot on its row"
             handMade.Value <- dragged
@@ -1617,6 +1892,13 @@ otepad.exe"]},
                     && tree.Roots |> Seq.forall(fun row -> row.Glyph<>TabsGlyph))
                    "Dragged groups are not in a folded panel of their own with a counted heading"
         // The heading's chevron is a button of its own, pointing the way the panel is.
+        let caption = descendants draggedHeader |> Seq.find(fun control -> control.Name="dragged-caption")
+        let captionEvent name =
+            typeof<Control>.GetMethod(name,BindingFlags.Instance ||| BindingFlags.NonPublic).Invoke(caption,[|box EventArgs.Empty|]) |> ignore
+        captionEvent "OnMouseEnter"
+        assertTrue (caption.ForeColor=(if SystemInformation.HighContrast then SystemColors.HotTrack else (SettingsColors.current()).accentText)) "The clickable heading did not highlight on hover"
+        captionEvent "OnMouseLeave"
+        assertTrue (caption.ForeColor=(SettingsColors.current()).text && not groupView.DraggedOpen) "Leaving the heading did not restore its resting state"
         let draggedToggle = descendants draggedHeader |> Seq.pick(function :? SettingsExpanderButton as button when button.Name="dragged-toggle" -> Some button | _ -> None)
         assertTrue (not draggedToggle.Open) "The folded panel's chevron points as if it were open"
         groupView.DraggedOpen <- true
@@ -1709,7 +1991,7 @@ otepad.exe"]},
         Application.DoEvents()
         tree.Focus() |> ignore
         // An app leaves its group from its chip's menu.
-        chooseCondition 4
+        chooseCondition 5
         assertTrue (saved().IsEmpty && targets().Length=2) "Removing an app's chip deleted the group or kept the app"
         groupView.Reload()
         assertTrue (tree.Roots |> Seq.filter(fun row -> row.Glyph<>TabsGlyph) |> Seq.length=2 && tree.Roots.[1].Chips.IsEmpty) "An empty group was lost on reload"

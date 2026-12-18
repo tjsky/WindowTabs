@@ -31,13 +31,84 @@ type WindowDecorator = {
         )
 
     member this.shouldShowInside = 
-        use decoratorOutsideRegion = new Rgn(this.outsideBounds)
-        use decoratorInsideRegion = new Rgn(this.insideBounds)
-        this.monitorBounds.any <| fun monitorBounds ->
-            use monitorRegion = new Rgn(monitorBounds)
-            use onMonitorInsideRegion = monitorRegion.intersect(decoratorInsideRegion)
-            use onMonitorOutsideRegion = monitorRegion.intersect(decoratorOutsideRegion)
-            onMonitorInsideRegion.box.height > onMonitorOutsideRegion.box.height
+        let inside,outside = this.insideBounds,this.outsideBounds
+        let heightOn (area:Rect) (row:Rect) =
+            // CreateRectRgn also normalizes reversed edges on very narrow windows.
+            if max area.left (min row.left row.right) >= min area.right (max row.left row.right) then 0
+            else max 0 (min area.bottom row.bottom - max area.top row.top)
+        this.monitorBounds.any(fun area -> heightOn area inside > heightOn area outside)
+
+    /// A row wide enough to reach both upper corners sits on the straight part of the frame.
+    member this.topPlacement(contentWidth:int, ?keepInside:bool) : TabStripPlacment =
+        // Move inside immediately, but wait for spare room before moving back out.
+        let hold = defaultArg keepInside false &&
+                   { this with windowBounds=this.windowBounds.move(0,-Dpi.scale 8) }.shouldShowInside
+        if this.shouldShowInside || hold then { showInside=true; bounds=this.insideBounds }
+        else
+            let width = this.windowBounds.width
+            let corner = min (Dpi.scale 8) (max 0 ((width-1)/2))
+            let bounds =
+                if this.decoratorIndentNormal < corner && contentWidth > width-2*corner then
+                    { this with decoratorIndentNormal=corner }.outsideBounds
+                else this.outsideBounds
+            { showInside=false; bounds=bounds }
+
+    member private this.outsideBoundsBottom =
+        let rect = this.windowBounds
+        let indent = this.decoratorIndentNormal
+        Rect(
+            Pt(rect.x + indent, rect.y + rect.height - this.decoratorHeightOffset),
+            Sz(rect.width - 2 * indent, this.decoratorHeight)
+        )
+
+    /// Over the window's lower edge. Its tabs reach the row's last row, which therefore lies on the
+    /// window's last row: the title-bar row above can hang a blank row over the edge, this one cannot.
+    member private this.insideBoundsBottomOn(limitBottom:int option) =
+        let rect = this.windowBounds
+        let indent = this.decoratorIndentNormal
+        let bottom = match limitBottom with Some edge -> min rect.bottom edge | None -> rect.bottom
+        let y = max rect.top (bottom - this.decoratorHeight)
+        Rect(
+            Pt(rect.x + indent, y),
+            Sz(rect.width - 2 * indent, this.decoratorHeight)
+        )
+
+    member private this.insideBoundsBottom = this.insideBoundsBottomOn None
+
+    member private this.ownerArea =
+        let source = this.windowBounds
+        let overlap (area:Rect) =
+            let shared = source.intersection area
+            int64 shared.width * int64 shared.height
+        let touching = this.monitorBounds.list |> List.filter(fun area -> overlap area > 0L)
+        match touching with
+        | [] -> None
+        | _ -> Some(List.maxBy overlap touching)
+
+    member private this.shouldShowInsideBottom =
+        let inside,outside = this.insideBoundsBottom,this.outsideBoundsBottom
+        let heightOn (area:Rect) (row:Rect) =
+            if max area.left (min row.left row.right) >= min area.right (max row.left row.right) then 0
+            else max 0 (min area.bottom row.bottom - max area.top row.top)
+        match this.ownerArea with
+        | Some area -> outside.bottom > area.bottom || heightOn area inside > heightOn area outside
+        | None -> this.monitorBounds.any(fun area -> heightOn area inside > heightOn area outside)
+
+    /// A row at the bottom of the window, mirroring topPlacement logic.
+    member this.bottomPlacement(contentWidth:int, ?keepInside:bool) : TabStripPlacment =
+        let hold = defaultArg keepInside false &&
+                   { this with windowBounds=this.windowBounds.move(0,Dpi.scale 8) }.shouldShowInsideBottom
+        if this.shouldShowInsideBottom || hold then
+            let limit = this.ownerArea |> Option.map(fun area -> area.bottom)
+            { showInside=true; bounds=this.insideBoundsBottomOn limit }
+        else
+            let width = this.windowBounds.width
+            let corner = min (Dpi.scale 8) (max 0 ((width-1)/2))
+            let bounds =
+                if this.decoratorIndentNormal < corner && contentWidth > width-2*corner then
+                    { this with decoratorIndentNormal=corner }.outsideBoundsBottom
+                else this.outsideBoundsBottom
+            { showInside=false; bounds=bounds }
 
     /// Prefer the chosen outside edge; an inset overlay keeps snapped windows reachable.
     /// `position`: where the column was dragged to, as a share of the height left beside it,

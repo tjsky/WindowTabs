@@ -13,20 +13,30 @@
 Browser-style tabs for your desktop windows. Group windows from any apps and switch
 between them with a click or a shortcut.
 
+> [!NOTE]
+> This is a fork of [leafOfTree/WindowTabs](https://github.com/leafOfTree/WindowTabs), which
+> continues [Maurice Flanagan's original](https://github.com/mauricef/WindowTabs). Report issues
+> and send pull requests here rather than upstream.
+
+**Beta preview · v2026.12.17-beta.1** — Try group templates, bottom tabs, multiple split views,
+custom group borders and taskbar recovery. See the [preview notes](CHANGELOG.md#v20261217-beta1--2026-12-17-preview).
+
 [![Downloads](https://img.shields.io/github/downloads/tjsky/windowtabs/total)](https://github.com/tjsky/WindowTabs/releases)
 [![Build](https://github.com/tjsky/WindowTabs/actions/workflows/build.yml/badge.svg)](https://github.com/tjsky/WindowTabs/actions/workflows/build.yml)
 
 > [!NOTE]
-> This is a fork of [leafOfTree/WindowTabs](https://github.com/leafOfTree/WindowTabs), which
-> continues [Maurice Flanagan's original](https://github.com/mauricef/WindowTabs). It adds
-> five-language support and the resource fixes from
-> [pull request #129](https://github.com/leafOfTree/WindowTabs/pull/129). Report issues and send
-> pull requests here rather than upstream.
-
-> [!IMPORTANT]
-> **v2026.11.11**: five languages — English, 简体中文, 繁體中文, 日本語 and العربية — chosen at
-> the bottom left of Settings, and lower idle memory and CPU use. Support now charts what the
-> app uses over the last hour and the last day. [What's changed →](CHANGELOG.md)
+> **What's new in [v2026.11.20](CHANGELOG.md#v20261120--2026-11-20)**: 
+> A major redesign since the previous stable release, v2025.06.30: reworked tab styles
+> and colours, redesigned settings and menus, and new ways to organize and switch windows.
+>
+> - **Flexible grouping:** group windows by app, title, window class or command line, with rules spanning multiple apps.
+> - **More ways to switch:** use keyboard shortcuts, mouse scrolling, gestures, window search or the Alt+Tab replacement.
+> - **Split view:** arrange windows side by side or stacked within a tab group.
+> - **Command palette:** find and run actions or change settings by typing their names.
+> - **Group editing:** select, move and close multiple tabs, and organize groups visually.
+> - **Workspaces:** save groups and window positions, then restore them and launch missing apps.
+>
+> [See all changes →](CHANGELOG.md)
 
 <a href="docs/images/light.png"><img src="docs/images/light-rounded.svg" width="600" alt="Light tabs grouping three File Explorer windows" /></a>
 
@@ -38,8 +48,11 @@ Download `WindowTabs.exe` from
 [Releases](https://github.com/tjsky/WindowTabs/releases) and run it.
 It runs in the system tray.
 
-- **Group windows:** drag a tab onto another window's tab bar. Drag it away to ungroup.
-- **Group an app automatically:** right-click its tab → **Enable auto-grouping**.
+- Hover over the tab bar to reveal **+** and click it to open another window of the current app. Under **Settings → Appearance → Show new tab button** you can choose **Never**, **On hover** (default), or **Always**.
+- Right-click **+** to find an existing window by title or app name and add it to the group.
+- You can also drag a tab onto another tab bar to group windows, or drag it away to ungroup.
+- **Work with several tabs:** Ctrl-click to select tabs or Shift-click to select a range. Drag any selected tab to move the selection together.
+- **Group an app automatically:** right-click its tab → **Auto-group windows**.
 - **Put the tabs where you like:** hold the right mouse button on a tab and drag the tabs
   along the window's edge, across the top or down the side. New windows of that app start
   there; **Align tabs** in the tab menu puts them back.
@@ -47,26 +60,58 @@ It runs in the system tray.
   (see [Command palette](#command-palette-and-command-line)).
 - **Settings:** right-click a tab or the tray icon.
 
-Grouped windows move and resize together. Tabs hide on maximized windows; point at
-the top edge to show them, or set **Auto-hide tabs** to **Never**.
+Enable **Show group borders** in Appearance to outline groups of two or more
+windows by default. To turn the border on or off for just one group, right-click
+a tab, choose **Group border**, and toggle **Show border for this group**.
+This works even when the global switch is off. **Use global settings** restores
+the global visibility, appearance and behavior settings. When borders are enabled globally, **Default group border**
+shows the current style. Choose **Edit** to change it for all groups that
+follow the default. Inactive groups use half the selected
+opacity. Turn on **Hide rather than dim inactive borders** under **Behavior**
+in the default border editor or in an individual group’s border editor.
+Turn on **Include tab bar** in the default border editor or in an individual
+group’s border editor to follow the outline of an external tab bar. When it retracts, the border follows the window alone.
+Pinning temporarily replaces the group border with the pin outline.
+
+Right-click a tab and choose **Group border** to preview a thickness of 0–24 px,
+opacity of 1–100%, and a color from the palette or a six-digit HEX value such
+as `#2864DC`. **Use group color** follows the saved group color and falls back
+to the app accent. Zero thickness hides the border.
+
+**Match window corners** estimates the corner radius from Windows’ corner preference
+and the window’s position. Turn off **Match window corners** to choose a fixed radius of 0–64 px.
+Maximized windows use square corners and full-screen windows hide the group
+border. **Reset** in the global editor restores 2 px, automatic corners,
+full opacity and group color. Choose **Use global settings** on an individual
+group to clear its override and follow future changes.
+Drag the title bar to move the editor. It stays open when you switch windows.
+Changes save automatically. Click × or press Enter or Esc to close. The border
+style is saved with the group’s layout in workspaces and restored sessions.
+
+By default, grouped windows move and resize together. To keep their individual sizes
+and positions, right-click a tab → **Window behavior** → **Keep each window’s size and position**.
+Tabs hide on maximized windows; point at the tab edge to show them, or set **Auto-hide tabs**
+to **Never**.
 
 ## Shortcuts
 
 | Action | Default |
 | --- | --- |
 | Next / previous tab | Ctrl + Alt + → / ← |
-| Tab 1–9 | Ctrl + 1–9 (or Alt) |
+| Tab 1–9 | Ctrl + 1–9 |
 | Search tabs | Ctrl + Alt + T; Alt + Enter on a window gives it a key of its own |
 | New window of the current app | Ctrl + Alt + N |
 | Switch tabs with the mouse | Scroll over the tab bar, or Shift + scroll over the window |
 | Move the current tab | Ctrl + scroll over the tab bar |
 | Close a tab | Ctrl + Alt + W, or middle-click |
 
-Change any shortcut under **Settings → Shortcuts**. If Ctrl/Alt + number conflicts
-with an app, turn it off for that app from the tab's right-click menu.
+Change the main shortcuts under **Settings → Shortcuts**. To assign a shortcut to any
+command, find it in the command palette and press **Alt + Enter**. **Switch tabs by number**
+defaults to **Ctrl + 1–9**; choose **Alt + 1–9** or **Off** in Settings. Enable or disable
+number switching for an individual app from its tab's right-click menu.
 
 **Optional, off by default:** switch on hover, a picture of a tab's window when the pointer
-rests on it, a leader key to pick tabs by letter (Alt + F, then the key on the tab), automatic
+rests on it, a leader key to pick tabs (Alt + F, then the displayed selection key), automatic
 tab colors, and an Alt+Tab replacement.
 
 Drag files onto a tab and pause to bring that window forward. On a **File Explorer**
@@ -75,9 +120,9 @@ right-drag asks, and **Ctrl + Z** in Explorer undoes it.
 
 ## Features
 
-- **Appearance:** light, dark or follow Windows; Joined, Folder or Floating tabs;
-  per-tab, per-app or per-group colors.
-- **Pinned tabs:** right-click a tab → **Pin** to keep it at the front of its group, out of
+- **Appearance:** light, dark or follow Windows; horizontal or vertical tabs;
+  Joined, Folder, Floating or Classic trapezoid styles; per-tab, per-app or per-group colors.
+- **Pinned tabs:** right-click a tab → **Pin tab** to keep it at the front of its group, out of
   reach of **Close others**, **Close tabs to the right** and **Close all**, across restarts.
 - **App rules:** choose which running apps get tabs and which group automatically.
   Under **Groups across apps**, add groups so windows of different apps join
@@ -89,24 +134,45 @@ right-drag asks, and **Ctrl + Z** in Explorer undoes it.
 - **Split view:** show two or more of a group's windows side by side or stacked, as in a
   browser or editor. Right-click a tab → **Split view** and pick a window for each side, or
   drag a tab to a window's edge. Drag the bar between the panes to resize them, right-click
-  it to swap, equalize, switch direction or end the split. Shortcuts for a window on the right
-  or below and for moving the focus between panes are under **Settings → Shortcuts**, unset by
-  default.
+  it to swap, equalize, switch direction or end the split. To keep a second split in the same
+  group, select a tab outside the first split and split it with another free tab. Click any
+  member to bring its split back. Drag the button between two panes' tabs to move the whole
+  split, or click it to open the split menu. Split commands have no shortcuts
+  by default; find a command in the palette and press **Alt + Enter** to assign one.
 - **Group editor:** **Edit groups…** in the palette shows every group as a row of tabs, with
   the loose windows below. Drag tabs between rows, onto a window to split it, or onto **New
   group**; nothing moves until **Save**.
 - **Workspaces:** save groups and window positions, then restore them onto open windows;
-  apps that are not running can be launched and their windows restored. Shortcuts to save
-  one and to restore the last saved or restored one are under **Settings → Shortcuts**,
-  unset by default.
+  apps that are not running can be launched and their windows restored. **Save workspace**
+  and **Restore workspace** have no shortcuts by default; assign them with
+  **Alt + Enter** in the command palette.
 - **Mouse gestures:** turn them on under **Settings → Gestures**, then hold the right
-  button and drag, such as up then right for the next tab. A gesture runs a WindowTabs command
-  or sends a shortcut to the window, and an app can have its own: browsers and File Explorer
-  start with back, forward and the like. A right click without dragging still opens the app's
-  menu.
-- **Taskbar:** optionally combine each group into one taskbar button, which shows every
-  app in the group.
-- **Languages:** English, 简体中文, 繁體中文, 日本語, العربية.
+  button and drag, such as up then right for the next tab. A gesture runs a WindowTabs command,
+  sends a shortcut (including `Win` combinations and media keys), or runs a custom program or
+  command; an app can have its own, and browsers and File Explorer start with back, forward and
+  the like. Choose **Add action → Freehand gesture** and draw in one stroke. Each drawing
+  adds a sample beneath the canvas. Use **Test gesture** to try a variation and choose
+  **Save as sample** to keep it. Start at the same point on the shape and draw in the same
+  direction each time. The **Freehand gesture similarity threshold (%)** defaults to **80%**
+  and applies to both practice and desktop gestures.
+  A live trail follows the pointer, and the hint shows possible second strokes while drawing.
+  A right click without dragging still opens the app's menu. Under
+  **Everywhere → Add action → Edge or corner**, pick an outer screen edge and choose
+  scroll up, scroll down, or middle click, or pick a hot corner.
+  Assign each trigger its own action. Shared seams between displays are ignored. Bindings appear
+  under **Everywhere** and take effect when saved. Removing the last binding of either
+  kind turns that kind off. The corner delay appears once a hot corner is configured.
+- **Custom programs and commands:** under **Settings → Shortcuts**, add apps, scripts or URIs
+  to launch directly from a global shortcut, the command palette or a gesture — useful for
+  common apps as well as linking external tools such as Windows Snipping Tool (`Win + Shift + S`
+  or `ms-screenclip:`), PowerToys Text Extractor (`Win + Shift + T`), or offline OCR tools like
+  Umi-OCR (`Umi-OCR.exe --screenshot`). For Windows power actions, choose
+  `shutdown.exe` as the program and enter `/r /t 0` to restart, `/s /t 0` to shut down,
+  or `/l` to sign out. Bind each action to its own shortcut.
+- **Taskbar:** optionally combine each group into one taskbar button. Windows shows
+  one native notification badge at a time on supported combined buttons. Tabs still
+  flash when an app requests attention and show any count included in its title.
+- **Languages:** 20 interface languages. Follow Windows or choose a language in Settings.
 
 <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="600" alt="WindowTabs settings" /></a>
 
@@ -118,10 +184,10 @@ with its shortcut beside it. A setting that is on or off shows a switch and is t
 place; a choice is picked from its list, a size typed and saved as you type, a colour picked,
 and anything else opens the settings window on it. **Restore workspace…** lists the saved
 workspaces. Alt + Enter on an action sets its shortcut, as **Settings → Shortcuts** does; a
-setting's shortcut opens the palette on its choices or its box. The window search (**Ctrl + Alt + T**) is a box
-of its own, over the group's tabs or every window.
+setting's shortcut opens the palette on its choices or its box. The window search (**Ctrl + Alt + T**) and group search (**Ctrl + Alt + G**) are boxes
+of their own: Switch windows searches the group's tabs or every window, and Switch groups lists open groups (with **Alt + Enter** to bind a global shortcut to a whole group).
 
-Searching works the same in both boxes:
+Searching works the same in all three boxes:
 
 - Type words in any order; each can be part of a name, an app or a word a command is known
   by, so `color tab` finds **Tab color…** and `merge` finds **Group this app**.
@@ -134,19 +200,21 @@ Searching works the same in both boxes:
   **Tab** goes round the window search's scopes, **Ctrl + U** clears what is typed and
   **Ctrl + Backspace** deletes a word.
 
-The same commands run from a command line, in the running WindowTabs:
+Run the same commands from PowerShell in the folder containing `WindowTabs.exe`:
 
-```bash
-WindowTabs.exe --command next-tab
-WindowTabs.exe --command tab-color Blue
-WindowTabs.exe --workspace "Project A"
-WindowTabs.exe --group "C:\Program Files\App\app.exe" notepad.exe
-WindowTabs.exe --commands
+```powershell
+.\WindowTabs.exe --command next-tab
+.\WindowTabs.exe --command tab-color Blue
+.\WindowTabs.exe --workspace "Project A"
+.\WindowTabs.exe --group "C:\Program Files\App\app.exe" notepad.exe
+.\WindowTabs.exe --commands
+.\WindowTabs.exe --workspaces
 ```
 
 `--group` starts the programs and puts the windows they open into one group, and
 `--workspace` restores a saved workspace; either also starts WindowTabs when it is not
-running. `--commands` lists every command with its id.
+running. `--commands` lists every command with its id, and `--workspaces` lists every saved
+workspace name.
 
 ## Settings and updates
 
@@ -188,21 +256,18 @@ Win32 interop. To build on Windows 10 or 11:
 
 Open a new **PowerShell** window in the folder where you want to keep the source:
 
-```bash
+```powershell
 git clone https://github.com/tjsky/WindowTabs
 cd WindowTabs
 dotnet build WindowTabs.sln                 # Debug: WtProgram\bin\Debug\WindowTabs.exe
 dotnet build WindowTabs.sln -c Release      # Release: WtProgram\bin\Release\WindowTabs.exe (single exe)
 ```
 
-The upstream repository is
-[leafOfTree/WindowTabs](https://github.com/leafOfTree/WindowTabs); `git remote add upstream`
-follows its commits from here.
-
 The first build downloads NuGet dependencies and needs internet access. Run the
-generated exe to start WindowTabs in the system tray; exit it before rebuilding,
-as the running exe locks the output. If `dotnet` is not found, reopen PowerShell
-after installation.
+generated exe to start WindowTabs in the system tray. Debug builds can be rebuilt
+while the app runs; start the newly built exe to replace the running copy. Exit a
+running Release copy before rebuilding Release, as it locks the output. If `dotnet`
+is not found, reopen PowerShell after installation.
 
 **Alternatively, use Visual Studio**
 
@@ -220,9 +285,8 @@ understand and have tested your changes. See [AGENTS.md](AGENTS.md), [architectu
 - **Threads:** each tab group runs on its own UI thread, and the main thread owns
   settings and window discovery. Calls between them go through the adapters in
   `Shared/Services.fs`. Read [architecture](docs/architecture.md) before touching this.
-- **UI text:** every visible string lives in `Shared/Strings.fs` in English, Simplified
-  and Traditional Chinese, Japanese and Arabic. Machine translation is fine for a first
-  draft; native speakers can refine it. [localization](docs/localization.md) has the rest.
+- **UI text:** every visible string lives in `Shared/Strings.fs` with translations for every
+  supported language listed above. Machine translation is fine for a first draft; native speakers can refine it.
 - **Settings:** names, defaults and ranges are declared once in
   `Shared/SettingsCatalog.fs`; the Settings window, search and reset all read from it.
 - **DPI and themes:** use logical pixels and scale with `Dpi.scale`; check your UI in
@@ -255,8 +319,4 @@ operating it.
 
 Created by Maurice Flanagan in 2009 ([mauricef/WindowTabs](https://github.com/mauricef/WindowTabs)),
 continued by [redgis](https://github.com/redgis/WindowTabs) and
-[payaneco](https://github.com/payaneco/WindowTabs), and brought to where it is now by
-[leafOfTree](https://github.com/leafOfTree/WindowTabs), from which this fork is taken.
-
-[MIT license](LICENSE), with the original copyright notices kept. Thanks to the maintainers
-above for the years of work this builds on.
+[payaneco](https://github.com/payaneco/WindowTabs). [MIT license](LICENSE).

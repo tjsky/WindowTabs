@@ -7,162 +7,585 @@ type SettingText = { caption:LocalizedText; description:LocalizedText; keywords:
 /// Every user-visible text, in every supported language. Show one with `tr`.
 /// Text with values filled in is a function, so the format is written once per language.
 module Strings =
-    let private none = { en=""; zh=""; zhHant=""; ja=""; ar="" }
+#if RELEASE_NOTES
+    /// Replace for each release. Only the draft generator needs these translations.
+    let releaseSummary =
+        { en="## What's new\n- Save a tab group as a template and open its apps and folders together later.\n- Place the tab bar at the bottom of a window.\n- Keep several independent split views in one tab group.\n- Choose from 20 interface languages.\n- Customize the color, width and corners of group borders.\n- Restore each group’s taskbar setting with its workspace and recover missing taskbar previews.\n- Turn on Pre-release in the update dialog to try new features early."
+          zh="## 新功能\n- 把标签组保存为模板，下次可一起打开其中的应用和文件夹。\n- 可以把标签栏放在窗口底部。\n- 同一个标签组里可以保留多个独立的分屏。\n- 界面语言现已增加到 20 种。\n- 可自定义分组边框的颜色、宽度和圆角。\n- 恢复工作区时保留各组的任务栏合并设置，并可自动恢复丢失的任务栏预览。\n- 在更新窗口开启“预发布版”，提前体验新功能。"
+          zhHant="## 新功能\n- 將分頁群組儲存為範本，下次可一起開啟其中的應用程式和資料夾。\n- 可以將分頁列放在視窗底部。\n- 同一個分頁群組可保留多個獨立的分割檢視。\n- 介面語言現已增加至 20 種。\n- 自訂群組框線的色彩、寬度和圓角。\n- 還原工作區時保留各群組的工作列合併設定，並可自動恢復遺失的工作列預覽。\n- 在更新視窗開啟「預發行版」，搶先體驗新功能。"
+          ja="## 新機能\n- タブグループをテンプレートとして保存し、後でアプリやフォルダーをまとめて開けます。\n- タブバーをウィンドウの下部に配置できます。\n- 1 つのタブグループ内に複数の分割表示を個別に設定できます。\n- 表示言語を 20 言語から選べるようになりました。\n- グループの枠線の色、幅、角の丸みを変更できます。\n- ワークスペースの復元時にグループごとのタスクバー設定を保持し、消えたタスクバーのプレビューを復旧します。\n- 更新画面でプレリリース版を有効にすると、新機能をいち早く試せます。"
+          ar="## الميزات الجديدة\n- احفظ مجموعة علامات التبويب كقالب لفتح تطبيقاتها ومجلداتها معًا لاحقًا.\n- يمكنك وضع شريط علامات التبويب أسفل النافذة.\n- يمكنك الاحتفاظ بعدة عروض مقسّمة مستقلة في مجموعة علامات تبويب واحدة.\n- يمكنك الآن اختيار لغة الواجهة من بين 20 لغة.\n- خصّص لون حدود المجموعات وعرضها وزواياها.\n- تحتفظ كل مجموعة بإعدادات شريط المهام عند استعادة مساحة العمل، وتُستعاد المعاينات المفقودة.\n- فعّل الإصدارات التجريبية في نافذة التحديث لتجربة الميزات الجديدة مبكرًا."
+          ko="## 새로운 기능\n- 탭 그룹을 템플릿으로 저장하면 나중에 앱과 폴더를 한꺼번에 열 수 있습니다.\n- 탭 표시줄을 창 아래쪽에 배치할 수 있습니다.\n- 하나의 탭 그룹에서 여러 개의 분할 보기를 독립적으로 사용할 수 있습니다.\n- 표시 언어를 20개 언어 중에서 선택할 수 있습니다.\n- 그룹 테두리 색, 너비 및 모서리 모양을 변경할 수 있습니다.\n- 작업 영역 복원 시 그룹별 작업 표시줄 설정을 유지하고 사라진 작업 표시줄 미리 보기를 복구합니다.\n- 업데이트 창에서 사전 릴리스를 켜면 새 기능을 미리 사용해 볼 수 있습니다."
+          id="## Fitur baru\n- Simpan grup tab sebagai templat agar Anda dapat membuka kembali semua aplikasi dan foldernya sekaligus.\n- Letakkan bilah tab di bagian bawah jendela.\n- Gunakan beberapa tampilan terbagi secara terpisah dalam satu grup tab.\n- Pilih salah satu dari 20 bahasa antarmuka.\n- Sesuaikan warna, lebar, dan sudut bingkai grup.\n- Pemulihan ruang kerja mempertahankan pengaturan bilah tugas tiap grup. Pratinjau yang hilang dipulihkan.\n- Aktifkan versi prarilis di jendela pembaruan untuk mencoba fitur baru lebih awal."
+          de="## Neuerungen\n- Speichern Sie eine Tabgruppe als Vorlage, um ihre Apps und Ordner später gemeinsam zu öffnen.\n- Platzieren Sie die Tableiste unten im Fenster.\n- Behalten Sie mehrere unabhängige geteilte Ansichten in einer Tabgruppe bei.\n- Wählen Sie aus 20 Oberflächensprachen.\n- Farbe, Breite und Ecken von Gruppenrahmen lassen sich anpassen.\n- Arbeitsbereiche behalten beim Wiederherstellen die Taskleisteneinstellungen jeder Gruppe. Fehlende Vorschauen werden wiederhergestellt.\n- Aktivieren Sie Vorabversionen im Updatefenster, um neue Funktionen früher auszuprobieren."
+          es="## Novedades\n- Guarda un grupo de pestañas como plantilla para abrir sus aplicaciones y carpetas juntas más tarde.\n- Coloca la barra de pestañas en la parte inferior de la ventana.\n- Mantén varias vistas divididas independientes en un mismo grupo de pestañas.\n- Elige entre 20 idiomas para la interfaz.\n- Personaliza el color, el ancho y las esquinas de los bordes de grupo.\n- Al restaurar espacios de trabajo se conserva la configuración de la barra de tareas de cada grupo. Se recuperan las vistas previas perdidas.\n- Activa las versiones preliminares en la ventana de actualizaciones para probar antes las nuevas funciones."
+          fr="## Nouveautés\n- Enregistrez un groupe d’onglets comme modèle pour rouvrir ses applications et dossiers en une seule fois.\n- Placez la barre d’onglets en bas de la fenêtre.\n- Conservez plusieurs vues fractionnées indépendantes dans un même groupe d’onglets.\n- Choisissez parmi 20 langues pour l’interface.\n- Personnalisez la couleur, la largeur et les angles des bordures de groupe.\n- La restauration des espaces de travail conserve les réglages de la barre des tâches de chaque groupe. Les aperçus manquants sont rétablis.\n- Activez les préversions dans la fenêtre de mise à jour pour tester les nouveautés en avant-première."
+          it="## Novità\n- Salva un gruppo di schede come modello per riaprire insieme le app e le cartelle in un secondo momento.\n- Posiziona la barra delle schede in basso nella finestra.\n- Mantieni più viste divise indipendenti nello stesso gruppo di schede.\n- Scegli tra 20 lingue per l’interfaccia.\n- Personalizza colore, larghezza e angoli dei bordi dei gruppi.\n- Il ripristino delle aree di lavoro mantiene le impostazioni della barra delle applicazioni di ogni gruppo. Le anteprime mancanti vengono recuperate.\n- Attiva le versioni preliminari nella finestra degli aggiornamenti per provare in anteprima le nuove funzioni."
+          nl="## Nieuw\n- Sla een tabbladgroep op als sjabloon om de apps en mappen later samen te openen.\n- Plaats de tabbladbalk onderaan het venster.\n- Behoud meerdere onafhankelijke gesplitste weergaven in één tabbladgroep.\n- Kies uit 20 talen voor de interface.\n- Pas de kleur, breedte en hoeken van groepsranden aan.\n- Bij het herstellen van werkruimten blijven de taakbalkinstellingen per groep behouden. Ontbrekende taakbalkvoorbeelden worden hersteld.\n- Schakel voorlopige versies in het updatevenster in om nieuwe functies eerder uit te proberen."
+          pl="## Nowości\n- Zapisz grupę kart jako szablon, aby później otworzyć razem jej aplikacje i foldery.\n- Umieść pasek kart u dołu okna.\n- Zachowaj kilka niezależnych widoków dzielonych w jednej grupie kart.\n- Wybierz jeden z 20 języków interfejsu.\n- Dostosuj kolor, szerokość i narożniki obramowań grup.\n- Przywracanie obszarów roboczych zachowuje ustawienia paska zadań każdej grupy. Brakujące podglądy są przywracane.\n- Włącz wersje testowe w oknie aktualizacji, aby wcześniej wypróbować nowe funkcje."
+          pt="## Novidades\n- Salve um grupo de abas como modelo para abrir os aplicativos e as pastas juntos mais tarde.\n- Posicione a barra de abas na parte inferior da janela.\n- Mantenha várias exibições divididas independentes no mesmo grupo de abas.\n- Escolha entre 20 idiomas para a interface.\n- Personalize a cor, a largura e os cantos das bordas de grupo.\n- Ao restaurar espaços de trabalho, as configurações da barra de tarefas de cada grupo são mantidas. As prévias ausentes são recuperadas.\n- Ative as versões de pré-lançamento na janela de atualização para experimentar novos recursos mais cedo."
+          vi="## Tính năng mới\n- Lưu nhóm thẻ làm mẫu để mở lại cùng lúc các ứng dụng và thư mục trong nhóm.\n- Đặt thanh thẻ ở cuối cửa sổ.\n- Sử dụng nhiều bố cục chia ngăn độc lập trong cùng một nhóm thẻ.\n- Chọn một trong 20 ngôn ngữ giao diện.\n- Tùy chỉnh màu, độ rộng và góc của viền nhóm.\n- Khi khôi phục không gian làm việc, mỗi nhóm giữ nguyên cài đặt thanh tác vụ. Các bản xem trước bị mất được khôi phục.\n- Bật bản phát hành thử trong cửa sổ cập nhật để trải nghiệm sớm các tính năng mới."
+          tr="## Yenilikler\n- Uygulamaları ve klasörleri daha sonra birlikte açmak için sekme grubunu şablon olarak kaydedin.\n- Sekme çubuğunu pencerenin altına yerleştirin.\n- Aynı sekme grubunda birden fazla bağımsız bölünmüş görünüm kullanın.\n- Arayüz için 20 dil arasından seçim yapın.\n- Grup kenarlıklarının rengini, genişliğini ve köşelerini özelleştirin.\n- Çalışma alanları geri yüklenirken her grubun görev çubuğu ayarı korunur. Kaybolan önizlemeler geri getirilir.\n- Yeni özellikleri erkenden denemek için güncelleme penceresinde ön sürümleri etkinleştirin."
+          ru="## Что нового\n- Сохраните группу вкладок как шаблон, чтобы позже открыть её приложения и папки вместе.\n- Разместите панель вкладок внизу окна.\n- В одной группе вкладок теперь можно использовать несколько независимых разделённых видов.\n- Для интерфейса доступно 20 языков.\n- Настраивайте цвет, ширину и углы рамок групп.\n- При восстановлении рабочей области сохраняются настройки панели задач для каждой группы. Пропавшие миниатюры восстанавливаются.\n- Включите предварительные версии в окне обновлений, чтобы раньше попробовать новые функции."
+          uk="## Що нового\n- Збережіть групу вкладок як шаблон, щоб згодом відкрити її програми й папки разом.\n- Розмістіть панель вкладок унизу вікна.\n- В одній групі вкладок можна використовувати кілька незалежних розділених виглядів.\n- Для інтерфейсу доступно 20 мов.\n- Налаштовуйте колір, ширину й кути рамок груп.\n- Відновлення робочого простору зберігає налаштування панелі завдань кожної групи. Зниклі ескізи відновлюються.\n- Увімкніть попередні версії у вікні оновлень, щоб раніше спробувати нові функції."
+          hi="## नई सुविधाएँ\n- टैब समूह को टेम्पलेट के रूप में सहेजें ताकि बाद में उसके ऐप और फ़ोल्डर एक साथ खोल सकें।\n- टैब बार को विंडो के नीचे रखें।\n- एक ही टैब समूह में कई स्वतंत्र विभाजित दृश्य बनाए रखें।\n- इंटरफ़ेस के लिए 20 भाषाओं में से चुनें।\n- समूह की बॉर्डर का रंग, चौड़ाई और कोने बदलें।\n- कार्यस्थान बहाल करने पर हर समूह की टास्कबार सेटिंग बनी रहती है। गायब पूर्वावलोकन वापस आ जाते हैं।\n- नई सुविधाएँ पहले आज़माने के लिए अपडेट विंडो में प्री-रिलीज़ चालू करें।"
+          th="## มีอะไรใหม่\n- บันทึกกลุ่มแท็บเป็นแม่แบบเพื่อเปิดแอปและโฟลเดอร์ในกลุ่มพร้อมกันได้ในภายหลัง\n- วางแถบแท็บไว้ที่ด้านล่างของหน้าต่างได้\n- ใช้มุมมองแบบแบ่งหน้าจอหลายชุดแยกกันได้ในกลุ่มแท็บเดียว\n- เลือกภาษาที่ใช้แสดงเมนูและข้อความได้ 20 ภาษา\n- ปรับสี ความกว้าง และมุมของเส้นขอบกลุ่มได้\n- เมื่อคืนค่าพื้นที่ทำงาน แต่ละกลุ่มจะคงการตั้งค่าแถบงานไว้ และระบบจะกู้คืนภาพตัวอย่างที่หายไป\n- เปิดใช้เวอร์ชันก่อนเผยแพร่ในหน้าต่างอัปเดตเพื่อลองใช้ฟีเจอร์ใหม่ก่อนใคร" } |> LocalizedText.ofRecord
+#else
+    let private loc = LocalizedText.key
+    let private inlineLoc = LocalizedText.ofRecord
+    let private none = LocalizedText.empty
+
+    module GroupTemplates =
+        let unreadable = loc "GroupTemplates.unreadable"
+        let locationUnavailable =
+            loc "GroupTemplates.locationUnavailable"
+        let saveAsTemplate = loc "GroupTemplates.saveAsTemplate"
+        let launchNewGroup = loc "GroupTemplates.launchNewGroup"
+        let captureFailed = loc "GroupTemplates.captureFailed"
+        let saving = loc "GroupTemplates.saving"
+        let saveFromGroup = loc "GroupTemplates.saveFromGroup"
+        let description = loc "GroupTemplates.description"
+        let choose = loc "GroupTemplates.choose"
+        let defaultName number = { en=sprintf "Group template %d" number; zh=sprintf "分组模板 %d" number; ja=sprintf "グループテンプレート %d" number;
+                                   ar=sprintf "قالب المجموعة %d" number; ko=sprintf "그룹 템플릿 %d" number; zhHant=sprintf "群組範本 %d" number;
+                                   es=sprintf "Plantilla de grupo %d" number; fr=sprintf "Modèle de groupe %d" number; de=sprintf "Gruppenvorlage %d" number;
+                                   pt=sprintf "Modelo de grupo %d" number; it=sprintf "Modello di gruppo %d" number; ru=sprintf "Шаблон группы %d" number;
+                                   hi=sprintf "समूह टेम्पलेट %d" number; id=sprintf "Templat grup %d" number; vi=sprintf "Mẫu nhóm %d" number;
+                                   tr=sprintf "Grup şablonu %d" number; pl=sprintf "Szablon grupy %d" number; nl=sprintf "Groepssjabloon %d" number;
+                                   th=sprintf "แม่แบบกลุ่ม %d" number; uk=sprintf "Шаблон групи %d" number } |> inlineLoc
+        let items = loc "GroupTemplates.items"
+        let addItem = loc "GroupTemplates.addItem"
+        let removeItem = loc "GroupTemplates.removeItem"
+        let item number = { en=sprintf "Item %d" number; zh=sprintf "项目 %d" number; ja=sprintf "項目 %d" number; ar=sprintf "العنصر %d" number;
+                            ko=sprintf "항목 %d" number; zhHant=sprintf "項目 %d" number; es=sprintf "Elemento %d" number; fr=sprintf "Élément %d" number;
+                            de=sprintf "Element %d" number; pt=sprintf "Item %d" number; it=sprintf "Elemento %d" number;
+                            ru=sprintf "Элемент %d" number; hi=sprintf "आइटम %d" number; id=sprintf "Item %d" number; vi=sprintf "Mục %d" number;
+                            tr=sprintf "Öğe %d" number; pl=sprintf "Element %d" number; nl=sprintf "Item %d" number; th=sprintf "รายการ %d" number;
+                            uk=sprintf "Елемент %d" number } |> inlineLoc
+        let title = loc "GroupTemplates.title"
+        let save = loc "GroupTemplates.save"
+        let openGroup = loc "GroupTemplates.openGroup"
+        let manage = loc "GroupTemplates.manage"
+        let edit = loc "GroupTemplates.edit"
+        let delete = loc "GroupTemplates.delete"
+        let target = loc "GroupTemplates.target"
+        let arguments = loc "GroupTemplates.arguments"
+        let addFolder = loc "GroupTemplates.addFolder"
+        let chooseDirectory = loc "GroupTemplates.chooseDirectory"
+        let directory = loc "GroupTemplates.directory"
+        let help = loc "GroupTemplates.help"
+        let invalid = loc "GroupTemplates.invalid"
+        let grouped count total =
+            let noun = if total=1 then "window" else "windows"
+            { en=sprintf "%d of %d %s grouped." count total noun; zh=sprintf "共 %d 个窗口，已归组 %d 个。" total count;
+              zhHant=sprintf "共 %d 個視窗，已分組 %d 個。" total count; ja=sprintf "%d 個中 %d 個のウィンドウをグループ化しました。" total count;
+              ko=sprintf "창 %d개 중 %d개를 그룹화했습니다." total count; ar=sprintf "النوافذ التي جُمعت: %d من %d" count total;
+              es=sprintf "Ventanas agrupadas: %d/%d" count total; fr=sprintf "Fenêtres groupées : %d/%d" count total;
+              de=sprintf "Gruppierte Fenster: %d/%d" count total; pt=sprintf "Janelas agrupadas: %d/%d" count total;
+              it=sprintf "Finestre raggruppate: %d/%d" count total; ru=sprintf "Сгруппировано окон: %d/%d" count total;
+              hi=sprintf "समूह में जोड़ी गई विंडो: %d/%d" count total; id=sprintf "Jendela yang dikelompokkan: %d/%d" count total;
+              vi=sprintf "Cửa sổ đã nhóm: %d/%d" count total; tr=sprintf "Gruplanan pencere: %d/%d" count total;
+              pl=sprintf "Zgrupowane okna: %d/%d" count total; nl=sprintf "Gegroepeerde vensters: %d/%d" count total;
+              th=sprintf "หน้าต่างที่จัดกลุ่มแล้ว: %d/%d" count total; uk=sprintf "Згруповано вікон: %d/%d" count total } |> inlineLoc
+        let waitingForWindows pending =
+            let text = if pending=1 then "Waiting for 1 more window…" else sprintf "Waiting for %d more windows…" pending
+            { en=text; zh=sprintf "还在等待 %d 个窗口…" pending; zhHant=sprintf "仍在等候 %d 個視窗…" pending;
+              ja=sprintf "あと %d 個のウィンドウを待っています…" pending; ko=sprintf "창 %d개를 더 기다리는 중…" pending;
+              ar=sprintf "عدد النوافذ التي ما زالت قيد الانتظار: %d…" pending; es=sprintf "Ventanas pendientes: %d…" pending;
+              fr=sprintf "Fenêtres en attente : %d…" pending; de=sprintf "Ausstehende Fenster: %d…" pending;
+              pt=sprintf "Janelas pendentes: %d…" pending; it=sprintf "Finestre in attesa: %d…" pending;
+              ru=sprintf "Ожидание окон: %d…" pending; hi=sprintf "बाकी विंडो: %d…" pending;
+              id=sprintf "Jendela yang ditunggu: %d…" pending; vi=sprintf "Cửa sổ đang chờ: %d…" pending;
+              tr=sprintf "Beklenen pencere: %d…" pending; pl=sprintf "Oczekujące okna: %d…" pending;
+              nl=sprintf "Resterende vensters: %d…" pending; th=sprintf "หน้าต่างที่รออยู่: %d…" pending;
+              uk=sprintf "Очікування вікон: %d…" pending } |> inlineLoc
+        let newTabFailed app =
+            { en=sprintf "Couldn’t open a new tab · %s" app; zh=sprintf "新建标签失败 · %s" app;
+              zhHant=sprintf "新增分頁失敗 · %s" app; ja=sprintf "新しいタブを開けませんでした · %s" app;
+              ar=sprintf "تعذر فتح علامة تبويب جديدة · %s" app; ko=sprintf "새 탭을 열 수 없음 · %s" app;
+              id=sprintf "Tidak dapat membuka tab baru · %s" app;
+              de=sprintf "Neuer Tab konnte nicht geöffnet werden · %s" app;
+              es=sprintf "No se pudo abrir una pestaña nueva · %s" app;
+              fr=sprintf "Impossible d’ouvrir un nouvel onglet · %s" app;
+              it=sprintf "Impossibile aprire una nuova scheda · %s" app;
+              nl=sprintf "Nieuw tabblad openen mislukt · %s" app;
+              pl=sprintf "Nie udało się otworzyć nowej karty · %s" app;
+              pt=sprintf "Não foi possível abrir uma nova aba · %s" app; vi=sprintf "Không thể mở thẻ mới · %s" app;
+              tr=sprintf "Yeni sekme açılamadı · %s" app; ru=sprintf "Не удалось открыть новую вкладку · %s" app;
+              uk=sprintf "Не вдалося відкрити нову вкладку · %s" app; hi=sprintf "नया टैब नहीं खुल सका · %s" app;
+              th=sprintf "เปิดแท็บใหม่ไม่ได้ · %s" app } |> inlineLoc
+        let newTabTimeout seconds =
+            { en=sprintf "WindowTabs waited %d seconds but found no new window to add to this group." seconds;
+              zh=sprintf "等待 %d 秒后，WindowTabs 仍未找到可加入当前分组的新窗口。" seconds;
+              zhHant=sprintf "等候 %d 秒後，WindowTabs 仍找不到可加入目前群組的新視窗。" seconds;
+              ja=sprintf "%d 秒待ちましたが、このグループに追加できる新しいウィンドウが見つかりませんでした。" seconds;
+              ar=sprintf "انتظر WindowTabs لمدة %d ث دون العثور على نافذة جديدة لإضافتها إلى المجموعة." seconds;
+              ko=sprintf "%d초 동안 기다렸지만 이 그룹에 추가할 새 창을 찾지 못했습니다." seconds;
+              id=sprintf "Setelah %d detik, WindowTabs tidak menemukan jendela baru untuk ditambahkan ke grup ini." seconds;
+              de=sprintf "Nach %d Sekunden hat WindowTabs kein neues Fenster für diese Gruppe gefunden." seconds;
+              es=sprintf "Tras %d segundos, WindowTabs no encontró ninguna ventana nueva para añadir al grupo." seconds;
+              fr=sprintf "Après %d secondes, WindowTabs n’a trouvé aucune nouvelle fenêtre à ajouter au groupe." seconds;
+              it=sprintf "Dopo %d secondi, WindowTabs non ha trovato nuove finestre da aggiungere al gruppo." seconds;
+              nl=sprintf "Na %d seconden heeft WindowTabs geen nieuw venster voor deze groep gevonden." seconds;
+              pl=sprintf "Po %d s WindowTabs nie znalazł nowego okna do dodania do tej grupy." seconds;
+              pt=sprintf "Após %d segundos, o WindowTabs não encontrou uma nova janela para adicionar ao grupo." seconds;
+              vi=sprintf "Sau %d giây, WindowTabs không tìm thấy cửa sổ mới để thêm vào nhóm này." seconds;
+              tr=sprintf "WindowTabs %d saniye bekledi ancak gruba eklenecek yeni bir pencere bulamadı." seconds;
+              ru=sprintf "За %d с WindowTabs не нашёл нового окна для добавления в группу." seconds;
+              uk=sprintf "За %d с WindowTabs не знайшов нового вікна для додавання до групи." seconds;
+              hi=sprintf "%d सेकंड इंतज़ार के बाद भी WindowTabs को इस समूह में जोड़ने के लिए कोई नई विंडो नहीं मिली।" seconds;
+              th=sprintf "WindowTabs รอ %d วินาทีแล้วแต่ไม่พบหน้าต่างใหม่ที่จะเพิ่มลงในกลุ่มนี้" seconds } |> inlineLoc
+        let noWindow seconds =
+            { en=sprintf "No matching new window appeared within %d seconds." seconds; zh=sprintf "%d 秒内未找到匹配的新窗口。" seconds;
+              zhHant=sprintf "%d 秒內未出現符合條件的新視窗。" seconds; es=sprintf "No apareció ninguna ventana nueva que coincidiera en %d segundos." seconds;
+              fr=sprintf "Aucune nouvelle fenêtre correspondante n’est apparue dans le délai de %d s." seconds;
+              de=sprintf "Innerhalb von %d Sekunden ist kein passendes neues Fenster erschienen." seconds;
+              pt=sprintf "Nenhuma nova janela correspondente apareceu em %d segundos." seconds;
+              it=sprintf "Nessuna nuova finestra corrispondente è comparsa entro %d secondi." seconds;
+              ru=sprintf "За %d с подходящее новое окно не появилось." seconds; hi=sprintf "%d सेकंड के भीतर मेल खाने वाली कोई नई विंडो नहीं खुली।" seconds;
+              id=sprintf "Tidak ada jendela baru yang cocok dalam %d detik." seconds;
+              vi=sprintf "Không có cửa sổ mới phù hợp nào xuất hiện trong vòng %d giây." seconds;
+              tr=sprintf "%d saniye içinde eşleşen yeni bir pencere açılmadı." seconds; pl=sprintf "W ciągu %d s nie pojawiło się nowe pasujące okno." seconds;
+              nl=sprintf "Er is binnen %d seconden geen passend nieuw venster verschenen." seconds; th=sprintf "ไม่มีหน้าต่างใหม่ที่ตรงกันปรากฏขึ้นภายใน %d วินาที" seconds;
+              uk=sprintf "За %d с відповідне нове вікно не з’явилося." seconds;
+              ja=sprintf "%d 秒以内に条件に合う新しいウィンドウが表示されませんでした。" seconds; ko=sprintf "%d초 안에 조건에 맞는 새 창이 나타나지 않았습니다." seconds;
+              ar=sprintf "لم تظهر نافذة جديدة مطابقة خلال %d ثانية." seconds } |> inlineLoc
+        let groupClosed = loc "GroupTemplates.groupClosed"
+        let alreadyOpen = loc "GroupTemplates.alreadyOpen"
+        let leftGroup = loc "GroupTemplates.leftGroup"
+        let groupUnconfirmed = loc "GroupTemplates.groupUnconfirmed"
+        let attachFailed = loc "GroupTemplates.attachFailed"
+        let unknownApp = loc "GroupTemplates.unknownApp"
+        let sourceTab number = { en=sprintf "Tab %d" number; zh=sprintf "第 %d 个标签" number; zhHant=sprintf "第 %d 個分頁" number;
+                                 es=sprintf "Pestaña %d" number; fr=sprintf "Onglet %d" number; de=sprintf "Tab %d" number; pt=sprintf "Aba %d" number;
+                                 it=sprintf "Scheda %d" number; ru=sprintf "Вкладка %d" number; hi=sprintf "टैब %d" number; id=sprintf "Tab %d" number;
+                                 vi=sprintf "Thẻ %d" number; tr=sprintf "Sekme %d" number; pl=sprintf "Karta %d" number; nl=sprintf "Tabblad %d" number;
+                                 th=sprintf "แท็บ %d" number; uk=sprintf "Вкладка %d" number; ja=sprintf "タブ %d" number; ko=sprintf "탭 %d" number;
+                                 ar=sprintf "علامة التبويب %d" number } |> inlineLoc
+        let hostOnly = loc "GroupTemplates.hostOnly"
+        let missingTarget = loc "GroupTemplates.missingTarget"
+        let editNotSaved = loc "GroupTemplates.editNotSaved"
+        let noneSaved = loc "GroupTemplates.noneSaved"
+        let partiallySaved count total =
+            { en=sprintf "%d of %d items saved. Skipped items are listed below." count total;
+              zh=sprintf "共 %d 项，已保存 %d 项。以下项目已跳过。" total count; zhHant=sprintf "共 %d 項，已儲存 %d 項。已略過下列項目。" total count;
+              es=sprintf "Elementos guardados: %d/%d. Los elementos omitidos se muestran a continuación." count total;
+              fr=sprintf "Éléments enregistrés : %d/%d. Les éléments ignorés sont indiqués ci-dessous." count total;
+              de=sprintf "Gespeicherte Elemente: %d/%d. Übersprungene Elemente sind unten aufgeführt." count total;
+              pt=sprintf "Itens salvos: %d/%d. Os itens ignorados estão listados abaixo." count total;
+              it=sprintf "Elementi salvati: %d/%d. Gli elementi ignorati sono elencati di seguito." count total;
+              ru=sprintf "Сохранено элементов: %d/%d. Пропущенные элементы перечислены ниже." count total;
+              hi=sprintf "सहेजे गए आइटम: %d/%d. छोड़े गए आइटम नीचे दिए गए हैं।" count total;
+              id=sprintf "Item tersimpan: %d/%d. Item yang dilewati tercantum di bawah ini." count total;
+              vi=sprintf "Đã lưu %d/%d mục. Các mục bị bỏ qua được liệt kê bên dưới." count total;
+              tr=sprintf "Kaydedilen öğeler: %d/%d. Atlanan öğeler aşağıda listelenmiştir." count total;
+              pl=sprintf "Zapisane elementy: %d/%d. Pominięte elementy wymieniono poniżej." count total;
+              nl=sprintf "Opgeslagen items: %d/%d. De overgeslagen items staan hieronder." count total;
+              th=sprintf "บันทึกแล้ว %d/%d รายการ รายการที่ข้ามจะแสดงด้านล่าง" count total;
+              uk=sprintf "Збережено елементів: %d/%d. Пропущені елементи наведено нижче." count total;
+              ja=sprintf "保存した項目: %d/%d。スキップした項目は以下のとおりです。" count total;
+              ko=sprintf "저장된 항목: %d/%d. 건너뛴 항목은 아래에 표시됩니다." count total;
+              ar=sprintf "العناصر المحفوظة: %d/%d. ترد العناصر التي تم تخطيها أدناه." count total } |> inlineLoc
+        let packageDirectory = loc "GroupTemplates.packageDirectory"
+        let text caption = { caption=caption; description=help; keywords=title }
 
     module Common =
-        let ok = { en="OK"; zh="确定"; zhHant="確定"; ja="OK"; ar="موافق" }
-        let cancel = { en="Cancel"; zh="取消"; zhHant="取消"; ja="キャンセル"; ar="إلغاء" }
-        let save = { en="Save"; zh="保存"; zhHant="儲存"; ja="保存"; ar="حفظ" }
-        let refresh = { en="Refresh"; zh="刷新"; zhHant="重新整理"; ja="更新"; ar="تحديث" }
-        let name = { en="Name"; zh="名称"; zhHant="名稱"; ja="名称"; ar="الاسم" }
-        let title = { en="Title"; zh="标题"; zhHant="標題"; ja="タイトル"; ar="العنوان" }
-        let left = { en="Left"; zh="左侧"; zhHant="左側"; ja="左"; ar="يسار" }
-        let top = { en="Top"; zh="靠上"; zhHant="靠上"; ja="上"; ar="أعلى" }
-        let bottom = { en="Bottom"; zh="靠下"; zhHant="靠下"; ja="下"; ar="أسفل" }
-        let center = { en="Center"; zh="居中"; zhHant="置中"; ja="中央"; ar="الوسط" }
-        let right = { en="Right"; zh="右侧"; zhHant="右側"; ja="右"; ar="يمين" }
-        let never = { en="Never"; zh="从不"; zhHant="永不"; ja="しない"; ar="أبدًا" }
-        let whenMaximized = { en="Maximized"; zh="最大化时"; zhHant="最大化時"; ja="最大化時"; ar="عند التكبير" }
-        let always = { en="Always"; zh="始终"; zhHant="一律"; ja="常に"; ar="دائمًا" }
-        let operationFailed = { en="Operation failed"; zh="操作失败"; zhHant="操作失敗"; ja="操作に失敗しました"; ar="فشلت العملية" }
+        let ok = loc "Common.ok"
+        let cancel = loc "Common.cancel"
+        let save = loc "Common.save"
+        let edit = loc "Common.edit"
+        let refresh = loc "Common.refresh"
+        let name = loc "Common.name"
+        let title = loc "Common.title"
+        let left = loc "Common.left"
+        let top = loc "Common.top"
+        let bottom = loc "Common.bottom"
+        let center = loc "Common.center"
+        let right = loc "Common.right"
+        let never = loc "Common.never"
+        let whenMaximized = loc "Common.whenMaximized"
+        let always = loc "Common.always"
+        let operationFailed = loc "Common.operationFailed"
 
     module Messages =
-        let alreadyRunning = { en="WindowTabs is already running."; zh="WindowTabs 已在运行。"; zhHant="WindowTabs 已在執行。"; ja="WindowTabs は既に実行中です。"; ar="برنامج WindowTabs قيد التشغيل بالفعل." }
-        let couldNotContinue = { en="WindowTabs could not continue"; zh="WindowTabs 无法继续运行"; zhHant="WindowTabs 無法繼續執行"; ja="WindowTabs を続行できません"; ar="تعذّر على WindowTabs المتابعة" }
-        let settingsSaveFailed = { en="Settings save failed"; zh="设置保存失败"; zhHant="設定儲存失敗"; ja="設定を保存できませんでした"; ar="فشل حفظ الإعدادات" }
+        let alreadyRunning = loc "Messages.alreadyRunning"
+        let couldNotContinue = loc "Messages.couldNotContinue"
+        let settingsSaveFailed = loc "Messages.settingsSaveFailed"
         let unableToSaveSettings path details =
-            { en=sprintf "Unable to save settings to %s.\nYour changes remain in memory and will be retried on the next edit or exit.\n\n%s" path details
-              zh=sprintf "无法保存设置到 %s。\n更改仍保留在内存中，下次修改或退出时会重试。\n\n%s" path details
-              zhHant=sprintf "無法儲存設定到 %s。\n變更仍保留在記憶體中，下次修改或結束時會重試。\n\n%s" path details
-              ja=sprintf "設定を %s に保存できませんでした。\n変更はメモリに保持され、次の編集時または終了時に再試行されます。\n\n%s" path details
-              ar=sprintf "تعذّر حفظ الإعدادات في %s.\nستظل تغييراتك في الذاكرة وستتم إعادة المحاولة عند التعديل التالي أو عند الخروج.\n\n%s" path details }
-        let settingsError = { en="Settings error"; zh="设置错误"; zhHant="設定錯誤"; ja="設定エラー"; ar="خطأ في الإعدادات" }
+            { en=sprintf "Unable to save settings to %s.\nYour changes are still in memory. WindowTabs will try to save them again the next time you change a setting or exit.\n\n%s" path details
+              zh=sprintf "无法将设置保存到 %s。\n更改仍保留在内存中。下次修改设置或退出时，WindowTabs 会再次尝试保存。\n\n%s" path details
+              zhHant=sprintf "無法將設定儲存到 %s。\n變更仍保留在記憶體中。下次修改設定或結束程式時，WindowTabs 會再次嘗試儲存。\n\n%s" path details;
+              es=sprintf "No se pudo guardar la configuración en %s.\nTus cambios siguen en la memoria. WindowTabs volverá a intentar guardarlos la próxima vez que cambies un ajuste o salgas del programa.\n\n%s" path details;
+              fr=sprintf "Impossible d’enregistrer les paramètres dans %s.\nVos modifications restent en mémoire. WindowTabs réessaiera de les enregistrer à la prochaine modification des paramètres ou à la fermeture du programme.\n\n%s" path details;
+              de=sprintf "Die Einstellungen konnten nicht in %s gespeichert werden.\nIhre Änderungen bleiben im Speicher. Wenn Sie das nächste Mal eine Einstellung ändern oder WindowTabs beenden, versucht WindowTabs erneut, die Änderungen zu speichern.\n\n%s" path details;
+              pt=sprintf "Não foi possível salvar as configurações em %s.\nAs alterações continuam na memória. O WindowTabs tentará salvá-las novamente na próxima vez que você alterar uma configuração ou sair do programa.\n\n%s" path details;
+              it=sprintf "Impossibile salvare le impostazioni in %s.\nLe modifiche restano in memoria. WindowTabs proverà di nuovo a salvarle alla prossima modifica delle impostazioni o all’uscita dal programma.\n\n%s" path details;
+              ru=sprintf "Не удалось сохранить настройки в %s.\nИзменения остаются в памяти. При следующем изменении настроек или при выходе из программы WindowTabs снова попытается их сохранить.\n\n%s" path details;
+              hi=sprintf "%s में सेटिंग सहेजी नहीं जा सकीं।\nआपके बदलाव अभी मेमोरी में हैं। अगली बार जब आप कोई सेटिंग बदलेंगे या प्रोग्राम बंद करेंगे, तो WindowTabs इन्हें फिर से सहेजने की कोशिश करेगा।\n\n%s" path details;
+              id=sprintf "Tidak dapat menyimpan pengaturan ke %s.\nPerubahan Anda masih ada di memori. WindowTabs akan mencoba menyimpannya lagi saat Anda mengubah pengaturan berikutnya atau keluar dari program.\n\n%s" path details;
+              vi=sprintf "Không thể lưu cài đặt vào %s.\nCác thay đổi vẫn còn trong bộ nhớ. WindowTabs sẽ thử lưu lại khi bạn thay đổi cài đặt lần tới hoặc thoát chương trình.\n\n%s" path details;
+              tr=sprintf "Ayarlar %s konumuna kaydedilemedi.\nDeğişiklikleriniz hâlâ bellekte. Bir ayarı yeniden değiştirdiğinizde veya programdan çıktığınızda WindowTabs değişiklikleri kaydetmeyi tekrar deneyecek.\n\n%s" path details;
+              pl=sprintf "Nie można zapisać ustawień w pliku %s.\nZmiany pozostają w pamięci. Przy kolejnej zmianie ustawień lub przy zamykaniu programu WindowTabs ponownie spróbuje je zapisać.\n\n%s" path details;
+              nl=sprintf "Kan de instellingen niet opslaan in %s.\nUw wijzigingen blijven in het geheugen. WindowTabs probeert ze opnieuw op te slaan zodra u weer een instelling wijzigt of het programma afsluit.\n\n%s" path details;
+              th=sprintf "บันทึกการตั้งค่าลงใน %s ไม่ได้\nการเปลี่ยนแปลงยังอยู่ในหน่วยความจำ WindowTabs จะลองบันทึกอีกครั้งเมื่อคุณแก้ไขการตั้งค่าครั้งถัดไปหรือออกจากโปรแกรม\n\n%s" path details;
+              uk=sprintf "Не вдалося зберегти налаштування у файлі %s.\nЗміни залишаються в пам’яті. Коли ви знову зміните налаштування або вийдете з програми, WindowTabs ще раз спробує зберегти зміни.\n\n%s" path details;
+              ja=sprintf "設定を %s に保存できませんでした。\n変更内容はメモリに残っています。次に設定を変更したとき、または WindowTabs を終了するときに、もう一度保存を試みます。\n\n%s" path details
+              ar=sprintf "تعذّر حفظ الإعدادات في %s.\nلا تزال تغييراتك في الذاكرة. سيحاول WindowTabs حفظها مرة أخرى في المرة التالية التي تغيّر فيها أحد الإعدادات أو تخرج من البرنامج.\n\n%s" path details
+              ko=sprintf "설정을 %s에 저장할 수 없습니다.\n변경 내용은 메모리에 남아 있습니다. 다음에 설정을 변경하거나 WindowTabs를 종료할 때 다시 저장을 시도합니다.\n\n%s" path details } |> inlineLoc
+        let settingsError = loc "Messages.settingsError"
         let errorLoadingSettings path details =
             { en=sprintf "Error loading settings.\n\nFix or remove the file %s.\n\nDetails: %s" path details
               zh=sprintf "读取设置出错。\n\n请修复或删除文件 %s。\n\n详细信息：%s" path details
-              zhHant=sprintf "讀取設定時發生錯誤。\n\n請修正或刪除檔案 %s。\n\n詳細資料：%s" path details
+              zhHant=sprintf "載入設定時發生錯誤。\n\n請修復或刪除檔案 %s。\n\n詳細資訊：%s" path details;
+              es=sprintf "Error al cargar la configuración.\n\nCorrige o elimina el archivo %s.\n\nDetalles: %s" path details;
+              fr=sprintf "Erreur lors du chargement des paramètres.\n\nCorrigez ou supprimez le fichier %s.\n\nDétails : %s" path details;
+              de=sprintf "Fehler beim Laden der Einstellungen.\n\nKorrigieren oder entfernen Sie die Datei %s.\n\nDetails: %s" path details;
+              pt=sprintf "Erro ao carregar as configurações.\n\nCorrija ou remova o arquivo %s.\n\nDetalhes: %s" path details;
+              it=sprintf "Errore durante il caricamento delle impostazioni.\n\nCorreggi o rimuovi il file %s.\n\nDettagli: %s" path details;
+              ru=sprintf "Ошибка загрузки настроек.\n\nИсправьте или удалите файл %s.\n\nПодробности: %s" path details;
+              hi=sprintf "सेटिंग लोड करने में त्रुटि।\n\nफ़ाइल %s को ठीक करें या हटाएँ।\n\nविवरण: %s" path details;
+              id=sprintf "Gagal memuat pengaturan.\n\nPerbaiki atau hapus file %s.\n\nDetail: %s" path details;
+              vi=sprintf "Lỗi khi tải cài đặt.\n\nHãy sửa hoặc xóa tệp %s.\n\nChi tiết: %s" path details;
+              tr=sprintf "Ayarlar yüklenirken hata oluştu.\n\n%s dosyasını düzeltin veya silin.\n\nAyrıntılar: %s" path details;
+              pl=sprintf "Błąd wczytywania ustawień.\n\nNapraw lub usuń plik %s.\n\nSzczegóły: %s" path details;
+              nl=sprintf "Fout bij het laden van instellingen.\n\nHerstel of verwijder het bestand %s.\n\nDetails: %s" path details;
+              th=sprintf "เกิดข้อผิดพลาดในการโหลดการตั้งค่า\n\nโปรดแก้ไขหรือลบไฟล์ %s\n\nรายละเอียด: %s" path details;
+              uk=sprintf "Помилка завантаження налаштувань.\n\nВиправте або видаліть файл %s.\n\nПодробиці: %s" path details;
               ja=sprintf "設定の読み込み中にエラーが発生しました。\n\nファイル %s を修正または削除してください。\n\n詳細: %s" path details
-              ar=sprintf "حدث خطأ أثناء تحميل الإعدادات.\n\nأصلح الملف %s أو احذفه.\n\nالتفاصيل: %s" path details }
+              ar=sprintf "حدث خطأ أثناء تحميل الإعدادات.\n\nأصلح الملف %s أو احذفه.\n\nالتفاصيل: %s" path details
+              ko=sprintf "설정을 불러오는 중 오류가 발생했습니다.\n\n%s 파일을 수정하거나 삭제하세요.\n\n세부 정보: %s" path details } |> inlineLoc
 
     /// Tray icon menu.
+    module Updates =
+        let prereleases =
+            loc "Updates.prereleases"
+        let prereleaseHint =
+            loc "Updates.prereleaseHint"
+        let skip = loc "Updates.skip"
+        let reminders = loc "Updates.reminders"
+        let skipped = loc "Updates.skipped"
+        let saveOnly = loc "Updates.saveOnly"
+        let save = loc "Updates.save"
+        let downloaded = loc "Updates.downloaded"
+        let saved = loc "Updates.saved"
+        let title = loc "Updates.title"
+        let available = loc "Updates.available"
+        let check = loc "Updates.check"
+        let checking = loc "Updates.checking"
+        let latest = loc "Updates.latest"
+        let failed = loc "Updates.failed"
+        let download = loc "Updates.download"
+        let install = loc "Updates.install"
+        let installed = loc "Updates.installed"
+        let restartHint = loc "Updates.restartHint"
+        let connecting = loc "Updates.connecting"
+        let downloading = loc "Updates.downloading"
+        let verifying = loc "Updates.verifying"
+        let installFailed = loc "Updates.installFailed"
+        let openRelease = loc "Updates.openRelease"
+        let automatic = loc "Updates.automatic"
+        let description = loc "Updates.description"
+
     module Tray =
-        let exit = { en="Exit WindowTabs"; zh="退出 WindowTabs"; zhHant="結束 WindowTabs"; ja="WindowTabs を終了"; ar="إنهاء WindowTabs" }
-        let errorTitle = { en="WindowTabs ran into a problem"; zh="WindowTabs 遇到了问题"; zhHant="WindowTabs 發生問題"; ja="WindowTabs で問題が発生しました"; ar="واجه WindowTabs مشكلة" }
-        let errorText = { en="It kept running. The details are in the crash log; click to show it."
-                          zh="程序仍在运行。详细信息已写入崩溃日志，点击查看。"
-                          zhHant="程式仍在執行。詳細資訊已寫入當機記錄，按一下即可檢視。"
-                          ja="動作は続いています。詳細はクラッシュログにあります。クリックすると表示します。"
-                          ar="استمر البرنامج في العمل. التفاصيل موجودة في سجل الأعطال؛ انقر لعرضه." }
+        let exit = loc "Tray.exit"
+        let errorTitle = loc "Tray.errorTitle"
+        let errorText = loc "Tray.errorText"
 
     /// Tab context menu.
+    module MagicCards =
+        let fileExplorer = loc "MagicCards.fileExplorer"
+        let window = loc "MagicCards.window"
+
+    module SwitchScope =
+        let group = loc "SwitchScope.group"
+
     module TabMenu =
+        let globalBorder =
+            loc "TabMenu.globalBorder"
+        let useGlobalBorder =
+            loc "TabMenu.useGlobalBorder"
+        let borderPreview =
+            loc "TabMenu.borderPreview"
+        let borderThickness =
+            loc "TabMenu.borderThickness"
+        let borderCornerRadius =
+            loc "TabMenu.borderCornerRadius"
+        let borderBehavior =
+            loc "TabMenu.borderBehavior"
+        let borderTabs =
+            loc "TabMenu.borderTabs"
+        let borderActiveOnly =
+            loc "TabMenu.borderActiveOnly"
+        let borderOpacityUnit =
+            loc "TabMenu.borderOpacityUnit"
+        let borderInvalid =
+            loc "TabMenu.borderInvalid"
+        let borderHex =
+            loc "TabMenu.borderHex"
+        let borderMatch =
+            loc "TabMenu.borderMatch"
+        let borderCornerHint =
+            loc "TabMenu.borderCornerHint"
+        let borderAutoRadius =
+            loc "TabMenu.borderAutoRadius"
+        let borderRadiusSummary n =
+            { en=sprintf "Radius %d" n; zh=sprintf "圆角半径 %d" n; zhHant=sprintf "圓角半徑 %d" n; ja=sprintf "半径 %d" n; ko=sprintf "반경 %d" n;
+              es=sprintf "Radio de %d" n; fr=sprintf "Rayon de %d" n; de=sprintf "Radius %d" n; pt=sprintf "Raio de %d" n;
+              it=sprintf "Raggio di %d" n; ru=sprintf "Радиус %d" n; uk=sprintf "Радіус %d" n; nl=sprintf "Straal %d" n;
+              pl=sprintf "Promień %d" n; tr=sprintf "Yarıçap %d" n; id=sprintf "Radius %d" n; vi=sprintf "Bán kính %d" n;
+              ar=sprintf "نصف القطر %d" n; hi=sprintf "त्रिज्या %d" n; th=sprintf "รัศมี %d" n } |> inlineLoc
+        let borderOpacity =
+            loc "TabMenu.borderOpacity"
+        let borderPercent n =
+            { en=sprintf "%d%%" n; zh=sprintf "%d%%" n; zhHant=sprintf "%d%%" n; ja=sprintf "%d%%" n; ko=sprintf "%d%%" n; es=sprintf "%d %%" n;
+              fr=sprintf "%d %%" n; de=sprintf "%d %%" n; pt=sprintf "%d%%" n; it=sprintf "%d%%" n; ru=sprintf "%d %%" n; uk=sprintf "%d %%" n;
+              nl=sprintf "%d%%" n; pl=sprintf "%d %%" n; tr=sprintf "%%%d" n; id=sprintf "%d%%" n; vi=sprintf "%d%%" n; ar=sprintf "%d%%" n;
+              hi=sprintf "%d%%" n; th=sprintf "%d%%" n } |> inlineLoc
+        let showGroupBorder =
+            loc "TabMenu.showGroupBorder"
+        let groupBorder =
+            loc "TabMenu.groupBorder"
+        let borderWidth =
+            loc "TabMenu.borderWidth"
+        let borderColor =
+            loc "TabMenu.borderColor"
+        let borderAuto =
+            loc "TabMenu.borderAuto"
+        let borderOff =
+            loc "TabMenu.borderOff"
+        let borderEdit =
+            loc "TabMenu.borderEdit"
+        let borderPalette =
+            loc "TabMenu.borderPalette"
+        let borderRadius =
+            loc "TabMenu.borderRadius"
+        let borderReset =
+            loc "TabMenu.borderReset"
+        let borderPixels n =
+            { en=sprintf "%d px" n; zh=sprintf "%d 像素" n; zhHant=sprintf "%d 像素" n; ja=sprintf "%d px" n; ko=sprintf "%d px" n; es=sprintf "%d px" n;
+              fr=sprintf "%d px" n; de=sprintf "%d px" n; pt=sprintf "%d px" n; it=sprintf "%d px" n; ru=sprintf "%d пкс" n; uk=sprintf "%d пкс" n;
+              nl=sprintf "%d px" n; pl=sprintf "%d px" n; tr=sprintf "%d px" n; id=sprintf "%d px" n; vi=sprintf "%d px" n; ar=sprintf "%d بكسل" n;
+              hi=sprintf "%d px" n; th=sprintf "%d px" n } |> inlineLoc
+        let borderSquare =
+            loc "TabMenu.borderSquare"
+        let borderSample =
+            loc "TabMenu.borderSample"
+        let borderPinned =
+            loc "TabMenu.borderPinned"
+        let borderSingle =
+            loc "TabMenu.borderSingle"
+        let taskbarIcon = loc "TabMenu.taskbarIcon"
+        let iconDocument = loc "TabMenu.iconDocument"
+        let iconDrive = loc "TabMenu.iconDrive"
+        let iconPrinter = loc "TabMenu.iconPrinter"
+        let iconRecycle = loc "TabMenu.iconRecycle"
+        let setTabIcon = loc "TabMenu.setTabIcon"
+        let setTaskbarIcon = loc "TabMenu.setTaskbarIcon"
+        let chooseEmoji = loc "TabMenu.chooseEmoji"
+        let searchEmoji = loc "TabMenu.searchEmoji"
+        let emojiLoading = loc "TabMenu.emojiLoading"
+        let emojiUnavailable = loc "TabMenu.emojiUnavailable"
+        let emojiEmpty = loc "TabMenu.emojiEmpty"
+        let emojiCategories = [|
+            loc "TabMenu.emojiCategories.0"
+            loc "TabMenu.emojiCategories.1"
+            loc "TabMenu.emojiCategories.2"
+            loc "TabMenu.emojiCategories.3"
+            loc "TabMenu.emojiCategories.4"
+            loc "TabMenu.emojiCategories.5"
+            loc "TabMenu.emojiCategories.6"
+            loc "TabMenu.emojiCategories.7"
+        |]
+        let emojiResults = loc "TabMenu.emojiResults"
+        let emojiTones = [|
+            loc "TabMenu.emojiTones.0"
+            loc "TabMenu.emojiTones.1"
+            loc "TabMenu.emojiTones.2"
+            loc "TabMenu.emojiTones.3"
+            loc "TabMenu.emojiTones.4"
+            loc "TabMenu.emojiTones.5"
+        |]
+        let systemEmojiHint = loc "TabMenu.systemEmojiHint"
+        let customIconInput = loc "TabMenu.customIconInput"
+        let noIconChoices = loc "TabMenu.noIconChoices"
+        let iconStar = loc "TabMenu.iconStar"
+        let iconHeart = loc "TabMenu.iconHeart"
+        let iconHome = loc "TabMenu.iconHome"
+        let iconFolder = loc "TabMenu.iconFolder"
+        let iconNote = loc "TabMenu.iconNote"
+        let iconBook = loc "TabMenu.iconBook"
+        let iconWork = loc "TabMenu.iconWork"
+        let iconTools = loc "TabMenu.iconTools"
+        let iconMusic = loc "TabMenu.iconMusic"
+        let iconGame = loc "TabMenu.iconGame"
+        let iconGlobe = loc "TabMenu.iconGlobe"
+        let iconCoffee = loc "TabMenu.iconCoffee"
+        let currentIcon = loc "TabMenu.currentIcon"
+        let tabIcon = loc "TabMenu.tabIcon"
+        let systemTabIcons = loc "TabMenu.systemTabIcons"
+        let appTabIcons = loc "TabMenu.appTabIcons"
+        let recentTabIcons = loc "TabMenu.recentTabIcons"
+        let iconApplication = loc "TabMenu.iconApplication"
+        let iconInformation = loc "TabMenu.iconInformation"
+        let iconWarning = loc "TabMenu.iconWarning"
+        let iconError = loc "TabMenu.iconError"
+        let iconQuestion = loc "TabMenu.iconQuestion"
+        let iconShield = loc "TabMenu.iconShield"
+        let closeSelected = loc "TabMenu.closeSelected"
+        let windowBehavior = loc "TabMenu.windowBehavior"
+        let groupTopmost = loc "TabMenu.groupTopmost"
+        let keepWindowSizes = loc "TabMenu.keepWindowSizes"
+        let transparentMode = loc "TabMenu.transparentMode"
+        let transparentModeNote = loc "TabMenu.transparentModeNote"
         /// Under the alignments: the tabs can also be dragged along their edge with the right button.
-        let dragToPlace = { en="Hold the right button on a tab, then drag anywhere"; zh="在标签上按住右键，拖动到任意位置"; zhHant="在分頁上按住右鍵，拖曳到任意位置"; ja="タブを右ボタンで押したまま、好きな位置へドラッグ"; ar="اضغط بالزر الأيمن على علامة تبويب، ثم اسحب إلى أي مكان" }
+        let dragToPlace = loc "TabMenu.dragToPlace"
+        /// For the position menu: drag to window edges to change which edge the tabs are on.
+        let dragToChangePosition = loc "TabMenu.dragToChangePosition"
         /// In place of the hint once the row has been dragged, marked as the alignments are.
-        let draggedPlace = { en="Dragged to a place of its own"; zh="已拖动到自定义位置"; zhHant="已拖曳到自訂位置"; ja="ドラッグした位置に配置済み"; ar="تم سحبها إلى موضع خاص" }
-        let split = { en="Split view"; zh="组内分屏"; zhHant="群組內分割畫面"; ja="分割表示"; ar="العرض المقسّم" }
+        let draggedPlace = loc "TabMenu.draggedPlace"
+        let split = loc "TabMenu.split"
         /// A window chosen from a list goes on that side of the tab.
-        let splitPickRight = { en="Window on the right…"; zh="在右侧放入窗口…"; zhHant="在右側放入視窗…"; ja="右側にウィンドウを配置…"; ar="نافذة على اليمين…" }
-        let splitPickBelow = { en="Window below…"; zh="在下方放入窗口…"; zhHant="在下方放入視窗…"; ja="下側にウィンドウを配置…"; ar="نافذة في الأسفل…" }
-        let splitPickLeft = { en="Window on the left…"; zh="在左侧放入窗口…"; zhHant="在左側放入視窗…"; ja="左側にウィンドウを配置…"; ar="نافذة على اليسار…" }
-        let splitPickAbove = { en="Window above…"; zh="在上方放入窗口…"; zhHant="在上方放入視窗…"; ja="上側にウィンドウを配置…"; ar="نافذة في الأعلى…" }
-        let splitEmpty = { en="Drop a tab or window here"; zh="将标签或窗口拖到这里"; zhHant="將分頁或視窗拖曳到這裡"; ja="ここにタブまたはウィンドウをドロップ"; ar="أفلت علامة تبويب أو نافذة هنا" }
-        let splitChoose = { en="Choose a window…"; zh="选择窗口…"; zhHant="選擇視窗…"; ja="ウィンドウを選択…"; ar="اختر نافذة…" }
-        let splitOr = { en="or"; zh="或"; zhHant="或"; ja="または"; ar="أو" }
-        let splitSearch = { en="Type a title or app name to fill the pane"; zh="输入标题或应用名，放入这个窗格"; zhHant="輸入標題或應用程式名稱，放入這個窗格"; ja="タイトルやアプリ名を入力してペインに配置"; ar="اكتب عنوانًا أو اسم تطبيق لملء الجزء" }
-        let splitShow = { en="Show split view"; zh="显示分屏"; zhHant="顯示分割畫面"; ja="分割表示に戻す"; ar="إظهار العرض المقسّم" }
-        let splitNoWindows = { en="No other windows"; zh="没有其他窗口"; zhHant="沒有其他視窗"; ja="他のウィンドウはありません"; ar="لا توجد نوافذ أخرى" }
-        let splitMerge = { en="End split view"; zh="结束分屏"; zhHant="結束分割畫面"; ja="分割表示を終了"; ar="إنهاء العرض المقسّم" }
-        let splitMakeStacked = { en="Switch to top and bottom"; zh="切换为上下"; zhHant="切換為上下"; ja="上下に切り替え"; ar="التبديل إلى أعلى وأسفل" }
-        let splitMakeSideBySide = { en="Switch to side by side"; zh="切换为左右"; zhHant="切換為左右"; ja="左右に切り替え"; ar="التبديل إلى جنبًا إلى جنب" }
-        let splitSwap = { en="Swap panes"; zh="交换窗格"; zhHant="交換窗格"; ja="ペインを入れ替え"; ar="تبديل الأجزاء" }
-        let splitEqual = { en="Equal panes"; zh="均分窗格"; zhHant="平均分配窗格"; ja="均等に分割"; ar="أجزاء متساوية" }
-        let splitRatio = { en="Split divider"; zh="分屏分隔条"; zhHant="分割畫面分隔線"; ja="分割境界"; ar="فاصل التقسيم" }
-        let splitFailed = { en="These windows could not fit the split layout. Split view has ended."; zh="窗口无法适应分屏尺寸，已退出分屏。"; zhHant="視窗無法配合分割畫面的尺寸，已結束分割畫面。"; ja="ウィンドウを分割領域に配置できないため、分割を終了しました。"; ar="تعذّر احتواء هذه النوافذ في تخطيط التقسيم. انتهى العرض المقسّم." }
-        let top = { en="Top"; zh="顶部"; zhHant="頂部"; ja="上部"; ar="أعلى" }
-        let showIconsOnly = { en="Show icons only"; zh="仅显示图标"; zhHant="僅顯示圖示"; ja="アイコンのみ表示"; ar="إظهار الأيقونات فقط" }
-        let newTab = { en="New tab"; zh="新建标签"; zhHant="新增分頁"; ja="新しいタブ"; ar="علامة تبويب جديدة" }
-        let renameTab = { en="Rename"; zh="重命名"; zhHant="重新命名"; ja="名前を変更"; ar="إعادة تسمية" }
-        let restoreTabName = { en="Reset name"; zh="重置名称"; zhHant="重設名稱"; ja="名前をリセット"; ar="إعادة تعيين الاسم" }
-        let pinTab = { en="Pin"; zh="固定"; zhHant="釘選"; ja="固定"; ar="تثبيت" }
-        let unpinTab = { en="Unpin"; zh="取消固定"; zhHant="取消釘選"; ja="固定を解除"; ar="إلغاء التثبيت" }
-        let sortTabs = { en="Sort by app and title"; zh="按应用和标题排序"; zhHant="依應用程式和標題排序"; ja="アプリとタイトル順に並べ替え"; ar="ترتيب حسب التطبيق والعنوان" }
-        let combineTaskbarIcons = { en="Combine taskbar icons"; zh="合并任务栏图标"; zhHant="合併工作列圖示"; ja="タスクバーアイコンをまとめる"; ar="دمج أيقونات شريط المهام" }
+        let splitPickRight = loc "TabMenu.splitPickRight"
+        let splitPickBelow = loc "TabMenu.splitPickBelow"
+        let splitPickLeft = loc "TabMenu.splitPickLeft"
+        let splitPickAbove = loc "TabMenu.splitPickAbove"
+        let splitEmpty = loc "TabMenu.splitEmpty"
+        let splitChoose = loc "TabMenu.splitChoose"
+        let splitOr = loc "TabMenu.splitOr"
+        let addTabHint multiline =
+            let gap = if multiline then "\n" else " "
+            { en="Left-click to open a new tab."+gap+"Right-click to add an existing window."
+              zh="左键新建标签。"+(if multiline then gap else "")+"右键添加已有窗口。"
+              zhHant="按左鍵開啟新分頁。"+(if multiline then gap else "")+"按右鍵加入現有視窗。";
+              es="Haz clic izquierdo para abrir una nueva pestaña."+gap+"Haz clic derecho para añadir una ventana existente.";
+              fr="Clic gauche pour ouvrir un nouvel onglet."+gap+"Clic droit pour ajouter une fenêtre existante.";
+              de="Linksklick, um einen neuen Tab zu öffnen."+gap+"Rechtsklick, um ein vorhandenes Fenster hinzuzufügen.";
+              pt="Clique com o botão esquerdo para abrir uma nova aba."+gap+"Clique com o botão direito para adicionar uma janela existente.";
+              it="Fai clic sinistro per aprire una nuova scheda."+gap+"Fai clic destro per aggiungere una finestra esistente.";
+              ru="Нажмите левой кнопкой, чтобы открыть новую вкладку."+gap+"Нажмите правой кнопкой, чтобы добавить существующее окно.";
+              hi="नया टैब खोलने के लिए बायाँ क्लिक करें।"+gap+"मौजूदा विंडो जोड़ने के लिए दायाँ क्लिक करें।";
+              id="Klik kiri untuk membuka tab baru."+gap+"Klik kanan untuk menambahkan jendela yang ada.";
+              vi="Nhấp chuột trái để mở thẻ mới."+gap+"Nhấp chuột phải để thêm cửa sổ hiện có.";
+              tr="Yeni bir sekme açmak için sol tıklayın."+gap+"Mevcut bir pencere eklemek için sağ tıklayın.";
+              pl="Kliknij lewym przyciskiem, aby otworzyć nową kartę."+gap+"Kliknij prawym przyciskiem, aby dodać istniejące okno.";
+              nl="Klik links om een nieuw tabblad te openen."+gap+"Klik rechts om een bestaand venster toe te voegen.";
+              th="คลิกซ้ายเพื่อเปิดแท็บใหม่"+gap+"คลิกขวาเพื่อเพิ่มหน้าต่างที่มีอยู่";
+              uk="Натисніть лівою кнопкою, щоб відкрити нову вкладку."+gap+"Натисніть правою кнопкою, щоб додати наявне вікно.";
+              ja="左クリックで新しいタブを開きます。"+(if multiline then gap else "")+"右クリックで既存のウィンドウを追加します。"
+              ar="انقر بزر الفأرة الأيسر لفتح علامة تبويب جديدة."+gap+"انقر بزر الفأرة الأيمن لإضافة نافذة موجودة."
+              ko="왼쪽 클릭으로 새 탭을 엽니다."+gap+"오른쪽 클릭으로 기존 창을 추가합니다." } |> inlineLoc
+        let click = loc "TabMenu.click"
+        let pickAdd = loc "TabMenu.pickAdd"
+        let pickToggle = loc "TabMenu.pickToggle"
+        let pickMultiple = loc "TabMenu.pickMultiple"
+        let pickRange = loc "TabMenu.pickRange"
+        let closeWindows = loc "TabMenu.closeWindows"
+        let addSelectedCount = loc "TabMenu.addSelectedCount"
+        let createGroupCount = loc "TabMenu.createGroupCount"
+        let addToWindowGroup = loc "TabMenu.addToWindowGroup"
+        let closeSelectedCount = loc "TabMenu.closeSelectedCount"
+        let selectionHidden = loc "TabMenu.selectionHidden"
+        let pinnedProtected = loc "TabMenu.pinnedProtected"
+        let confirmSelection = loc "TabMenu.confirmSelection"
+        let addExisting = loc "TabMenu.addExisting"
+        let splitSearch = loc "TabMenu.splitSearch"
+        let splitShow = loc "TabMenu.splitShow"
+        let splitNoWindows = loc "TabMenu.splitNoWindows"
+        let splitMerge = loc "TabMenu.splitMerge"
+        let splitMakeStacked = loc "TabMenu.splitMakeStacked"
+        let splitMakeSideBySide = loc "TabMenu.splitMakeSideBySide"
+        let splitSwap = loc "TabMenu.splitSwap"
+        let splitEqual = loc "TabMenu.splitEqual"
+        let splitRatio = loc "TabMenu.splitRatio"
+        let splitFailed = loc "TabMenu.splitFailed"
+        let top = loc "TabMenu.top"
+        let bottom = loc "TabMenu.bottom"
+        let showIconsOnly = loc "TabMenu.showIconsOnly"
+        let newTab = loc "TabMenu.newTab"
+        let renameTab = loc "TabMenu.renameTab"
+        let restoreTabName = loc "TabMenu.restoreTabName"
+        let pinTab = loc "TabMenu.pinTab"
+        let unpinTab = loc "TabMenu.unpinTab"
+        let sortTabs = loc "TabMenu.sortTabs"
+        let combineTaskbarIcons = loc "TabMenu.combineTaskbarIcons"
         /// Shown greyed out under "Combine taskbar icons" while the group's windows keep their own buttons.
-        let combineBlockedPermissions = { en="Not combined: WindowTabs and these windows run with different rights (one as administrator)"
-                                          zh="未合并：WindowTabs 与这些窗口的权限不同（其中一方以管理员身份运行）"
-                                          zhHant="未合併：WindowTabs 與這些視窗的權限不同（其中一方以系統管理員身分執行）"
-                                          ja="まとめられていません: WindowTabs とこれらのウィンドウの権限が異なります (一方が管理者として実行中)"
-                                          ar="لم يتم الدمج: يعمل WindowTabs وهذه النوافذ بصلاحيات مختلفة (أحدهما كمسؤول)" }
-        let combineBlockedDesktop = { en="Not combined: Windows has not told which virtual desktop these windows are on"
-                                      zh="未合并：Windows 未提供这些窗口所在的虚拟桌面"
-                                      zhHant="未合併：Windows 未提供這些視窗所在的虛擬桌面"
-                                      ja="まとめられていません: これらのウィンドウがどの仮想デスクトップにあるか Windows から取得できません"
-                                      ar="لم يتم الدمج: لم يُحدّد Windows سطح المكتب الافتراضي الذي توجد عليه هذه النوافذ" }
-        let combineBlockedPlacement = { en="Not combined: Windows did not let the taskbar button move to this virtual desktop"
-                                        zh="未合并：Windows 未允许将任务栏按钮移到此虚拟桌面"
-                                        zhHant="未合併：Windows 未允許將工作列按鈕移到這個虛擬桌面"
-                                        ja="まとめられていません: Windows がタスクバー ボタンをこの仮想デスクトップへ移動できませんでした"
-                                        ar="لم يتم الدمج: لم يسمح Windows بنقل زر شريط المهام إلى سطح المكتب الافتراضي هذا" }
+        let combineBlockedPermissions = loc "TabMenu.combineBlockedPermissions"
+        let combineBlockedDesktop = loc "TabMenu.combineBlockedDesktop"
+        let combineBlockedPlacement = loc "TabMenu.combineBlockedPlacement"
         /// For the group's own taskbar button, shown while its icons are combined.
-        let changeTaskbarIcon = { en="Change taskbar icon…"; zh="更换任务栏图标…"; zhHant="變更工作列圖示…"; ja="タスクバーアイコンを変更…"; ar="تغيير أيقونة شريط المهام…" }
-        let restoreTaskbarIcon = { en="Restore taskbar icon"; zh="恢复默认任务栏图标"; zhHant="還原預設工作列圖示"; ja="タスクバーアイコンを元に戻す"; ar="استعادة أيقونة شريط المهام" }
+        let chooseTabIconFile = loc "TabMenu.chooseTabIconFile"
+        let changeTabIcon = loc "TabMenu.changeTabIcon"
+        let restoreTabIcon = loc "TabMenu.restoreTabIcon"
+        let invalidTabIcon = loc "TabMenu.invalidTabIcon"
+        let changeTaskbarIcon = loc "TabMenu.changeTaskbarIcon"
+        let restoreTaskbarIcon = loc "TabMenu.restoreTaskbarIcon"
         /// The kinds named with their extensions, so programs are seen to be taken too.
-        let taskbarIconFiles = { en="Icon files (*.ico, *.png, *.jpg, *.bmp, *.gif, *.exe, *.dll)|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.exe;*.dll|All files (*.*)|*.*"
-                                 zh="图标文件 (*.ico, *.png, *.jpg, *.bmp, *.gif, *.exe, *.dll)|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.exe;*.dll|所有文件 (*.*)|*.*"
-                                 zhHant="圖示檔案 (*.ico, *.png, *.jpg, *.bmp, *.gif, *.exe, *.dll)|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.exe;*.dll|所有檔案 (*.*)|*.*"
-                                 ja="アイコン ファイル (*.ico, *.png, *.jpg, *.bmp, *.gif, *.exe, *.dll)|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.exe;*.dll|すべてのファイル (*.*)|*.*"
-                                 ar="ملفات الأيقونات (*.ico, *.png, *.jpg, *.bmp, *.gif, *.exe, *.dll)|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.exe;*.dll|كل الملفات (*.*)|*.*" }
-        let numberShortcut = { en="Switch tabs by number"; zh="按数字切换标签"; zhHant="以數字切換分頁"; ja="番号でタブを切り替え"; ar="التبديل بين علامات التبويب باستخدام الأرقام" }
-        let tabShortcuts = { en="Use tab shortcuts"; zh="使用标签快捷键"; zhHant="使用分頁快速鍵"; ja="タブのショートカットを使う"; ar="استخدام اختصارات علامات التبويب" }
-        let enableTabs = { en="Use tabs"; zh="使用标签"; zhHant="使用分頁"; ja="タブを使う"; ar="استخدام علامات التبويب" }
-        let autoGroupWindows = { en="Auto-group windows"; zh="自动分组"; zhHant="自動建立群組"; ja="ウィンドウを自動グループ化"; ar="تجميع النوافذ تلقائيًا" }
-        let close = { en="Close"; zh="关闭"; zhHant="關閉"; ja="閉じる"; ar="إغلاق" }
-        let closeOthers = { en="Close others"; zh="关闭其他"; zhHant="關閉其他"; ja="他を閉じる"; ar="إغلاق علامات التبويب الأخرى" }
-        let closeToRight = { en="Close tabs to the right"; zh="关闭右侧标签"; zhHant="關閉右側分頁"; ja="右側のタブを閉じる"; ar="إغلاق علامات التبويب على اليمين" }
-        let closeBelow = { en="Close tabs below"; zh="关闭下方标签"; zhHant="關閉下方分頁"; ja="下のタブを閉じる"; ar="إغلاق علامات التبويب أدناه" }
-        let closeAllOf exe = { en=sprintf "Close all '%s' tabs" exe; zh=sprintf "关闭所有“%s”标签" exe; zhHant=sprintf "關閉所有「%s」分頁" exe; ja=sprintf "「%s」のタブをすべて閉じる" exe; ar=sprintf "إغلاق جميع علامات تبويب «%s»" exe }
-        let closeAll = { en="Close all"; zh="关闭全部"; zhHant="全部關閉"; ja="すべて閉じる"; ar="إغلاق الكل" }
-        let settings = { en="Settings…"; zh="设置…"; zhHant="設定…"; ja="設定…"; ar="الإعدادات…" }
+        let taskbarIconFiles = loc "TabMenu.taskbarIconFiles"
+        let numberShortcut = loc "TabMenu.numberShortcut"
+        let tabShortcuts = loc "TabMenu.tabShortcuts"
+        let enableTabs = loc "TabMenu.enableTabs"
+        let autoGroupWindows = loc "TabMenu.autoGroupWindows"
+        let close = loc "TabMenu.close"
+        let closeOthers = loc "TabMenu.closeOthers"
+        let closeToRight = loc "TabMenu.closeToRight"
+        let closeBelow = loc "TabMenu.closeBelow"
+        let closeAllOf exe = { en=sprintf "Close all '%s' tabs" exe; zh=sprintf "关闭“%s”的所有标签" exe; zhHant=sprintf "關閉「%s」的所有分頁" exe;
+                               es=sprintf "Cerrar todas las pestañas de %s" exe;
+                               fr=sprintf "Fermer tous les onglets de %s" exe;
+                               de=sprintf "Alle Tabs von %s schließen" exe;
+                               pt=sprintf "Fechar todas as abas de %s" exe;
+                               it=sprintf "Chiudi tutte le schede di %s" exe;
+                               ru=sprintf "Закрыть все вкладки приложения «%s»" exe;
+                               hi=sprintf "%s के सभी टैब बंद करें" exe;
+                               id=sprintf "Tutup semua tab %s" exe;
+                               vi=sprintf "Đóng tất cả các thẻ của %s" exe;
+                               tr=sprintf "%s uygulamasının tüm sekmelerini kapat" exe;
+                               pl=sprintf "Zamknij wszystkie karty aplikacji %s" exe;
+                               nl=sprintf "Alle tabbladen van %s sluiten" exe;
+                               th=sprintf "ปิดแท็บทั้งหมดของ %s" exe;
+                               uk=sprintf "Закрити всі вкладки програми «%s»" exe;
+                               ja=sprintf "「%s」のタブをすべて閉じる" exe; ar=sprintf "إغلاق جميع علامات تبويب «%s»" exe; ko=sprintf "‘%s’ 탭 모두 닫기" exe } |> inlineLoc
+        let closeAll = loc "TabMenu.closeAll"
+        let settings = loc "TabMenu.settings"
 
     /// Menu shown when a tab is dropped with the right mouse button.
     module DropMenu =
-        let copy = { en="Copy"; zh="复制"; zhHant="複製"; ja="コピー"; ar="نسخ" }
-        let move = { en="Move"; zh="移动"; zhHant="移動"; ja="移動"; ar="نقل" }
+        let copy = loc "DropMenu.copy"
+        let move = loc "DropMenu.move"
         /// Under the strip while files are dragged over an Explorer tab; %1 is the folder's name.
-        let moveTo = { en="Move to %1"; zh="移动到 %1"; zhHant="移到 %1"; ja="%1 へ移動"; ar="نقل إلى %1" }
-        let copyTo = { en="Copy to %1"; zh="复制到 %1"; zhHant="複製到 %1"; ja="%1 へコピー"; ar="نسخ إلى %1" }
+        let moveTo = loc "DropMenu.moveTo"
+        let copyTo = loc "DropMenu.copyTo"
 
     /// The title bar drop setting.
     module TitleBarDrop =
         /// The setting's choices: always, only with a key held, or never.
         /// Short enough that the dropdown keeps the width of the others in Settings.
-        let holdShift = { en="Hold Shift"; zh="按住 Shift"; zhHant="按住 Shift"; ja="Shift 押下中"; ar="بضغط Shift" }
-        let holdCtrl = { en="Hold Ctrl"; zh="按住 Ctrl"; zhHant="按住 Ctrl"; ja="Ctrl 押下中"; ar="بضغط Ctrl" }
-        let off = { en="Off"; zh="关闭"; zhHant="關閉"; ja="オフ"; ar="إيقاف" }
+        let holdShift = loc "TitleBarDrop.holdShift"
+        let holdCtrl = loc "TitleBarDrop.holdCtrl"
+        let off = loc "TitleBarDrop.off"
 
     /// Settings window chrome and page titles.
     module SettingsWindow =
-        let title = { en="WindowTabs Settings"; zh="WindowTabs 设置"; zhHant="WindowTabs 設定"; ja="WindowTabs の設定"; ar="إعدادات WindowTabs" }
-        let search = { en="Search"; zh="搜索"; zhHant="搜尋"; ja="検索"; ar="بحث" }
-        let searchSettings = { en="Search settings"; zh="搜索设置"; zhHant="搜尋設定"; ja="設定を検索"; ar="البحث في الإعدادات" }
-        let searchSuggestions = { en="Search suggestions"; zh="搜索建议"; zhHant="搜尋建議"; ja="検索候補"; ar="اقتراحات البحث" }
+        let title = loc "SettingsWindow.title"
+        let search = loc "SettingsWindow.search"
+        let searchSettings = loc "SettingsWindow.searchSettings"
+        let searchSuggestions = loc "SettingsWindow.searchSuggestions"
         /// Where a search result lives when it is on no page: the language picker.
-        let sidebar = { en="Sidebar"; zh="侧边栏"; zhHant="側邊欄"; ja="サイドバー"; ar="الشريط الجانبي" }
-        let searchResults = { en="Search results"; zh="搜索结果"; zhHant="搜尋結果"; ja="検索結果"; ar="نتائج البحث" }
-        let noMatches = { en="No matching settings."; zh="没有找到匹配的设置。"; zhHant="找不到符合的設定。"; ja="一致する設定はありません。"; ar="لا توجد إعدادات مطابقة." }
-        let followWindows = { en="Follow Windows"; zh="跟随系统"; zhHant="跟隨系統"; ja="Windows に従う"; ar="حسب Windows" }
-        let howToUse = { en="How to use"; zh="使用说明"; zhHant="使用說明"; ja="使い方"; ar="طريقة الاستخدام" }
-        let pageScroll = { en="Page scroll"; zh="页面滚动条"; zhHant="頁面捲軸"; ja="ページのスクロールバー"; ar="شريط تمرير الصفحة" }
+        let sidebar = loc "SettingsWindow.sidebar"
+        let searchResults = loc "SettingsWindow.searchResults"
+        let noMatches = loc "SettingsWindow.noMatches"
+        let followWindows = loc "SettingsWindow.followWindows"
+        let howToUse = loc "SettingsWindow.howToUse"
+        let pageScroll = loc "SettingsWindow.pageScroll"
 
     module Pages =
-        let general = { en="General"; zh="常规"; zhHant="一般"; ja="全般"; ar="عام" }
-        let appearance = { en="Appearance"; zh="外观"; zhHant="外觀"; ja="外観"; ar="المظهر" }
-        let shortcuts = { en="Shortcuts"; zh="快捷键"; zhHant="快速鍵"; ja="ショートカット"; ar="الاختصارات" }
-        let appRules = { en="App rules"; zh="应用规则"; zhHant="應用程式規則"; ja="アプリのルール"; ar="قواعد التطبيقات" }
-        let workspaces = { en="Workspaces"; zh="工作区"; zhHant="工作區"; ja="ワークスペース"; ar="مساحات العمل" }
-        let diagnostics = { en="Support"; zh="支持"; zhHant="支援"; ja="サポート"; ar="الدعم" }
-        let mouseGestures = { en="Gestures"; zh="手势"; zhHant="手勢"; ja="ジェスチャー"; ar="الإيماءات" }
+        let general = loc "Pages.general"
+        let appearance = loc "Pages.appearance"
+        let shortcuts = loc "Pages.shortcuts"
+        let appRules = loc "Pages.appRules"
+        let workspaces = loc "Pages.workspaces"
+        let diagnostics = loc "Pages.diagnostics"
+        let mouseGestures = loc "Pages.mouseGestures"
         let title page =
             match page with
             | GeneralSettings -> general
@@ -175,1211 +598,2731 @@ module Strings =
 
     /// Captions, descriptions and search keywords of SettingsCatalog entries.
     module Settings =
-        let private colorWords = { en="tab color colour"; zh="标签 颜色 配色"; zhHant="分頁 標籤 顏色 配色"; ja="タブ 色 カラー"; ar="علامة تبويب اللون الألوان" }
+        let private colorWords = loc "Settings.colorWords"
         /// The tabs' text, found as such: the settings name it by what it colours.
-        let private tabTextWords = { en="tab text title font color colour close button"; zh="标签文本 标签文字 标签 文本 文字 标题 字体 颜色 关闭按钮"; zhHant="分頁文字 分頁 標籤 文字 標題 字型 顏色 關閉按鈕"; ja="タブの文字 タブ テキスト 文字 タイトル フォント 色 閉じるボタン"; ar="نص علامة التبويب علامة تبويب نص عنوان خط اللون زر الإغلاق" }
-        let private sizeWords = { en="size"; zh="尺寸 大小"; zhHant="尺寸 大小"; ja="サイズ 大きさ"; ar="الحجم" }
-        let private hotkeyWords = { en="hotkey"; zh="热键"; zhHant="熱鍵"; ja="ホットキー"; ar="مفتاح الاختصار" }
-        let theme = { caption={ en="Theme"; zh="主题"; zhHant="佈景主題"; ja="テーマ"; ar="السمة" }
-                      description={ en="System follows your Windows app mode."; zh="“跟随系统”与 Windows 的应用模式保持一致。"; zhHant="「跟隨系統」與 Windows 的應用程式模式一致。"; ja="「システム」は Windows のアプリ モードに合わせます。"; ar="يتبع خيار النظام وضع التطبيقات في Windows." }
-                      keywords={ en="dark mode"; zh="暗色 深色模式"; zhHant="深色 深色模式"; ja="ダークモード"; ar="الوضع الداكن" } }
-        let language = { caption={ en="Language"; zh="语言"; zhHant="語言"; ja="言語"; ar="اللغة" }
-                         description={ en="Follow Windows uses your Windows display language."; zh="“跟随系统”使用 Windows 的显示语言。"; zhHant="「跟隨系統」使用 Windows 的顯示語言。"; ja="「Windows に従う」では Windows の表示言語を使います。"; ar="يستخدم خيار «حسب Windows» لغة العرض في Windows." }
-                         keywords={ en="locale"; zh="界面语言"; zhHant="介面語言"; ja="表示言語"; ar="الإعدادات المحلية" } }
-        let launchAtSignIn = { caption={ en="Start with Windows"; zh="随 Windows 启动"; zhHant="隨 Windows 啟動"; ja="Windows と同時に起動"; ar="التشغيل مع Windows" }
-                               description={ en="Runs in the system tray after you sign in."; zh="登录后在系统托盘中运行。"; zhHant="登入後在通知區域中執行。"; ja="サインイン後にシステムトレイで実行します。"; ar="يعمل في منطقة الإعلام بعد تسجيل الدخول." }
-                               keywords={ en="startup autostart"; zh="开机启动 自启动"; zhHant="開機啟動 自動啟動"; ja="スタートアップ 自動起動"; ar="بدء التشغيل التشغيل التلقائي" } }
-        let restoreSession = { caption={ en="Restore the last session after sign-in"; zh="登录后恢复上次会话"; zhHant="登入後還原上次工作階段"; ja="サインイン後に前回のセッションを復元"; ar="استعادة الجلسة الأخيرة بعد تسجيل الدخول" }
+        let private tabTextWords = loc "Settings.tabTextWords"
+        let private sizeWords = loc "Settings.sizeWords"
+        let private hotkeyWords = loc "Settings.hotkeyWords"
+        let theme = { caption=loc "Settings.theme.caption"
+                      description=loc "Settings.theme.description"
+                      keywords=loc "Settings.theme.keywords" }
+        let language = { caption=loc "Settings.language.caption"
+                         description=loc "Settings.language.description"
+                         keywords=loc "Settings.language.keywords" }
+        let launchAtSignIn = { caption=loc "Settings.launchAtSignIn.caption"
+                               description=loc "Settings.launchAtSignIn.description"
+                               keywords=loc "Settings.launchAtSignIn.keywords" }
+        let restoreSession = { caption=loc "Settings.restoreSession.caption"
                                // One line beside the choice, which says whether apps are started.
-                               description={ en="Puts windows back into their groups, places and splits."
-                                             zh="将窗口放回原来的分组、位置和分屏。"
-                                             zhHant="將視窗放回原本的群組、位置和分割畫面。"
-                                             ja="ウィンドウを元のグループ、位置、分割に戻します。"
-                                             ar="يعيد النوافذ إلى مجموعاتها ومواضعها وتقسيماتها." }
-                               keywords={ en="session reboot"; zh="会话 重启"; zhHant="工作階段 重新啟動"; ja="セッション 再起動"; ar="جلسة إعادة التشغيل" } }
-        let enableTabsByDefault = { caption={ en="Use tabs for new apps"; zh="新应用使用标签"; zhHant="新應用程式使用分頁"; ja="新しいアプリでタブを使う"; ar="استخدام علامات التبويب للتطبيقات الجديدة" }
-                                    description={ en="Only apps first discovered after this change. Existing apps keep their tab setting."; zh="只影响此后首次出现的应用。已有应用保留原来的标签设置。"; zhHant="僅影響此後首次出現的應用程式。現有應用程式保留原有的分頁設定。"; ja="変更後に初めて検出するアプリに適用します。既存のアプリのタブ設定は維持します。"; ar="ينطبق ذلك على التطبيقات التي يكتشفها البرنامج لأول مرة بعد هذا التغيير فقط. وتحتفظ التطبيقات الموجودة بإعداد علامات التبويب الحالي." }
-                                    keywords={ en=""; zh=""; zhHant=""; ja=""; ar="" } }
-        let dimInactiveGroups = { caption={ en="Dim tabs in inactive groups"; zh="淡化非活动分组的标签"; zhHant="淡化非使用中群組的分頁"; ja="非アクティブなグループのタブの色を薄くする"; ar="تخفيف لون علامات التبويب في المجموعات غير النشطة" }
-                                  description={ en="Make the active group easier to spot."; zh="让当前活动的分组更容易辨认。"; zhHant="讓目前使用中的群組更容易辨認。"; ja="アクティブなグループを見分けやすくします。"; ar="يسهّل تمييز المجموعة النشطة." }
-                                  keywords={ en="fade"; zh="变暗"; zhHant="變暗"; ja="薄く 暗く"; ar="تعتيم" } }
+                               description=loc "Settings.restoreSession.description"
+                               keywords=loc "Settings.restoreSession.keywords" }
+        let enableTabsByDefault = { caption=loc "Settings.enableTabsByDefault.caption"
+                                    description=loc "Settings.enableTabsByDefault.description"
+                                    keywords=none }
+        let dimInactiveGroups = { caption=loc "Settings.dimInactiveGroups.caption"
+                                  description=loc "Settings.dimInactiveGroups.description"
+                                  keywords=loc "Settings.dimInactiveGroups.keywords" }
         /// Said as what it does, in the page's own word for them, as its per-app command is; a
         /// search for mouse gestures finds it by its keywords.
-        let mouseGestures = { caption={ en="Use gestures"; zh="使用手势"; zhHant="使用手勢"; ja="ジェスチャーを使う"; ar="استخدام الإيماءات" }
-                              description={ en="Hold the right button and drag to run a command or send a shortcut."; zh="按住右键划动，执行命令或发送快捷键。"; zhHant="按住右鍵劃動，執行命令或傳送快速鍵。"; ja="右ボタンを押したままドラッグして、コマンドを実行したりショートカットを送ったりします。"; ar="اضغط مع الاستمرار على الزر الأيمن واسحب لتشغيل أمر أو إرسال اختصار." }
-                              keywords={ en="mouse gestures stroke drag right click right-drag"; zh="鼠标手势 划动 右键 拖动"; zhHant="滑鼠手勢 劃動 右鍵 拖曳"; ja="マウスジェスチャー ストローク ドラッグ 右クリック"; ar="إيماءات الماوس خط سحب نقرة يمين" } }
-        let gestureHint = { caption={ en="Show a hint while drawing"; zh="划动时显示提示"; zhHant="劃動時顯示提示"; ja="描いている間ヒントを表示"; ar="إظهار تلميح أثناء الرسم" }
-                            description={ en="Says by the pointer what the stroke will do."; zh="在指针旁显示这一笔会做什么。"; zhHant="在指標旁顯示這個筆勢會做什麼。"; ja="そのストロークで何をするかをポインターの横に表示します。"; ar="يعرض بجوار المؤشر ما سيفعله الخط." }
-                            keywords={ en="tooltip mouse gesture feedback"; zh="提示 鼠标手势 反馈"; zhHant="提示 滑鼠手勢 回饋"; ja="ツールチップ マウスジェスチャー"; ar="تلميح إيماءة الماوس" } }
-        let pauseInFullScreen = { caption={ en="Pause while a full-screen app runs"; zh="全屏应用运行时暂停"; zhHant="全螢幕應用程式執行時暫停"; ja="全画面アプリの実行中は一時停止"; ar="الإيقاف المؤقت أثناء تشغيل تطبيق بملء الشاشة" }
-                                  description={ en="Shortcuts leave their keys to the app; notices wait until it closes or leaves full screen."; zh="快捷键暂不生效，通知等退出全屏后再显示。"; zhHant="快速鍵暫不生效，通知待結束全螢幕後再顯示。"; ja="ショートカットはアプリにキーを譲り、通知は全画面が終わってから表示します。"; ar="تترك الاختصارات مفاتيحها للتطبيق، وتنتظر الإشعارات حتى يخرج من ملء الشاشة." }
-                                  keywords={ en="fullscreen do not disturb"; zh="全屏 勿扰"; zhHant="全螢幕 勿擾"; ja="フルスクリーン 応答不可"; ar="ملء الشاشة عدم الإزعاج" } }
-        let autoHide = { caption={ en="Auto-hide tabs"; zh="自动隐藏标签"; zhHant="自動隱藏分頁"; ja="タブを自動的に隠す"; ar="إخفاء علامات التبويب تلقائيًا" }
-                         description={ en="Show a thin strip until hover."; zh="只显示细栏，悬停展开。"; zhHant="僅顯示細列，游標暫留時展開。"; ja="細いバーだけ表示し、ホバーで展開します。"; ar="يبقى شريط رفيع فقط حتى تمرّر المؤشر فوقه." }
-                         keywords={ en="collapse"; zh="收起"; zhHant="收合"; ja="折りたたみ"; ar="طيّ" } }
-        let titleBarDrop = { caption={ en="Group by dragging a title bar"; zh="拖动标题栏来分组"; zhHant="拖曳標題列來建立群組"; ja="タイトルバーのドラッグでグループ化"; ar="التجميع بسحب شريط العنوان" }
-                             description={ en="Drop a window on another one's tabs or title bar to join them."; zh="把窗口拖到另一个窗口的标签或标题栏上即可合并。"; zhHant="將視窗拖曳到另一個視窗的分頁或標題列上即可合併。"; ja="ウィンドウを別のウィンドウのタブかタイトルバーに落とすと結合します。"; ar="أفلت نافذة على علامات تبويب نافذة أخرى أو شريط عنوانها لضمّها." }
-                             keywords={ en="drag drop window merge"; zh="拖放 窗口 合并"; zhHant="拖放 視窗 合併"; ja="ドラッグ ドロップ ウィンドウ 結合"; ar="سحب إفلات نافذة دمج" } }
-        let iconsOnly = { caption={ en="Show icons only"; zh="仅显示图标"; zhHant="僅顯示圖示"; ja="アイコンのみ表示"; ar="إظهار الأيقونات فقط" }
-                          description={ en="Tabs show their icons without titles."; zh="标签只显示图标，不显示标题。"; zhHant="分頁只顯示圖示，不顯示標題。"; ja="タブにタイトルを出さず、アイコンだけを表示します。"; ar="تعرض علامات التبويب أيقوناتها دون عناوين." }
-                          keywords={ en="compact titles"; zh="紧凑 标题"; zhHant="精簡 標題"; ja="コンパクト タイトル"; ar="مضغوط عناوين" } }
-        let showTabsOnSwitch = { caption={ en="Show tabs briefly after switching"; zh="切换后短暂显示标签"; zhHant="切換後短暫顯示分頁"; ja="切り替え後にタブを一時的に表示"; ar="إظهار علامات التبويب لفترة وجيزة بعد التبديل" }
-                                 description={ en="For about a second, so you can see where you are."; zh="显示约一秒，方便确认当前位置。"; zhHant="顯示約一秒，方便確認目前位置。"; ja="約 1 秒間表示して、今いる位置を確認できます。"; ar="لمدة ثانية تقريبًا لتتمكن من معرفة موضعك." }
-                                 keywords={ en="peek"; zh="短暂显示"; zhHant="短暫顯示"; ja="一時表示"; ar="معاينة" } }
-        let tabPosition = { caption={ en="Position tabs"; zh="放置标签"; zhHant="分頁位置"; ja="タブを配置"; ar="موضع علامات التبويب" }
+        let mouseGestures = { caption=loc "Settings.mouseGestures.caption"
+                              description=loc "Settings.mouseGestures.description"
+                              keywords=loc "Settings.mouseGestures.keywords" }
+        let gestureHint = { caption=loc "Settings.gestureHint.caption"
+                            description=loc "Settings.gestureHint.description"
+                            keywords=loc "Settings.gestureHint.keywords" }
+        let gestureTrail = { caption=loc "Settings.gestureTrail.caption"
+                             description=loc "Settings.gestureTrail.description"
+                             keywords=loc "Settings.gestureTrail.keywords" }
+        let screenEdge = { caption=loc "Settings.screenEdge.caption"
+                           description=loc "Settings.screenEdge.description"
+                           keywords=loc "Settings.screenEdge.keywords" }
+        let hotCorners = { caption=loc "Settings.hotCorners.caption"
+                           description=loc "Settings.hotCorners.description"
+                           keywords=loc "Settings.hotCorners.keywords" }
+        let freehandSimilarity = { caption=loc "Settings.freehandSimilarity.caption"
+                                   description=loc "Settings.freehandSimilarity.description"
+                                   keywords=loc "Settings.freehandSimilarity.keywords" }
+        let hotCornerDelay = { caption=loc "Settings.hotCornerDelay.caption"
+                               description=loc "Settings.hotCornerDelay.description"
+                               keywords=loc "Settings.hotCornerDelay.keywords" }
+        let pauseInFullScreen = { caption=loc "Settings.pauseInFullScreen.caption"
+                                  description=loc "Settings.pauseInFullScreen.description"
+                                  keywords=loc "Settings.pauseInFullScreen.keywords" }
+        let keepStrip = loc "Settings.keepStrip"
+        let hideFully = loc "Settings.hideFully"
+        let followAutoHide = loc "Settings.followAutoHide"
+        let autoHideStyle =
+            { caption=loc "Settings.autoHideStyle.caption"
+              description=loc "Settings.autoHideStyle.description"
+              keywords=loc "Settings.autoHideStyle.keywords" }
+        let hideSingleTab =
+            { caption=loc "Settings.hideSingleTab.caption"
+              description=loc "Settings.hideSingleTab.description"
+              keywords=loc "Settings.hideSingleTab.keywords" }
+        let autoHide = { caption=loc "Settings.autoHide.caption"
+                         description=loc "Settings.autoHide.description"
+                         keywords=loc "Settings.autoHide.keywords" }
+        let titleBarDrop = { caption=loc "Settings.titleBarDrop.caption"
+                             description=loc "Settings.titleBarDrop.description"
+                             keywords=loc "Settings.titleBarDrop.keywords" }
+        let groupBorderStyle = {
+            caption=TabMenu.globalBorder
+            description=loc "Settings.groupBorderStyle.description"
+            keywords=loc "Settings.groupBorderStyle.keywords" }
+        let borderIncludesTabs = {
+            caption=loc "Settings.borderIncludesTabs.caption"
+            description=loc "Settings.borderIncludesTabs.description"
+            keywords=loc "Settings.borderIncludesTabs.keywords" }
+        let activeGroupBorderOnly = {
+            caption=loc "Settings.activeGroupBorderOnly.caption"
+            description=loc "Settings.activeGroupBorderOnly.description"
+            keywords=loc "Settings.activeGroupBorderOnly.keywords" }
+        let showGroupBorders = {
+            caption=loc "Settings.showGroupBorders.caption"
+            description=loc "Settings.showGroupBorders.description"
+            keywords=loc "Settings.showGroupBorders.keywords" }
+        let iconsOnly = { caption=TabMenu.showIconsOnly
+                          description=loc "Settings.iconsOnly.description"
+                          keywords=loc "Settings.iconsOnly.keywords" }
+        let showTabsOnSwitch = { caption=loc "Settings.showTabsOnSwitch.caption"
+                                 description=loc "Settings.showTabsOnSwitch.description"
+                                 keywords=loc "Settings.showTabsOnSwitch.keywords" }
+        let tabPosition = { caption=loc "Settings.tabPosition.caption"
                             description=none
-                            keywords={ en="vertical horizontal sidebar left right"; zh="垂直 横向 侧栏 左 右"; zhHant="垂直 水平 側邊欄 左 右"; ja="縦 横 サイドバー 左 右"; ar="رأسي أفقي شريط جانبي يسار يمين" } }
-        let tabColumnWidthHint = { en="For left/right tabs. Drag a column edge to resize one group, down to an icon rail."; zh="用于左／右标签。拖动侧栏边缘可单独调整分组宽度，最窄可只显示图标。"; zhHant="用於左／右分頁。拖曳側邊欄邊緣可單獨調整群組寬度，最窄可只顯示圖示。"; ja="左・右のタブ用です。列の端をドラッグしてグループの幅を変更できます。最小幅ではアイコンのみを表示します。"; ar="لعلامات التبويب على اليسار أو اليمين. اسحب حافة العمود لتغيير عرض مجموعة واحدة، حتى لا يبقى منها إلا شريط أيقونات." }
-        let tabColumnWidth = { caption={ en="Vertical tab width"; zh="垂直标签宽度"; zhHant="垂直分頁寬度"; ja="縦タブ幅"; ar="عرض علامات التبويب الرأسية" }
+                            keywords=loc "Settings.tabPosition.keywords" }
+        let tabColumnWidthHint = loc "Settings.tabColumnWidthHint"
+        let tabColumnWidth = { caption=loc "Settings.tabColumnWidth.caption"
                                description=none
-                               keywords={ en="vertical sidebar width size"; zh="垂直 侧栏 宽度 大小"; zhHant="垂直 側邊欄 寬度 大小"; ja="縦 サイドバー 幅 サイズ"; ar="رأسي شريط جانبي عرض حجم" } }
-        let tabAlignment = { caption={ en="Align tabs"; zh="对齐标签"; zhHant="分頁對齊"; ja="タブを揃える"; ar="محاذاة علامات التبويب" }
-                             description={ en="Or hold the right button on a tab and drag the tabs where you like."; zh="也可按住右键拖动标签，放到任意位置。"; zhHant="也可按住右鍵拖曳分頁，放到任意位置。"; ja="タブを右ボタンで押しながらドラッグして好きな位置に置くこともできます。"; ar="أو اضغط بالزر الأيمن على علامة تبويب واسحب علامات التبويب حيث تشاء." }
-                             keywords={ en="alignment position"; zh="对齐 位置"; zhHant="對齊 位置"; ja="配置 位置"; ar="محاذاة موضع" } }
-        let combineTaskbarIcons = { caption={ en="Combine taskbar icons per group"; zh="合并每个分组的任务栏图标"; zhHant="合併每個群組的工作列圖示"; ja="グループのタスクバーアイコンをまとめる"; ar="دمج أيقونات شريط المهام لكل مجموعة" }
+                               keywords=loc "Settings.tabColumnWidth.keywords" }
+        let tabAlignment = { caption=loc "Settings.tabAlignment.caption"
+                             description=loc "Settings.tabAlignment.description"
+                             keywords=loc "Settings.tabAlignment.keywords" }
+        let combineTaskbarIcons = { caption=loc "Settings.combineTaskbarIcons.caption"
                                     description=none
-                                    keywords={ en="merge"; zh="合并"; zhHant="合併"; ja="結合"; ar="دمج" } }
-        let replaceAltTab = { caption={ en="Use WindowTabs for Alt+Tab"; zh="使用 WindowTabs 窗口切换器"; zhHant="使用 WindowTabs 視窗切換器"; ja="Alt+Tab に WindowTabs を使う"; ar="استخدام WindowTabs عند الضغط على Alt+Tab" }
-                              description={ en="Replaces the Windows switcher."; zh="替换 Windows 自带的窗口切换器。"; zhHant="取代 Windows 內建的視窗切換器。"; ja="Windows 標準のウィンドウ切り替えを置き換えます。"; ar="يحل محل مبدّل النوافذ في Windows." }
-                              keywords={ en="task switcher"; zh="任务切换"; zhHant="工作切換"; ja="タスク切り替え"; ar="مبدّل المهام" } }
-        let switcherStyle = { caption={ en="Switcher style"; zh="切换器样式"; zhHant="切換器樣式"; ja="スイッチャーの表示"; ar="نمط المبدّل" }
-                              description={ en="Large icons in a row, or a list with full window titles."; zh="一排大图标，或显示完整窗口标题的列表。"; zhHant="一列大圖示，或顯示完整視窗標題的清單。"; ja="大きなアイコンを横に並べるか、ウィンドウ タイトルを一覧で表示します。"; ar="أيقونات كبيرة في صف، أو قائمة تعرض عناوين النوافذ كاملة." }
-                              keywords={ en="layout"; zh="布局"; zhHant="版面配置"; ja="レイアウト"; ar="التخطيط" } }
-        let groupWindowsInSwitcher = { caption={ en="Group windows in Alt+Tab"; zh="在 Alt+Tab 中按分组显示"; zhHant="在 Alt+Tab 中依群組顯示"; ja="Alt+Tab でグループをまとめる"; ar="تجميع النوافذ في Alt+Tab" }
-                                       description={ en="Each group appears as one item, with the icon its taskbar button has."; zh="每个分组只显示一项，图标与任务栏按钮相同。"; zhHant="每個群組只顯示一項，圖示與工作列按鈕相同。"; ja="各グループを、タスク バーのボタンと同じアイコンの 1 項目として表示します。"; ar="تظهر كل مجموعة كعنصر واحد بالأيقونة نفسها التي يحملها زر شريط المهام." }
-                                       keywords={ en="switcher"; zh="切换器"; zhHant="切換器"; ja="切り替え"; ar="المبدّل" } }
-        let nextTab = { caption={ en="Switch to next tab"; zh="切换到下一个标签"; zhHant="切換到下一個分頁"; ja="次のタブに切り替え"; ar="الانتقال إلى علامة التبويب التالية" }
-                        description=none
+                                    keywords=loc "Settings.combineTaskbarIcons.keywords" }
+        let replaceAltTab = { caption=loc "Settings.replaceAltTab.caption"
+                              description=loc "Settings.replaceAltTab.description"
+                              keywords=loc "Settings.replaceAltTab.keywords" }
+        let switcherStyle = { caption=loc "Settings.switcherStyle.caption"
+                              description=loc "Settings.switcherStyle.description"
+                              keywords=loc "Settings.switcherStyle.keywords" }
+        let switcherShortcuts = { caption=loc "Settings.switcherShortcuts.caption"
+                                  description=loc "Settings.switcherShortcuts.description"
+                                  keywords=loc "Settings.switcherShortcuts.keywords" }
+        let groupWindowsInSwitcher = { caption=loc "Settings.groupWindowsInSwitcher.caption"
+                                       description=loc "Settings.groupWindowsInSwitcher.description"
+                                       keywords=loc "Settings.groupWindowsInSwitcher.keywords" }
+        let nextTab = { caption=loc "Settings.nextTab.caption"
+                        description=loc "Settings.nextTab.description"
                         keywords=hotkeyWords }
-        let previousTab = { caption={ en="Switch to previous tab"; zh="切换到上一个标签"; zhHant="切換到上一個分頁"; ja="前のタブに切り替え"; ar="الانتقال إلى علامة التبويب السابقة" }
-                            description=none
+        let previousTab = { caption=loc "Settings.previousTab.caption"
+                            description=loc "Settings.previousTab.description"
                             keywords=hotkeyWords }
-        let lastUsedTab = { caption={ en="Switch to last used tab"; zh="切换到上次使用的标签"; zhHant="切換到上次使用的分頁"; ja="最後に使ったタブに切り替え"; ar="الانتقال إلى آخر علامة تبويب مستخدمة" }
-                            description={ en="The tab that was in front before this one; again, and back."; zh="回到此标签之前所在的标签；再按一次则返回。"; zhHant="回到這個分頁之前所在的分頁；再按一次則返回。"; ja="このタブの前に表示していたタブへ。もう一度押すと戻ります。"; ar="علامة التبويب التي كانت في المقدمة قبل هذه؛ مرة أخرى وتعود." }
-                            keywords={ en="hotkey recent back toggle alternate"; zh="热键 最近 返回 来回"; zhHant="熱鍵 最近 返回 來回"; ja="ホットキー 最近 戻る 交互"; ar="مفتاح الاختصار الأخيرة رجوع تبديل" } }
-        let searchTabs = { caption={ en="Switch windows"; zh="切换窗口"; zhHant="切換視窗"; ja="ウィンドウを切り替え"; ar="التبديل بين النوافذ" }
-                           description={ en="Switch to a window by title or app name."; zh="按标题或应用名查找并切换窗口。"; zhHant="依標題或應用程式名稱尋找並切換視窗。"; ja="タイトルやアプリ名でウィンドウを探して切り替えます。"; ar="الانتقال إلى نافذة باستخدام عنوانها أو اسم التطبيق." }
-                           keywords={ en="find"; zh="查找"; zhHant="尋找"; ja="検索"; ar="بحث" } }
+        let lastUsedTab = { caption=loc "Settings.lastUsedTab.caption"
+                            description=loc "Settings.lastUsedTab.description"
+                            keywords=loc "Settings.lastUsedTab.keywords" }
+        let searchTabs = { caption=loc "Settings.searchTabs.caption"
+                           description=loc "Settings.searchTabs.description"
+                           keywords=loc "Settings.searchTabs.keywords" }
+        let switchGroups = { caption=loc "Settings.switchGroups.caption"
+                             description=loc "Settings.switchGroups.description"
+                             keywords=loc "Settings.switchGroups.keywords" }
         /// Keys inside the palette and the window search only, beside the arrows.
-        let listNext = { caption={ en="Move down the list"; zh="在列表中下移"; zhHant="在清單中下移"; ja="リストで下へ移動"; ar="النزول في القائمة" }
-                         description={ en="Moves the choice down in the command palette and the window search, as ↓ does. Only there."
-                                       zh="在命令面板和窗口搜索中把选中项下移，与 ↓ 相同。只在这两处生效。"
-                                       zhHant="在命令面板和視窗搜尋中將選取項往下移，與 ↓ 相同。僅在這兩處生效。"
-                                       ja="コマンドパレットとウィンドウ検索で選択を下へ移動します（↓ と同じ）。そこでのみ有効です。"
-                                       ar="ينقل الاختيار لأسفل في لوحة الأوامر وبحث النوافذ، كما يفعل ↓. هناك فقط." }
-                         keywords={ en="next down select move palette search"; zh="下一项 向下 选择 移动 面板 搜索"; zhHant="下一項 向下 選取 移動 面板 搜尋"; ja="次 下 選択 移動 パレット 検索"; ar="التالي أسفل تحديد نقل لوحة بحث" } }
-        let listPrevious = { caption={ en="Move up the list"; zh="在列表中上移"; zhHant="在清單中上移"; ja="リストで上へ移動"; ar="الصعود في القائمة" }
-                             description={ en="Moves the choice up in the command palette and the window search, as ↑ does. Only there."
-                                           zh="在命令面板和窗口搜索中把选中项上移，与 ↑ 相同。只在这两处生效。"
-                                           zhHant="在命令面板和視窗搜尋中將選取項往上移，與 ↑ 相同。僅在這兩處生效。"
-                                           ja="コマンドパレットとウィンドウ検索で選択を上へ移動します（↑ と同じ）。そこでのみ有効です。"
-                                           ar="ينقل الاختيار لأعلى في لوحة الأوامر وبحث النوافذ، كما يفعل ↑. هناك فقط." }
-                             keywords={ en="previous up select move palette search"; zh="上一项 向上 选择 移动 面板 搜索"; zhHant="上一項 向上 選取 移動 面板 搜尋"; ja="前 上 選択 移動 パレット 検索"; ar="السابق أعلى تحديد نقل لوحة بحث" } }
-        let commandPalette = { caption={ en="Command palette"; zh="命令面板"; zhHant="命令面板"; ja="コマンドパレット"; ar="لوحة الأوامر" }
-                               description={ en="Run any command or setting by name."
-                                             zh="按名称运行任意命令或设置。"
-                                             zhHant="依名稱執行任何命令或設定。"
-                                             ja="名前でコマンドや設定を実行します。"
-                                             ar="شغّل أي أمر أو إعداد باسمه." }
-                               keywords={ en="actions search everywhere"; zh="动作 全局搜索"; zhHant="動作 全域搜尋"; ja="アクション 検索"; ar="إجراءات بحث شامل" } }
-        let newTab = { caption={ en="New tab"; zh="新建标签"; zhHant="新增分頁"; ja="新しいタブ"; ar="علامة تبويب جديدة" }
-                       description={ en="Starts the current tab's app again."
-                                     zh="再次启动当前标签的应用。"
-                                     zhHant="重新啟動目前分頁的應用程式。"
-                                     ja="現在のタブのアプリをもう一度起動します。"
-                                     ar="يشغّل نسخة جديدة من تطبيق علامة التبويب الحالية." }
-                       keywords={ en="new window"; zh="新建窗口"; zhHant="新增視窗"; ja="新しいウィンドウ"; ar="نافذة جديدة" } }
-        let closeTab = { caption={ en="Close tab"; zh="关闭标签"; zhHant="關閉分頁"; ja="タブを閉じる"; ar="إغلاق علامة التبويب" }
-                         description={ en="Closes the window of the tab in front."
-                                       zh="关闭当前标签的窗口。"
-                                       zhHant="關閉目前分頁的視窗。"
-                                       ja="前面のタブのウィンドウを閉じます。"
-                                       ar="يغلق نافذة علامة التبويب الأمامية." }
-                         keywords={ en="close window"; zh="关闭窗口"; zhHant="關閉視窗"; ja="ウィンドウを閉じる"; ar="إغلاق النافذة" } }
-        let private workspaceWords = { en="workspace layout"; zh="工作区 布局"; zhHant="工作區 版面配置"; ja="ワークスペース 配置"; ar="مساحة العمل التخطيط" }
-        let saveWorkspace = { caption={ en="Save workspace"; zh="保存工作区"; zhHant="儲存工作區"; ja="ワークスペースを保存"; ar="حفظ مساحة العمل" }
-                              description={ en="Saves the windows as they are as a new workspace, as Save layout does."
-                                            zh="将当前窗口保存为新的工作区，与“保存布局”相同。"
-                                            zhHant="將目前的視窗另存為新的工作區，與「儲存版面配置」相同。"
-                                            ja="現在のウィンドウを新しいワークスペースとして保存します（「配置を保存」と同じ）。"
-                                            ar="يحفظ النوافذ بحالتها الحالية كمساحة عمل جديدة، كما يفعل «حفظ التخطيط»." }
+        let listNext = { caption=loc "Settings.listNext.caption"
+                         description=loc "Settings.listNext.description"
+                         keywords=loc "Settings.listNext.keywords" }
+        let listPrevious = { caption=loc "Settings.listPrevious.caption"
+                             description=loc "Settings.listPrevious.description"
+                             keywords=loc "Settings.listPrevious.keywords" }
+        let commandPalette = { caption=loc "Settings.commandPalette.caption"
+                               description=loc "Settings.commandPalette.description"
+                               keywords=loc "Settings.commandPalette.keywords" }
+        let newTab = { caption=loc "Settings.newTab.caption"
+                       description=loc "Settings.newTab.description"
+                       keywords=loc "Settings.newTab.keywords" }
+        let closeTab = { caption=loc "Settings.closeTab.caption"
+                         description=loc "Settings.closeTab.description"
+                         keywords=loc "Settings.closeTab.keywords" }
+        let private workspaceWords = loc "Settings.workspaceWords"
+        let saveWorkspace = { caption=loc "Settings.saveWorkspace.caption"
+                              description=loc "Settings.saveWorkspace.description"
                               keywords=workspaceWords }
-        let restoreWorkspace = { caption={ en="Restore workspace"; zh="恢复工作区"; zhHant="還原工作區"; ja="ワークスペースを復元"; ar="استعادة مساحة العمل" }
-                                 description={ en="Restores the workspace last saved or restored."
-                                               zh="恢复最近一次保存或恢复的工作区。"
-                                               zhHant="還原最近一次儲存或還原的工作區。"
-                                               ja="最後に保存または復元したワークスペースを復元します。"
-                                               ar="يستعيد آخر مساحة عمل تم حفظها أو استعادتها." }
+        let restoreWorkspace = { caption=loc "Settings.restoreWorkspace.caption"
+                                 description=loc "Settings.restoreWorkspace.description"
                                  keywords=workspaceWords }
-        let private splitWords = { en="split view pane"; zh="分屏 窗格"; zhHant="分割畫面 窗格"; ja="分割 ペイン"; ar="عرض مقسّم جزء" }
-        let editGroups = { caption={ en="Edit groups…"; zh="编辑分组…"; zhHant="編輯群組…"; ja="グループを編集…"; ar="تحرير المجموعات…" }
-                           description={ en="A picture of the group in front to rearrange its tabs and panes, applied when saved."
-                                         zh="以图示方式编辑当前分组的标签和窗格，保存后一次性生效。"
-                                         zhHant="以圖示方式編輯目前群組的分頁和窗格，儲存後一次套用。"
-                                         ja="手前のグループのタブとペインを図で編集し、保存時にまとめて適用します。"
-                                         ar="صورة للمجموعة الأمامية لإعادة ترتيب علاماتها وأجزائها، تُطبَّق عند الحفظ." }
-                           keywords={ en="group editor layout rearrange organize"; zh="分组编辑器 布局 整理 重排"; zhHant="群組編輯器 版面配置 整理 重排"; ja="グループ エディター レイアウト 整理"; ar="محرر المجموعات تخطيط ترتيب" } }
-        let splitPickRight = { caption={ en="Window on the right…"; zh="在右侧放入窗口…"; zhHant="在右側放入視窗…"; ja="右側にウィンドウを配置…"; ar="نافذة على اليمين…" }
-                               description={ en="Lists the windows to put beside the tab in front."; zh="列出可放到当前标签旁边的窗口。"; zhHant="列出可放到目前分頁旁邊的視窗。"; ja="前面のタブの隣に置くウィンドウを一覧表示します。"; ar="يعرض النوافذ التي يمكن وضعها بجانب علامة التبويب الأمامية." }
+        let private splitWords = loc "Settings.splitWords"
+        let editGroups = { caption=loc "Settings.editGroups.caption"
+                           description=loc "Settings.editGroups.description"
+                           keywords=loc "Settings.editGroups.keywords" }
+        let splitPickRight = { caption=loc "Settings.splitPickRight.caption"
+                               description=loc "Settings.splitPickRight.description"
                                keywords=splitWords }
-        let splitPickBelow = { caption={ en="Window below…"; zh="在下方放入窗口…"; zhHant="在下方放入視窗…"; ja="下側にウィンドウを配置…"; ar="نافذة في الأسفل…" }
-                               description=none
+        let splitPickBelow = { caption=loc "Settings.splitPickBelow.caption"
+                               description=loc "Settings.splitPickBelow.description"
                                keywords=splitWords }
-        let splitPickLeft = { caption={ en="Window on the left…"; zh="在左侧放入窗口…"; zhHant="在左側放入視窗…"; ja="左側にウィンドウを配置…"; ar="نافذة على اليسار…" }
-                              description=none
+        let splitPickLeft = { caption=loc "Settings.splitPickLeft.caption"
+                              description=loc "Settings.splitPickLeft.description"
                               keywords=splitWords }
-        let splitPickAbove = { caption={ en="Window above…"; zh="在上方放入窗口…"; zhHant="在上方放入視窗…"; ja="上側にウィンドウを配置…"; ar="نافذة في الأعلى…" }
-                               description=none
+        let splitPickAbove = { caption=loc "Settings.splitPickAbove.caption"
+                               description=loc "Settings.splitPickAbove.description"
                                keywords=splitWords }
-        let splitFocusLeft = { caption={ en="Focus the pane to the left"; zh="焦点切到左边的窗格"; zhHant="將焦點移到左側窗格"; ja="左のペインにフォーカス"; ar="التركيز على الجزء الأيسر" }
-                               description=none
+        let splitFocusLeft = { caption=loc "Settings.splitFocusLeft.caption"
+                               description=loc "Settings.splitFocusLeft.description"
                                keywords=splitWords }
-        let splitFocusRight = { caption={ en="Focus the pane to the right"; zh="焦点切到右边的窗格"; zhHant="將焦點移到右側窗格"; ja="右のペインにフォーカス"; ar="التركيز على الجزء الأيمن" }
-                                description=none
+        let splitFocusRight = { caption=loc "Settings.splitFocusRight.caption"
+                                description=loc "Settings.splitFocusRight.description"
                                 keywords=splitWords }
-        let splitFocusUp = { caption={ en="Focus the pane above"; zh="焦点切到上边的窗格"; zhHant="將焦點移到上方窗格"; ja="上のペインにフォーカス"; ar="التركيز على الجزء الأعلى" }
-                             description=none
+        let splitFocusUp = { caption=loc "Settings.splitFocusUp.caption"
+                             description=loc "Settings.splitFocusUp.description"
                              keywords=splitWords }
-        let splitFocusDown = { caption={ en="Focus the pane below"; zh="焦点切到下边的窗格"; zhHant="將焦點移到下方窗格"; ja="下のペインにフォーカス"; ar="التركيز على الجزء الأسفل" }
-                               description=none
+        let splitFocusDown = { caption=loc "Settings.splitFocusDown.caption"
+                               description=loc "Settings.splitFocusDown.description"
                                keywords=splitWords }
-        let switchTabsByNumber = { caption={ en="Switch tabs by number"; zh="按数字切换标签"; zhHant="以數字切換分頁"; ja="番号でタブを切り替え"; ar="التبديل بين علامات التبويب باستخدام الأرقام" }
-                                   description={ en="Hold a modifier key and press 1–9."; zh="按住修饰键再按 1–9。"; zhHant="按住修飾鍵再按 1–9。"; ja="修飾キーを押しながら 1～9 を押します。"; ar="اضغط باستمرار على مفتاح تعديل ثم اضغط على رقم من 1 إلى 9." }
-                                   keywords={ en="digit"; zh="数字"; zhHant="數字"; ja="数字"; ar="رقم" } }
-        let numberShortcut = { caption={ en="Modifier key for 1–9"; zh="数字键搭配的修饰键"; zhHant="搭配數字鍵的修飾鍵"; ja="1～9 と組み合わせるキー"; ar="مفتاح التعديل للأرقام من 1 إلى 9" }
+        let switchTabsByNumber = { caption=TabMenu.numberShortcut
+                                   description=loc "Settings.switchTabsByNumber.description"
+                                   keywords=loc "Settings.switchTabsByNumber.keywords" }
+        let numberShortcut = { caption=loc "Settings.numberShortcut.caption"
                                description=none
-                               keywords={ en="number"; zh="数字"; zhHant="數字"; ja="番号"; ar="رقم" } }
-        let enableNumberLeader = { caption={ en="Switch tabs with a leader key"; zh="用引导键切换标签"; zhHant="用引導鍵切換分頁"; ja="リーダーキーでタブを切り替え"; ar="التبديل بين علامات التبويب بمفتاح تمهيدي" }; description={ en="Press the leader, then a selection key. Esc cancels."; zh="先按引导键，再按选择键。Esc 取消。"; zhHant="先按引導鍵，再按選取鍵。Esc 可取消。"; ja="リーダーキーの後、選択キーを押します。Esc で解除。"; ar="اضغط المفتاح التمهيدي ثم مفتاح الاختيار. اضغط Esc للإلغاء." }; keywords=none }
-        let leaderKeys = { caption={en="Selection keys";zh="选择键"; zhHant="選取鍵";ja="選択キー";ar="مفاتيح الاختيار"}; description={en="Use unique letters or digits, in tab order.";zh="按标签顺序，使用不重复的字母或数字。"; zhHant="依分頁順序，使用不重複的字母或數字。";ja="タブ順に、重複しない英字または数字を指定します。";ar="استخدم أحرفًا أو أرقامًا غير مكررة حسب ترتيب علامات التبويب."}; keywords={en="leader keys letters home row";zh="引导键 字母 主键区"; zhHant="引導鍵 字母 主鍵區";ja="リーダーキー 英字 ホームポジション";ar="مفتاح تمهيدي أحرف الصف الأوسط"} }
-        let leaderKeyPresets = [| {en="123456789";zh="123456789"; zhHant="123456789";ja="123456789";ar="123456789"}; {en="QWERTYUIOP";zh="QWERTYUIOP"; zhHant="QWERTYUIOP";ja="QWERTYUIOP";ar="QWERTYUIOP"}; {en="ASDFGHJKL;";zh="ASDFGHJKL;"; zhHant="ASDFGHJKL;";ja="ASDFGHJKL;";ar="ASDFGHJKL;"} |]
-        let invalidLeaderKeys = {en="Use at least one unique letter, digit or unshifted punctuation key.";zh="请使用至少一个不重复的字母、数字或无需 Shift 的标点键。"; zhHant="請使用至少一個不重複的字母、數字，或不需要 Shift 的標點鍵。";ja="重複しない英字、数字、Shift 不要の記号を 1 つ以上指定してください。";ar="استخدم حرفًا أو رقمًا أو علامة ترقيم واحدة على الأقل، غير مكررة ولا تحتاج إلى Shift."}
-        let numberLeader = { caption={ en="Leader key"; zh="引导键"; zhHant="引導鍵"; ja="リーダーキー"; ar="المفتاح التمهيدي" }; description=none; keywords=none }
-        let tabColors = { en="Tab color"; zh="标签颜色"; zhHant="分頁顏色"; ja="タブの色"; ar="لون علامة التبويب" }
-        let customTabColor = { en="Custom…"; zh="自定义…"; zhHant="自訂…"; ja="カスタム…"; ar="مخصص…" }
-        let clearTabColor = { en="Clear color"; zh="清除颜色"; zhHant="清除顏色"; ja="色を解除"; ar="مسح اللون" }
-        let rememberTabColor = { en="Remember color for this app"; zh="为此应用记住颜色"; zhHant="為此應用程式記住顏色"; ja="このアプリの色を記憶"; ar="تذكّر اللون لهذا التطبيق" }
-        let rememberGroupColor = { en="Remember color for this group"; zh="为此分组记住颜色"; zhHant="為此群組記住顏色"; ja="このグループの色を記憶"; ar="تذكّر اللون لهذه المجموعة" }
-        /// Named for how they look: every colour is deep enough for white text, so the light hues
-        /// show as their deep versions (mustard, not yellow).
+                               keywords=loc "Settings.numberShortcut.keywords" }
+        let enableNumberLeader = { caption=loc "Settings.enableNumberLeader.caption"; description=loc "Settings.enableNumberLeader.description"; keywords=none }
+        let leaderKeys = { caption=loc "Settings.leaderKeys.caption"; description=loc "Settings.leaderKeys.description"; keywords=loc "Settings.leaderKeys.keywords" }
+        let leaderKeyPresets = [| loc "Settings.leaderKeyPresets.0"; loc "Settings.leaderKeyPresets.1"; loc "Settings.leaderKeyPresets.2" |]
+        let invalidLeaderKeys = loc "Settings.invalidLeaderKeys"
+        let numberLeader = { caption=loc "Settings.numberLeader.caption"; description=none; keywords=none }
+        let tabColors = loc "Settings.tabColors"
+        let customTabColor = loc "Settings.customTabColor"
+        let clearTabColor = loc "Settings.clearTabColor"
+        let rememberTabColor = loc "Settings.rememberTabColor"
+        let rememberGroupColor = loc "Settings.rememberGroupColor"
         let tabColorNames = [|
-            { en="Grey";zh="灰色"; zhHant="灰色";ja="グレー";ar="رمادي" }; { en="Blue";zh="蓝色"; zhHant="藍色";ja="青";ar="أزرق" }
-            { en="Red";zh="红色"; zhHant="紅色";ja="赤";ar="أحمر" }; { en="Mustard";zh="芥末黄"; zhHant="芥末黃";ja="マスタード";ar="خردلي" }
-            { en="Green";zh="绿色"; zhHant="綠色";ja="緑";ar="أخضر" }; { en="Pink";zh="粉色"; zhHant="粉紅色";ja="ピンク";ar="وردي" }
-            { en="Purple";zh="紫色"; zhHant="紫色";ja="紫";ar="أرجواني" }; { en="Petrol";zh="孔雀蓝"; zhHant="孔雀藍";ja="ピーコックブルー";ar="أزرق بترولي" }
-            { en="Orange";zh="橙色"; zhHant="橘色";ja="オレンジ";ar="برتقالي" }; { en="Violet";zh="堇紫"; zhHant="堇紫";ja="バイオレット";ar="بنفسجي" }
-            { en="Olive";zh="橄榄色"; zhHant="橄欖色";ja="オリーブ";ar="زيتي" }; { en="Rose";zh="玫红色"; zhHant="玫瑰紅";ja="ローズ";ar="وردي داكن" }
-            { en="Moss";zh="苔绿"; zhHant="苔綠";ja="モスグリーン";ar="طحلبي" }; { en="Navy";zh="藏青色"; zhHant="藏青";ja="ネイビー";ar="كحلي" }
-            { en="Teal";zh="蓝绿色"; zhHant="藍綠色";ja="ティール";ar="أزرق مخضر" }; { en="Rust";zh="铁锈红"; zhHant="鐵鏽紅";ja="赤錆色";ar="صدئي" } |]
+            loc "Settings.tabColorNames.0"; loc "Settings.tabColorNames.1"
+            loc "Settings.tabColorNames.2"; loc "Settings.tabColorNames.3"
+            loc "Settings.tabColorNames.4"; loc "Settings.tabColorNames.5"
+            loc "Settings.tabColorNames.6"; loc "Settings.tabColorNames.7"
+            loc "Settings.tabColorNames.8"; loc "Settings.tabColorNames.9"
+            loc "Settings.tabColorNames.10"; loc "Settings.tabColorNames.11"
+            loc "Settings.tabColorNames.12"; loc "Settings.tabColorNames.13"
+            loc "Settings.tabColorNames.14"; loc "Settings.tabColorNames.15"
+            loc "Settings.tabColorNames.16"
+            loc "Settings.tabColorNames.17" |]
         /// The sample text on each swatch in the tab colour menu, as a tab would show it.
-        let tabColorSample = { en="Aa"; zh="Aa"; zhHant="Aa"; ja="Aa"; ar="Aa" }
-        let tabColorMode = { caption={ en="Tab color coding"; zh="标签着色"; zhHant="分頁著色"; ja="タブの色分け"; ar="تلوين علامات التبويب" }
-                             description={ en="Auto-assign colors by window or app."
-                                           zh="按窗口或应用自动分配颜色。"
-                                           zhHant="依視窗或應用程式自動分配顏色。"
-                                           ja="ウィンドウ・アプリ別に色を自動で割り当てます。"
-                                           ar="تعيين الألوان تلقائيًا حسب النافذة أو التطبيق." }
-                             keywords={ en="colorize rainbow"; zh="着色 彩虹"; zhHant="著色 彩虹"; ja="色分け"; ar="تلوين قوس قزح" } }
-        let colorsOff = { en="Off"; zh="关闭"; zhHant="關閉"; ja="オフ"; ar="إيقاف" }
-        let byWindow = { en="By window"; zh="按窗口"; zhHant="依視窗"; ja="ウィンドウ別"; ar="حسب النافذة" }
-        let byApp = { en="By app"; zh="按应用"; zhHant="依應用程式"; ja="アプリ別"; ar="حسب التطبيق" }
-        let tabColorMenuHint = { en="Change it for one tab from the tab menu. That color comes first, and shows even when this is off."
-                                 zh="可在标签菜单中为单个标签选色。它优先于这里的设置，关闭时也有效。"
-                                 zhHant="可在分頁選單中為單一分頁選色。該顏色優先於此處的設定，即使關閉此選項也有效。"
-                                 ja="タブメニューでタブごとに色を選べます。こちらの設定より優先され、オフでも表示されます。"
-                                 ar="غيّر لون علامة تبويب واحدة من قائمتها. تكون الأولوية لهذا اللون ويظهر حتى عند إيقاف هذا الخيار." }
-        let tabColorStyle = { caption={ en="Show colors as"; zh="着色方式"; zhHant="著色方式"; ja="色の付け方"; ar="طريقة عرض الألوان" }
+        let tabColorSample = loc "Settings.tabColorSample"
+        let tabColorMode = { caption=loc "Settings.tabColorMode.caption"
+                             description=loc "Settings.tabColorMode.description"
+                             keywords=loc "Settings.tabColorMode.keywords" }
+        let colorsOff = loc "Settings.colorsOff"
+        let byWindow = loc "Settings.byWindow"
+        let byApp = loc "Settings.byApp"
+        let tabColorMenuHint = loc "Settings.tabColorMenuHint"
+        let tabColorStyle = { caption=loc "Settings.tabColorStyle.caption"
                               description=none
-                              keywords={ en="stripe fill"; zh="色条 填充"; zhHant="色條 填滿"; ja="ライン 塗りつぶし"; ar="شريط تعبئة" } }
-        let stripe = { en="Stripe"; zh="色条"; zhHant="色條"; ja="色のライン"; ar="شريط" }
-        let fill = { en="Fill"; zh="填充"; zhHant="填滿"; ja="塗りつぶし"; ar="تعبئة" }
-        let numberShortcutMenuHint = { en="Enable or disable it for one app from the tab menu."; zh="可在标签右键菜单中为单个应用启用或禁用数字快捷键。"; zhHant="可在分頁右鍵選單中為單一應用程式啟用或停用數字快速鍵。"; ja="タブメニューでアプリごとに番号ショートカットを有効・無効にできます。"; ar="يمكن تمكينه أو تعطيله لتطبيق واحد من قائمة علامة التبويب." }
-        let tabShortcutsHint = { en="Tab keys work only on windows with tabs; turn them off for one app from the tab menu."; zh="标签快捷键只在有标签的窗口上生效，可在标签右键菜单中为单个应用关闭。"; zhHant="分頁快速鍵只在有分頁的視窗上生效，可在分頁右鍵選單中為單一應用程式關閉。"; ja="タブのキーはタブのあるウィンドウでのみ働き、タブメニューでアプリごとにオフにできます。"; ar="تعمل مفاتيح علامات التبويب فقط في النوافذ التي بها علامات تبويب، ويمكن إيقافها لتطبيق واحد من قائمة علامة التبويب." }
-        let numberShortcutFor name = { en=sprintf "Switch tabs by number in %s" name; zh=sprintf "在 %s 中按数字切换标签" name; zhHant=sprintf "在 %s 中以數字切換分頁" name; ja=sprintf "%s のタブを番号で切り替え" name; ar=sprintf "التبديل بين علامات التبويب بالأرقام في %s" name }
+                              keywords=loc "Settings.tabColorStyle.keywords" }
+        let tabColorPreset = { caption=loc "Settings.tabColorPreset.caption"
+                               description=none
+                               keywords=loc "Settings.tabColorPreset.keywords" }
+        let stripe =loc "Settings.stripe"
+        let fill = loc "Settings.fill"
+        let numberShortcutMenuHint = loc "Settings.numberShortcutMenuHint"
+        let tabShortcutsHint = loc "Settings.tabShortcutsHint"
+        let numberShortcutFor name = { en=sprintf "Switch tabs by number in %s" name; zh=sprintf "在 %s 中按数字切换标签" name; zhHant=sprintf "在「%s」中依編號切換分頁" name;
+                                       es=sprintf "Cambiar de pestaña por número en %s" name;
+                                       fr=sprintf "Changer d’onglet par numéro dans %s" name;
+                                       de=sprintf "In %s Tabs per Nummer wechseln" name;
+                                       pt=sprintf "Alternar abas pelo número em %s" name;
+                                       it=sprintf "Passa alle schede per numero in %s" name;
+                                       ru=sprintf "Переключать вкладки по номеру в «%s»" name;
+                                       hi=sprintf "%s में नंबर से टैब बदलें" name;
+                                       id=sprintf "Beralih tab berdasarkan nomor di %s" name;
+                                       vi=sprintf "Chuyển thẻ theo số trong %s" name;
+                                       tr=sprintf "%s uygulamasında sekmeleri numarayla değiştir" name;
+                                       pl=sprintf "Przełączaj karty według numeru w aplikacji %s" name;
+                                       nl=sprintf "Tabbladen op nummer kiezen in %s" name;
+                                       th=sprintf "สลับแท็บตามหมายเลขใน %s" name;
+                                       uk=sprintf "Перемикати вкладки за номером у «%s»" name;
+                                       ja=sprintf "%s のタブを番号で切り替え" name; ar=sprintf "التبديل بين علامات التبويب بالأرقام في %s" name; ko=sprintf "%s에서 번호로 탭 전환" name } |> inlineLoc
         /// The choices of Switch tabs by number: off, or the key held with 1–9.
-        let numberShortcutOff = { en="Off"; zh="关闭"; zhHant="關閉"; ja="オフ"; ar="إيقاف" }
-        let numberShortcutWith key = { en=sprintf "%s + 1–9" key; zh=sprintf "%s + 1–9" key; zhHant=sprintf "%s + 1–9" key; ja=sprintf "%s + 1～9" key; ar=sprintf "%s + 1–9" key }
-        let numberShortcutCtrl = { en="Ctrl"; zh="Ctrl"; zhHant="Ctrl"; ja="Ctrl"; ar="Ctrl" }
-        let numberShortcutAlt = { en="Alt"; zh="Alt"; zhHant="Alt"; ja="Alt"; ar="Alt" }
-        let activateOnHover = { caption={ en="Switch tabs on hover"; zh="悬停切换标签"; zhHant="游標暫留時切換分頁"; ja="ホバーでタブを切り替え"; ar="التبديل بين علامات التبويب عند تمرير المؤشر" }
-                                description={ en="Rest the pointer on a tab instead of clicking."; zh="鼠标停在标签上即可，无需点击。"; zhHant="只要將滑鼠停在分頁上，不必點擊。"; ja="クリックしなくても、タブにポインターを置くだけで済みます。"; ar="ضع المؤشر فوق علامة تبويب بدلًا من النقر عليها." }
-                                keywords={ en="mouse over"; zh="悬停"; zhHant="游標暫留"; ja="マウスオーバー"; ar="تمرير المؤشر" } }
-        let tabHoverPreview = { caption={ en="Preview a tab's window on hover"; zh="悬停时预览标签窗口"; zhHant="游標暫留時預覽分頁視窗"; ja="ホバーでタブのウィンドウをプレビュー"; ar="معاينة نافذة علامة التبويب عند تمرير المؤشر" }
-                                description={ en="Rest the pointer on a tab behind to see its window, with its full title."
-                                              zh="鼠标停在后面的标签上，显示它的窗口截图和完整标题。"
-                                              zhHant="將滑鼠停在其他分頁上，即可顯示其視窗的擷取畫面和完整標題。"
-                                              ja="背面のタブにポインターを置くと、そのウィンドウと完全なタイトルを表示します。"
-                                              ar="ضع المؤشر فوق علامة تبويب خلفية لرؤية نافذتها مع عنوانها الكامل." }
-                                keywords={ en="thumbnail screenshot picture hover card"; zh="缩略图 截图 预览 悬停"; zhHant="縮圖 擷取畫面 預覽 游標暫留"; ja="サムネイル スクリーンショット プレビュー"; ar="صورة مصغرة لقطة شاشة معاينة" } }
-        let shiftScroll = { caption={ en="Switch tabs with Shift + scroll"; zh="用 Shift + 滚轮切换标签"; zhHant="用 Shift + 滾輪切換分頁"; ja="Shift + スクロールでタブを切り替え"; ar="التبديل بين علامات التبويب باستخدام Shift والتمرير" }
-                            description={ en="Works anywhere over a grouped window. Over the tab bar, Shift isn't needed."
-                                          zh="在分组窗口的任意位置均可使用；在标签栏上滚动时无需按 Shift。"
-                                          zhHant="在群組視窗的任何位置皆可使用；在分頁列上捲動時不必按 Shift。"
-                                          ja="グループ化されたウィンドウ上ならどこでも使えます。タブバー上では Shift は不要です。"
-                                          ar="يعمل في أي مكان فوق نافذة مجمّعة. وفوق شريط علامات التبويب لا حاجة إلى Shift." }
-                            keywords={ en="wheel"; zh="滚轮"; zhHant="滾輪"; ja="ホイール"; ar="عجلة التمرير" } }
-        let ctrlScroll = { caption={ en="Move tabs with Ctrl + scroll"; zh="用 Ctrl + 滚轮移动标签"; zhHant="用 Ctrl + 滾輪移動分頁"; ja="Ctrl + スクロールでタブを移動"; ar="تحريك علامات التبويب باستخدام Ctrl والتمرير" }
-                           description={ en="Over the tab bar, moves the current tab left or right."
-                                         zh="在标签栏上滚动，将当前标签向左或向右移动。"
-                                         zhHant="在分頁列上捲動，將目前分頁向左或向右移動。"
-                                         ja="タブバー上で、現在のタブを左右に移動します。"
-                                         ar="فوق شريط علامات التبويب، ينقل علامة التبويب الحالية إلى اليسار أو اليمين." }
-                           keywords={ en="wheel reorder"; zh="滚轮 排序"; zhHant="滾輪 排序"; ja="ホイール 並べ替え"; ar="عجلة التمرير لإعادة الترتيب" } }
-        let middleClickClose = { caption={ en="Middle-click closes a tab"; zh="按下滚轮关闭标签"; zhHant="按下滑鼠中鍵關閉分頁"; ja="中クリックでタブを閉じる"; ar="الإغلاق بالنقر الأوسط" }
-                                 description={ en="Press the wheel on a tab to close its window."
-                                               zh="在标签上按下滚轮，关闭它的窗口。"
-                                               zhHant="在分頁上按下滑鼠中鍵，關閉它的視窗。"
-                                               ja="タブ上でホイールを押すと、そのウィンドウを閉じます。"
-                                               ar="اضغط بعجلة الفأرة على علامة التبويب لإغلاق نافذتها." }
-                                 keywords={ en="wheel click"; zh="中键 滚轮"; zhHant="中鍵 滾輪"; ja="ホイール クリック"; ar="النقر بعجلة الفأرة" } }
-        let tabTextColor = { caption={ en="Text"; zh="文字"; zhHant="文字"; ja="文字"; ar="النص" }; description=none; keywords=tabTextWords }
-        let tabOpacity = { caption={ en="Tab opacity (%)"; zh="标签不透明度（%）"; zhHant="分頁不透明度（%）"; ja="タブの不透明度 (%)"; ar="عتامة علامات التبويب (%)" }
-                           description={ en="Below 100 the tabs are see-through, and solid under the pointer."; zh="低于 100 时标签半透明，鼠标指向时不透明。"; zhHant="低於 100 時分頁為半透明，滑鼠指向時則完全不透明。"; ja="100 未満でタブが半透明になり、ポインターを重ねると不透明になります。"; ar="أقل من 100 تصبح علامات التبويب شفافة، ومعتمة تحت المؤشر." }
-                           keywords={ en="transparency transparent see-through alpha"; zh="透明度 透明 半透明"; zhHant="透明度 透明 半透明"; ja="透明度 透明 半透明"; ar="شفافية شفاف" } }
-        let tabTextBold = { caption={ en="Bold tab text"; zh="标签文字加粗"; zhHant="分頁文字加粗"; ja="タブの文字を太字にする"; ar="نص علامات التبويب بخط عريض" }
-                            description={ en="Which tab titles show in a heavier weight."; zh="哪些标签的标题以粗体显示。"; zhHant="哪些分頁的標題以粗體顯示。"; ja="どのタブのタイトルを太字で表示するか。"; ar="عناوين علامات التبويب التي تظهر بخط أثقل." }
+        let numberShortcutOff = loc "Settings.numberShortcutOff"
+        let numberShortcutWith key = { en=sprintf "%s + 1–9" key; zh=sprintf "%s + 1–9" key; zhHant=sprintf "%s + 1–9" key;
+                                       es=sprintf "%s + 1–9" key;
+                                       fr=sprintf "%s + 1–9" key;
+                                       de=sprintf "%s + 1–9" key;
+                                       pt=sprintf "%s + 1–9" key;
+                                       it=sprintf "%s + 1–9" key;
+                                       ru=sprintf "%s + 1–9" key;
+                                       hi=sprintf "%s + 1–9" key;
+                                       id=sprintf "%s + 1–9" key;
+                                       vi=sprintf "%s + 1–9" key;
+                                       tr=sprintf "%s + 1–9" key;
+                                       pl=sprintf "%s + 1–9" key;
+                                       nl=sprintf "%s + 1–9" key;
+                                       th=sprintf "%s + 1–9" key;
+                                       uk=sprintf "%s + 1–9" key;
+                                       ja=sprintf "%s + 1～9" key; ar=sprintf "%s + 1–9" key; ko=sprintf "%s + 1–9" key } |> inlineLoc
+        let numberShortcutCtrl = loc "Settings.numberShortcutCtrl"
+        let numberShortcutAlt = loc "Settings.numberShortcutAlt"
+        let activateOnHover = { caption=loc "Settings.activateOnHover.caption"
+                                description=loc "Settings.activateOnHover.description"
+                                keywords=loc "Settings.activateOnHover.keywords" }
+        let tabHoverPreview = { caption=loc "Settings.tabHoverPreview.caption"
+                                description=loc "Settings.tabHoverPreview.description"
+                                keywords=loc "Settings.tabHoverPreview.keywords" }
+        let shiftScroll = { caption=loc "Settings.shiftScroll.caption"
+                            description=loc "Settings.shiftScroll.description"
+                            keywords=loc "Settings.shiftScroll.keywords" }
+        let ctrlScroll = { caption=loc "Settings.ctrlScroll.caption"
+                           description=loc "Settings.ctrlScroll.description"
+                           keywords=loc "Settings.ctrlScroll.keywords" }
+        let middleClickClose = { caption=loc "Settings.middleClickClose.caption"
+                                 description=loc "Settings.middleClickClose.description"
+                                 keywords=loc "Settings.middleClickClose.keywords" }
+        let tabTextColor = { caption=loc "Settings.tabTextColor.caption"; description=none; keywords=tabTextWords }
+        let tabOpacity = { caption=loc "Settings.tabOpacity.caption"
+                           description=loc "Settings.tabOpacity.description"
+                           keywords=loc "Settings.tabOpacity.keywords" }
+        let activeTabIndicator =
+            { caption=loc "Settings.activeTabIndicator.caption"
+              description=loc "Settings.activeTabIndicator.description"
+              keywords=loc "Settings.activeTabIndicator.keywords" }
+        let indicatorStyles = [
+            loc "Settings.indicatorStyles.0"
+            loc "Settings.indicatorStyles.1"
+            loc "Settings.indicatorStyles.2"
+            loc "Settings.indicatorStyles.3"
+            loc "Settings.indicatorStyles.4" ]
+        let tabTextBold = { caption=loc "Settings.tabTextBold.caption"
+                            description=loc "Settings.tabTextBold.description"
                             keywords=tabTextWords }
-        let tabCloseButton = { caption={ en="Show close buttons"; zh="显示关闭按钮"; zhHant="顯示關閉按鈕"; ja="閉じるボタンを表示"; ar="إظهار أزرار الإغلاق" }
-                               description={ en="Which tabs show the × that closes their window."
-                                             zh="哪些标签显示用来关闭窗口的 × 按钮。"
-                                             zhHant="哪些分頁顯示用來關閉視窗的 × 按鈕。"
-                                             ja="ウィンドウを閉じる × をどのタブに表示するか。"
-                                             ar="علامات التبويب التي يظهر عليها زر × لإغلاق نافذتها." }
-                               keywords={ en="close button x hide"; zh="关闭按钮 叉 隐藏"; zhHant="關閉按鈕 叉號 隱藏"; ja="閉じるボタン × 非表示"; ar="زر الإغلاق إخفاء" } }
-        let closeOnActiveAndHover = { en="Active and on hover"; zh="当前标签和悬停时"; zhHant="目前分頁和游標暫留時"; ja="アクティブとホバー時"; ar="النشطة وعند التمرير" }
-        let closeOnActive = { en="Active tab only"; zh="仅当前标签"; zhHant="僅目前分頁"; ja="アクティブなタブのみ"; ar="علامة التبويب النشطة فقط" }
-        let boldAllTabs = { en="All tabs"; zh="所有标签"; zhHant="所有分頁"; ja="すべてのタブ"; ar="كل علامات التبويب" }
-        let tabNormalBgColor = { caption={ en="Inactive tab"; zh="非活动标签"; zhHant="非使用中分頁"; ja="非アクティブなタブ"; ar="علامة تبويب غير نشطة" }; description=none; keywords=colorWords }
-        let tabActiveBgColor = { caption={ en="Active tab"; zh="活动标签"; zhHant="使用中分頁"; ja="アクティブなタブ"; ar="علامة تبويب نشطة" }; description=none; keywords=colorWords }
-        let tabHighlightBgColor = { caption={ en="Hovered tab"; zh="悬停标签"; zhHant="游標暫留的分頁"; ja="ホバー中のタブ"; ar="علامة التبويب التي يشير إليها المؤشر" }; description=none; keywords=colorWords }
-        let tabFlashBgColor = { caption={ en="Tab asking for attention"; zh="请求注意的标签"; zhHant="要求留意的分頁"; ja="注意を求めるタブ"; ar="علامة تبويب تطلب الانتباه" }
-                                description={ en="While its window flashes, as its taskbar button does."; zh="其窗口闪烁提醒时（如任务栏按钮闪烁）。"; zhHant="其視窗閃爍提醒時（如同工作列按鈕閃爍）。"; ja="ウィンドウが点滅して知らせている間（タスクバーのボタンと同様）。"; ar="أثناء وميض نافذتها، كما يومض زرها في شريط المهام." }
-                                keywords={ en="tab flash attention alert danger notify blink color colour"; zh="标签 闪烁 提醒 警示 注意 危险 颜色"; zhHant="分頁 標籤 閃爍 提醒 警示 注意 危險 通知 顏色"; ja="タブ 点滅 注意 警告 通知 色"; ar="علامة تبويب وميض انتباه تنبيه خطر لون" } }
-        let tabStyle = { caption={ en="Tab style"; zh="标签样式"; zhHant="分頁樣式"; ja="タブのスタイル"; ar="نمط علامة التبويب" }
-                         description={ en="How the active tab stands out from the rest."; zh="活动标签以何种方式与其他标签区分。"; zhHant="使用中分頁以何種方式與其他分頁區分。"; ja="アクティブなタブをほかのタブとどう見分けるかを選びます。"; ar="كيفية تمييز علامة التبويب النشطة عن البقية." }
-                         keywords={ en="shape folder floating pill"; zh="形状 文件夹 悬浮 胶囊"; zhHant="形狀 資料夾 懸浮 膠囊"; ja="形 フォルダー フローティング ピル"; ar="شكل مجلد عائم كبسولة" } }
-        let tabHeightHint = { en="Left/right tabs have a minimum height of 32 px."; zh="左／右标签的实际高度最低为 32px。"; zhHant="左／右分頁的實際高度最低為 32px。"; ja="左・右のタブの最小高さは 32px です。"; ar="يبلغ الحد الأدنى لارتفاع علامات التبويب الجانبية 32 بكسل." }
-        let tabHeight = { caption={ en="Tab height"; zh="标签高度"; zhHant="分頁高度"; ja="タブの高さ"; ar="ارتفاع علامة التبويب" }; description=none; keywords=sizeWords }
-        let tabMaxWidth = { caption={ en="Maximum tab width"; zh="标签最大宽度"; zhHant="分頁最大寬度"; ja="タブの最大幅"; ar="أقصى عرض لعلامة التبويب" }; description=none; keywords=sizeWords }
-        let tabOverlap = { caption={ en="Tab spacing"; zh="标签间距"; zhHant="分頁間距"; ja="タブの間隔"; ar="المسافة بين علامات التبويب" }
+        let tabAddButton = { caption=loc "Settings.tabAddButton.caption"
+                             description=TabMenu.addTabHint false
+                             keywords=loc "Settings.tabAddButton.keywords" }
+        let addButtonHover = loc "Settings.addButtonHover"
+        let tabCloseButton = { caption=loc "Settings.tabCloseButton.caption"
+                               description=loc "Settings.tabCloseButton.description"
+                               keywords=loc "Settings.tabCloseButton.keywords" }
+        let closeOnActiveAndHover = loc "Settings.closeOnActiveAndHover"
+        let closeOnActive = loc "Settings.closeOnActive"
+        let boldAllTabs = loc "Settings.boldAllTabs"
+        let tabNormalBgColor = { caption=loc "Settings.tabNormalBgColor.caption"; description=none; keywords=colorWords }
+        let tabActiveBgColor = { caption=loc "Settings.tabActiveBgColor.caption"; description=none; keywords=colorWords }
+        let tabHighlightBgColor = { caption=loc "Settings.tabHighlightBgColor.caption"; description=none; keywords=colorWords }
+        let tabFlashBgColor = { caption=loc "Settings.tabFlashBgColor.caption"
+                                description=loc "Settings.tabFlashBgColor.description"
+                                keywords=loc "Settings.tabFlashBgColor.keywords" }
+        let tabStyle = { caption=loc "Settings.tabStyle.caption"
+                         description=loc "Settings.tabStyle.description"
+                         keywords=loc "Settings.tabStyle.keywords" }
+        let tabHeightHint = loc "Settings.tabHeightHint"
+        let tabHeight = { caption=loc "Settings.tabHeight.caption"; description=none; keywords=sizeWords }
+        let tabMaxWidth = { caption=loc "Settings.tabMaxWidth.caption"; description=none; keywords=sizeWords }
+        let tabOverlap = { caption=loc "Settings.tabOverlap.caption"
                            description=none
-                           keywords={ en="gap"; zh="间隙"; zhHant="間隙"; ja="隙間"; ar="فجوة" } }
-        let tabIndent = { caption={ en="Side margin"; zh="两侧边距"; zhHant="兩側邊距"; ja="左右の余白"; ar="الهامش الجانبي" }
-                          description={ en="Distance from the window edges."
-                                        zh="与窗口两侧的距离。"
-                                        zhHant="與視窗兩側的距離。"
-                                        ja="ウィンドウの左右端からの距離です。"
-                                        ar="المسافة من حواف النافذة." }
-                          keywords={ en="indent padding"; zh="缩进 边距"; zhHant="縮排 邊距"; ja="インデント 余白"; ar="مسافة بادئة حشو" } }
+                           keywords=loc "Settings.tabOverlap.keywords" }
+        let tabIndent = { caption=loc "Settings.tabIndent.caption"
+                          description=loc "Settings.tabIndent.description"
+                          keywords=loc "Settings.tabIndent.keywords" }
         let appRules = { caption=Pages.appRules
-                         description={ en="Choose apps for tabs and automatic grouping."; zh="选择启用标签和自动分组的应用。"; zhHant="選擇要啟用分頁和自動建立群組的應用程式。"; ja="タブと自動グループ化を使うアプリを選択します。"; ar="اختر التطبيقات التي تستخدم علامات التبويب والتجميع التلقائي." }
-                         keywords={ en="process program"; zh="程序 进程"; zhHant="程式 處理程序"; ja="プロセス プログラム"; ar="عملية برنامج" } }
+                         description=loc "Settings.appRules.description"
+                         keywords=loc "Settings.appRules.keywords" }
         let workspaces = { caption=Pages.workspaces
-                           description={ en="Save and restore window layouts."; zh="保存和恢复窗口布局。"; zhHant="儲存和還原視窗版面配置。"; ja="ウィンドウの配置を保存して復元します。"; ar="حفظ تخطيطات النوافذ واستعادتها." }
-                           keywords={ en="session"; zh="会话"; zhHant="工作階段"; ja="セッション"; ar="جلسة" } }
+                           description=loc "Settings.workspaces.description"
+                           keywords=loc "Settings.workspaces.keywords" }
         let diagnostics = { caption=Pages.diagnostics
-                            description={ en="Troubleshooting report and where to get help."; zh="故障排查报告与获取帮助的途径。"; zhHant="疑難排解報告與取得協助的途徑。"; ja="トラブルシューティング用のレポートとヘルプの入手先。"; ar="تقرير استكشاف الأخطاء وإصلاحها ومكان الحصول على المساعدة." }
-                            keywords={ en="about version log"; zh="关于 版本 日志"; zhHant="關於 版本 記錄檔"; ja="バージョン ログ"; ar="حول الإصدار السجل" } }
-        let resourceHistory =
-            { caption={ en="Resource history"; zh="资源记录"; zhHant="資源記錄"; ja="リソース履歴"; ar="سجل الموارد" }
-              description={ en="Samples what the app uses every ten seconds for the charts on this page. Sampling walks every process on the machine; leave it off unless a report asks for it."
-                            zh="每十秒采样一次资源占用，供本页的曲线图使用。采样需要遍历机器上的所有进程，回报问题时再打开即可。"
-                            zhHant="每十秒取樣一次資源用量，供本頁的圖表使用。取樣需要周遊機器上的所有處理程序，回報問題時再開啟即可。"
-                            ja="このページのグラフのために 10 秒ごとにリソース使用量を記録します。記録にはマシン上の全プロセスの走査が伴うため、レポートの提出時以外はオフのままで構いません。"
-                            ar="يسجل استخدام الموارد كل عشر ثوانٍ للرسوم البيانية في هذه الصفحة. يتطلب التسجيل مسح كل العمليات على الجهاز؛ فعّله فقط عند طلب تقرير." }
-              keywords={ en="resources memory cpu usage performance chart report"; zh="资源 内存 CPU 占用 性能 图表 报告"; zhHant="資源 記憶體 CPU 用量 效能 圖表 報告"; ja="リソース メモリ CPU 使用量 パフォーマンス グラフ レポート"; ar="موارد ذاكرة معالج استخدام أداء رسم تقرير" } }
-        let settingsLocation = { caption={ en="Location"; zh="位置"; zhHant="位置"; ja="場所"; ar="الموقع" }
+                            description=loc "Settings.diagnostics.description"
+                            keywords=loc "Settings.diagnostics.keywords" }
+        let recordResources = { caption=loc "Settings.recordResources.caption"
+                                description=loc "Settings.recordResources.description"
+                                keywords=loc "Settings.recordResources.keywords" }
+        let settingsLocation = { caption=loc "Settings.settingsLocation.caption"
                                  description=none
-                                 keywords={ en="folder path portable"; zh="文件夹 路径 便携"; zhHant="資料夾 路徑 可攜"; ja="フォルダー パス ポータブル"; ar="مجلد مسار محمول" } }
-        let settingsBackup = { caption={ en="Back up and restore"; zh="备份与恢复"; zhHant="備份與還原"; ja="バックアップと復元"; ar="النسخ الاحتياطي والاستعادة" }
-                               description={ en="Export all settings to a file, or import them and restart."; zh="将所有设置导出为文件，或从文件导入并重新启动。"; zhHant="將所有設定匯出為檔案，或從檔案匯入並重新啟動。"; ja="すべての設定をファイルにエクスポートするか、インポートして再起動します。"; ar="تصدير جميع الإعدادات إلى ملف، أو استيرادها ثم إعادة التشغيل." }
-                               keywords={ en="export import"; zh="导出 导入"; zhHant="匯出 匯入"; ja="エクスポート インポート"; ar="تصدير استيراد" } }
-        let settingsReset = { caption={ en="Reset to defaults"; zh="恢复默认设置"; zhHant="還原預設設定"; ja="既定値に戻す"; ar="إعادة التعيين إلى الإعدادات الافتراضية" }
-                              description={ en="Then restarts. App rules and workspaces can be kept."; zh="完成后重新启动，可保留应用规则和工作区。"; zhHant="完成後重新啟動，可保留應用程式規則和工作區。"; ja="その後再起動します。アプリのルールとワークスペースは残せます。"; ar="ثم يُعاد تشغيل البرنامج. يمكن الاحتفاظ بقواعد التطبيقات ومساحات العمل." }
-                              keywords={ en="factory"; zh="恢复默认 出厂"; zhHant="還原預設 出廠"; ja="初期化"; ar="إعدادات المصنع" } }
+                                 keywords=loc "Settings.settingsLocation.keywords" }
+        let settingsBackup = { caption=loc "Settings.settingsBackup.caption"
+                               description=loc "Settings.settingsBackup.description"
+                               keywords=loc "Settings.settingsBackup.keywords" }
+        let settingsReset = { caption=loc "Settings.settingsReset.caption"
+                              description=loc "Settings.settingsReset.description"
+                              keywords=loc "Settings.settingsReset.keywords" }
 
     /// What letting go of a dragged tab here would do, on the preview.
     /// Notices: a bold title naming what is restored or saved (the last session, or a workspace
     /// by its name), and below it what is happening to it.
+    let private arabicCount singular dual plural count =
+        match count with
+        | 1 -> singular + " واحدة"
+        | 2 -> dual
+        | n when n % 100 >= 3 && n % 100 <= 10 -> sprintf "%d %s" n plural
+        | n -> sprintf "%d %s" n singular
+
+    let private arabicWindows = arabicCount "نافذة" "نافذتان" "نوافذ"
+    let private arabicGroups = arabicCount "مجموعة" "مجموعتان" "مجموعات"
+
     module Notices =
-        let lastSession = { en="Last session"; zh="上次会话"; zhHant="上次工作階段"; ja="前回のセッション"; ar="الجلسة الأخيرة" }
-        let restoring = { en="Restoring…"; zh="正在恢复…"; zhHant="正在還原…"; ja="復元しています…"; ar="جارٍ الاستعادة…" }
+        let lastSession = loc "Notices.lastSession"
+        let restoring = loc "Notices.restoring"
         let launching count =
             { en=(if count=1 then "Starting an app…" else sprintf "Starting %d apps…" count)
               zh=sprintf "正在启动 %d 个应用…" count
-              zhHant=sprintf "正在啟動 %d 個應用程式…" count
+              zhHant=sprintf "正在啟動 %d 個應用程式…" count;
+              es=(if count=1 then "Iniciando una aplicación…" else sprintf "Iniciando %d aplicaciones…" count);
+              fr=(if count=1 then "Lancement d’une application…" else sprintf "Lancement de %d applications…" count);
+              de=(if count=1 then "App wird gestartet…" else sprintf "%d Apps werden gestartet…" count);
+              pt=(if count=1 then "Iniciando um aplicativo…" else sprintf "Iniciando %d aplicativos…" count);
+              it=(if count=1 then "Avvio dell’app…" else sprintf "Avvio di %d app…" count);
+              ru=(if count=1 then "Запуск приложения…" else sprintf "Запуск приложений (%d)…" count);
+              hi=(if count=1 then "ऐप शुरू हो रहा है…" else sprintf "%d ऐप शुरू हो रहे हैं…" count);
+              id=(if count=1 then "Menjalankan aplikasi…" else sprintf "Menjalankan %d aplikasi…" count);
+              vi=(if count=1 then "Đang mở ứng dụng…" else sprintf "Đang mở %d ứng dụng…" count);
+              tr=(if count=1 then "Uygulama başlatılıyor…" else sprintf "%d uygulama başlatılıyor…" count);
+              pl=(if count=1 then "Uruchamianie aplikacji…" else sprintf "Uruchamianie aplikacji (%d)…" count);
+              nl=(if count=1 then "App wordt gestart…" else sprintf "%d apps worden gestart…" count);
+              th=(if count=1 then "กำลังเปิดแอป…" else sprintf "กำลังเปิดแอป %d แอป…" count);
+              uk=(if count=1 then "Запуск програми…" else sprintf "Запуск програм (%d)…" count);
               ja=sprintf "アプリを %d 個起動しています…" count
-              ar=sprintf "جارٍ تشغيل %d من التطبيقات…" count }
+              ar=(if count=1 then "جارٍ تشغيل تطبيق…" else sprintf "جارٍ تشغيل التطبيقات (%d)…" count)
+              ko=sprintf "앱 %d개를 시작하는 중…" count } |> inlineLoc
         let restored restored missing =
             { en=(if restored=1 then "Restored 1 window" else sprintf "Restored %d windows" restored)+(if missing=0 then "" else sprintf ", %d not found" missing)
               zh=(sprintf "已恢复 %d 个窗口" restored)+(if missing=0 then "" else sprintf "，%d 个未找到" missing)
-              zhHant=(sprintf "已還原 %d 個視窗" restored)+(if missing=0 then "" else sprintf "，%d 個找不到" missing)
+              zhHant=(sprintf "已還原 %d 個視窗" restored)+(if missing=0 then "" else sprintf "，%d 個找不到" missing);
+              es=(if restored=1 then "Se restauró 1 ventana" else sprintf "Se restauraron %d ventanas" restored)+(if missing=0 then "" elif missing=1 then ", 1 no encontrada" else sprintf ", %d no encontradas" missing);
+              fr=(if restored=0 then "Aucune fenêtre restaurée" elif restored=1 then "1 fenêtre restaurée" else sprintf "%d fenêtres restaurées" restored)+(if missing=0 then "" elif missing=1 then ", 1 introuvable" else sprintf ", %d introuvables" missing);
+              de=(if restored=1 then "1 Fenster wiederhergestellt" else sprintf "%d Fenster wiederhergestellt" restored)+(if missing=0 then "" else sprintf ", %d nicht gefunden" missing);
+              pt=(if restored=1 then "1 janela restaurada" else sprintf "%d janelas restauradas" restored)+(if missing=0 then "" elif missing=1 then ", 1 não encontrada" else sprintf ", %d não encontradas" missing);
+              it=(if restored=1 then "1 finestra ripristinata" else sprintf "%d finestre ripristinate" restored)+(if missing=0 then "" elif missing=1 then ", 1 non trovata" else sprintf ", %d non trovate" missing);
+              ru=(if restored=1 then "Восстановлено 1 окно" else sprintf "Восстановлено окон: %d" restored)+(if missing=0 then "" else sprintf ", не найдено: %d" missing);
+              hi=(if restored=1 then "1 विंडो बहाल की गई" else sprintf "%d विंडो बहाल की गईं" restored)+(if missing=0 then "" elif missing=1 then ", 1 नहीं मिली" else sprintf ", %d नहीं मिलीं" missing);
+              id=(sprintf "%d jendela dipulihkan" restored)+(if missing=0 then "" else sprintf ", %d tidak ditemukan" missing);
+              vi=(sprintf "Đã khôi phục %d cửa sổ" restored)+(if missing=0 then "" else sprintf ", không tìm thấy %d" missing);
+              tr=(sprintf "%d pencere geri yüklendi" restored)+(if missing=0 then "" else sprintf ", %d bulunamadı" missing);
+              pl=(if restored=1 then "Przywrócono 1 okno" else sprintf "Przywrócono okien: %d" restored)+(if missing=0 then "" else sprintf ", nie znaleziono: %d" missing);
+              nl=(if restored=1 then "1 venster hersteld" else sprintf "%d vensters hersteld" restored)+(if missing=0 then "" else sprintf ", %d niet gevonden" missing);
+              th=(sprintf "คืนค่า %d หน้าต่างแล้ว" restored)+(if missing=0 then "" else sprintf ", ไม่พบ %d" missing);
+              uk=(if restored=1 then "Відновлено 1 вікно" else sprintf "Відновлено вікон: %d" restored)+(if missing=0 then "" else sprintf ", не знайдено: %d" missing);
               ja=(sprintf "%d 個のウィンドウを復元しました" restored)+(if missing=0 then "" else sprintf "（%d 個は見つかりません）" missing)
-              ar=(sprintf "تمت استعادة %d نافذة" restored)+(if missing=0 then "" else sprintf "، %d غير موجودة" missing) }
+              ar=(if restored=0 then "لم تُستعد أي نافذة" else "استُعيدت " + arabicWindows restored) + (if missing=0 then "" else sprintf "، عدد النوافذ التي لم يُعثر عليها: %d" missing)
+              ko=(sprintf "창 %d개를 복원했습니다" restored)+(if missing=0 then "" else sprintf "(%d개는 찾지 못함)" missing) } |> inlineLoc
         /// An error notice, with the reason the system gave.
         let restoreFailed reason =
-            { en=sprintf "Could not restore. %s" reason; zh=sprintf "恢复失败。%s" reason; zhHant=sprintf "無法還原。%s" reason; ja=sprintf "復元できませんでした。%s" reason; ar=sprintf "تعذّرت الاستعادة. %s" reason }
+            { en=sprintf "Could not restore. %s" reason; zh=sprintf "恢复失败。%s" reason; zhHant=sprintf "還原失敗。%s" reason;
+              es=sprintf "No se pudo restaurar. %s" reason;
+              fr=sprintf "Impossible de restaurer. %s" reason;
+              de=sprintf "Wiederherstellung fehlgeschlagen. %s" reason;
+              pt=sprintf "Não foi possível restaurar. %s" reason;
+              it=sprintf "Impossibile ripristinare. %s" reason;
+              ru=sprintf "Не удалось восстановить. %s" reason;
+              hi=sprintf "बहाल नहीं किया जा सका। %s" reason;
+              id=sprintf "Tidak dapat memulihkan. %s" reason;
+              vi=sprintf "Không thể khôi phục. %s" reason;
+              tr=sprintf "Geri yüklenemedi. %s" reason;
+              pl=sprintf "Nie udało się przywrócić. %s" reason;
+              nl=sprintf "Kan niet herstellen. %s" reason;
+              th=sprintf "ไม่สามารถคืนค่าได้ %s" reason;
+              uk=sprintf "Не вдалося відновити. %s" reason;
+              ja=sprintf "復元できませんでした。%s" reason; ar=sprintf "تعذّرت الاستعادة. %s" reason; ko=sprintf "복원하지 못했습니다. %s" reason } |> inlineLoc
         let saveFailed reason =
-            { en=sprintf "Could not save. %s" reason; zh=sprintf "保存失败。%s" reason; zhHant=sprintf "無法儲存。%s" reason; ja=sprintf "保存できませんでした。%s" reason; ar=sprintf "تعذّر الحفظ. %s" reason }
+            { en=sprintf "Could not save. %s" reason; zh=sprintf "保存失败。%s" reason; zhHant=sprintf "儲存失敗。%s" reason;
+              es=sprintf "No se pudo guardar. %s" reason;
+              fr=sprintf "Impossible d’enregistrer. %s" reason;
+              de=sprintf "Speichern fehlgeschlagen. %s" reason;
+              pt=sprintf "Não foi possível salvar. %s" reason;
+              it=sprintf "Impossibile salvare. %s" reason;
+              ru=sprintf "Не удалось сохранить. %s" reason;
+              hi=sprintf "सहेजा नहीं जा सका। %s" reason;
+              id=sprintf "Tidak dapat menyimpan. %s" reason;
+              vi=sprintf "Không thể lưu. %s" reason;
+              tr=sprintf "Kaydedilemedi. %s" reason;
+              pl=sprintf "Nie udało się zapisać. %s" reason;
+              nl=sprintf "Kan niet opslaan. %s" reason;
+              th=sprintf "บันทึกไม่สำเร็จ %s" reason;
+              uk=sprintf "Не вдалося зберегти. %s" reason;
+              ja=sprintf "保存できませんでした。%s" reason; ar=sprintf "تعذّر الحفظ. %s" reason; ko=sprintf "저장하지 못했습니다. %s" reason } |> inlineLoc
         let saved windows =
             { en=(if windows=1 then "Saved with 1 window" else sprintf "Saved with %d windows" windows)
               zh=sprintf "已保存，共 %d 个窗口" windows
-              zhHant=sprintf "已儲存，共 %d 個視窗" windows
+              zhHant=sprintf "已儲存，共 %d 個視窗" windows;
+              es=(if windows=1 then "Guardado con 1 ventana" else sprintf "Guardado con %d ventanas" windows);
+              fr=(if windows<=1 then sprintf "Enregistré avec %d fenêtre" windows else sprintf "Enregistré avec %d fenêtres" windows);
+              de=(if windows=1 then "Mit 1 Fenster gespeichert" else sprintf "Mit %d Fenstern gespeichert" windows);
+              pt=(if windows=1 then "Salvo com 1 janela" else sprintf "Salvo com %d janelas" windows);
+              it=(if windows=1 then "Salvataggio completato (1 finestra)" else sprintf "Salvataggio completato (%d finestre)" windows);
+              ru=(if windows=1 then "Сохранено (1 окно)" else sprintf "Сохранено (окон: %d)" windows);
+              hi=(sprintf "%d विंडो के साथ सहेजा गया" windows);
+              id=(sprintf "Disimpan dengan %d jendela" windows);
+              vi=(sprintf "Đã lưu cùng %d cửa sổ" windows);
+              tr=(sprintf "%d pencere ile kaydedildi" windows);
+              pl=(if windows=1 then "Zapisano (1 okno)" else sprintf "Zapisano (okna: %d)" windows);
+              nl=(if windows=1 then "Opgeslagen met 1 venster" else sprintf "Opgeslagen met %d vensters" windows);
+              th=(sprintf "บันทึกพร้อม %d หน้าต่างแล้ว" windows);
+              uk=(if windows=1 then "Збережено (1 вікно)" else sprintf "Збережено (вікон: %d)" windows);
               ja=sprintf "保存しました（ウィンドウ %d 個）" windows
-              ar=sprintf "تم الحفظ (%d نافذة)" windows }
-        let deleted = { en="Deleted"; zh="已删除"; zhHant="已刪除"; ja="削除しました"; ar="تم الحذف" }
+              ar=sprintf "تم الحفظ (عدد النوافذ: %d)" windows
+              ko=sprintf "저장했습니다(창 %d개)" windows } |> inlineLoc
+        let deleted = loc "Notices.deleted"
+        let groupNotOpen = loc "Notices.groupNotOpen"
         /// Why a saved window was not found, after its app in the restore notice and log.
-        let unknownApp = { en="Saved without its app"; zh="保存时未记录应用"; zhHant="儲存時未記錄應用程式"; ja="アプリが記録されていません"; ar="حُفظت دون تطبيقها" }
+        let unknownApp = loc "Notices.unknownApp"
         /// The reason, then what to do about it as a sentence of its own, so the two do not read as one.
-        let storeApp = { en="Store app, cannot be started. Please open it and restore again"; zh="应用商店应用无法自动启动。请手动打开后再恢复"; zhHant="應用程式商店應用程式無法自動啟動。請手動開啟後再還原"; ja="ストア アプリは起動できません。開いてから再度復元してください"; ar="تطبيق من المتجر لا يمكن تشغيله. من فضلك افتحه ثم استعد مجددًا" }
-        let noWindowLeft = { en="App is open, but no window of it matches"; zh="应用已打开，但没有可对应的窗口"; zhHant="應用程式已開啟，但沒有可對應的視窗"; ja="アプリは開いていますが、対応するウィンドウがありません"; ar="التطبيق مفتوح، لكن لا نافذة منه تطابقها" }
-        let noWindowAfterStart = { en="App started, but showed no window in time"; zh="应用已启动，但未及时出现窗口"; zhHant="應用程式已啟動，但未及時出現視窗"; ja="アプリは起動しましたが、時間内にウィンドウが現れません"; ar="بدأ التطبيق، لكن لم تظهر نافذته في الوقت المحدد" }
-        let startFailed reason = { en=sprintf "App would not start: %s" reason; zh=sprintf "应用启动失败：%s" reason; zhHant=sprintf "應用程式啟動失敗：%s" reason; ja=sprintf "アプリを起動できません: %s" reason; ar=sprintf "تعذّر تشغيل التطبيق: %s" reason }
-        let appGone = { en="App file no longer exists"; zh="应用文件已不存在"; zhHant="應用程式檔案已不存在"; ja="アプリのファイルがありません"; ar="ملف التطبيق لم يعد موجودًا" }
-        let notRunning = { en="App is not running"; zh="应用未运行"; zhHant="應用程式未執行"; ja="アプリが実行されていません"; ar="التطبيق لا يعمل" }
-        let more count = { en=sprintf "…and %d more" count; zh=sprintf "…另有 %d 个" count; zhHant=sprintf "…另有 %d 個" count; ja=sprintf "…ほか %d 個" count; ar=sprintf "…و%d أخرى" count }
+        let storeApp = loc "Notices.storeApp"
+        let noWindowLeft = loc "Notices.noWindowLeft"
+        let noWindowAfterStart = loc "Notices.noWindowAfterStart"
+        let startFailed reason = { en=sprintf "Couldn’t start the app: %s" reason; zh=sprintf "应用启动失败：%s" reason; zhHant=sprintf "應用程式啟動失敗：%s" reason;
+                                   es=sprintf "No se pudo iniciar la aplicación: %s" reason;
+                                   fr=sprintf "Impossible de démarrer l’application : %s" reason;
+                                   de=sprintf "App konnte nicht gestartet werden: %s" reason;
+                                   pt=sprintf "Não foi possível iniciar o aplicativo: %s" reason;
+                                   it=sprintf "Impossibile avviare l’app: %s" reason;
+                                   ru=sprintf "Не удалось запустить приложение: %s" reason;
+                                   hi=sprintf "ऐप शुरू नहीं हो सका: %s" reason;
+                                   id=sprintf "Gagal memulai aplikasi: %s" reason;
+                                   vi=sprintf "Không thể mở ứng dụng: %s" reason;
+                                   tr=sprintf "Uygulama başlatılamadı: %s" reason;
+                                   pl=sprintf "Nie udało się uruchomić aplikacji: %s" reason;
+                                   nl=sprintf "Kan de app niet starten: %s" reason;
+                                   th=sprintf "ไม่สามารถเปิดแอปได้: %s" reason;
+                                   uk=sprintf "Не вдалося запустити програму: %s" reason;
+                                   ja=sprintf "アプリを起動できません: %s" reason; ar=sprintf "تعذّر تشغيل التطبيق: %s" reason; ko=sprintf "앱을 시작하지 못했습니다: %s" reason } |> inlineLoc
+        let appGone = loc "Notices.appGone"
+        let notRunning = loc "Notices.notRunning"
+        let more count = { en=sprintf "…and %d more" count; zh=sprintf "…另有 %d 个" count; zhHant=sprintf "…另有 %d 個" count;
+                           es=sprintf "…y %d más" count;
+                           fr=sprintf "…et %d de plus" count;
+                           de=sprintf "…und %d weitere" count;
+                           pt=sprintf "…e mais %d" count;
+                           it=sprintf "…e altri %d" count;
+                           ru=sprintf "…и ещё %d" count;
+                           hi=sprintf "…और %d अन्य" count;
+                           id=sprintf "…dan %d lainnya" count;
+                           vi=sprintf "…và %d mục khác" count;
+                           tr=sprintf "…ve %d tane daha" count;
+                           pl=sprintf "…i jeszcze %d" count;
+                           nl=sprintf "…en nog %d" count;
+                           th=sprintf "…และอีก %d รายการ" count;
+                           uk=sprintf "…і ще %d" count;
+                           ja=sprintf "…ほか %d 個" count; ar=sprintf "…و%d أخرى" count; ko=sprintf "…외 %d개" count } |> inlineLoc
         /// The apps whose windows came back, each with how many, at the end of the restore notice.
-        let restoredApps apps = { en="Restored: "+apps; zh="已恢复："+apps; zhHant="已還原："+apps; ja="復元済み: "+apps; ar="تمت الاستعادة: "+apps }
+        let restoredApps apps = { en="Restored: "+apps; zh="已恢复："+apps; zhHant="已還原："+apps;
+                                  es="Restaurado: "+apps;
+                                  fr="Restauré : "+apps;
+                                  de="Wiederhergestellt: "+apps;
+                                  pt="Restaurado: "+apps;
+                                  it="Ripristinato: "+apps;
+                                  ru="Восстановлено: "+apps;
+                                  hi="बहाल किए गए: "+apps;
+                                  id="Dipulihkan: "+apps;
+                                  vi="Đã khôi phục: "+apps;
+                                  tr="Geri yüklendi: "+apps;
+                                  pl="Przywrócono: "+apps;
+                                  nl="Hersteld: "+apps;
+                                  th="คืนค่าแล้ว: "+apps;
+                                  uk="Відновлено: "+apps;
+                                  ja="復元済み: "+apps; ar="تمت الاستعادة: "+apps; ko="복원됨: "+apps } |> inlineLoc
 
     module General =
         /// The choices of Restore the last session at start.
-        let sessionOff = { en="Off"; zh="关闭"; zhHant="關閉"; ja="オフ"; ar="إيقاف" }
+        let sessionOff = loc "General.sessionOff"
         /// Short, so the choice leaves its row's description room for one line.
-        let sessionWindows = { en="Windows only"; zh="仅窗口"; zhHant="僅視窗"; ja="ウィンドウのみ"; ar="النوافذ فقط" }
-        let sessionApps = { en="Windows and missing apps"; zh="窗口和缺少的应用"; zhHant="視窗和缺少的應用程式"; ja="ウィンドウと不足アプリ"; ar="النوافذ والتطبيقات الناقصة" }
-        let settingsFile = { en="Settings file"; zh="设置文件"; zhHant="設定檔案"; ja="設定ファイル"; ar="ملف الإعدادات" }
-        let openFolder = { en="Open folder"; zh="打开文件夹"; zhHant="開啟資料夾"; ja="フォルダーを開く"; ar="فتح المجلد" }
-        let export = { en="Export…"; zh="导出…"; zhHant="匯出…"; ja="エクスポート…"; ar="تصدير…" }
-        let import = { en="Import…"; zh="导入…"; zhHant="匯入…"; ja="インポート…"; ar="استيراد…" }
-        let settingsFileHelp = { en="If the WindowTabs.exe folder has a settings file, WindowTabs uses it (portable mode); otherwise it uses the one in AppData. Older versions named it WindowTabsSettings.txt; it is now WindowTabsSettings.json, and an old .txt file is still read until the .json one exists."
-                                 zh="如果 WindowTabs.exe 所在文件夹里有设置文件，WindowTabs 就使用它（便携模式）；否则使用 AppData 中的。旧版本的设置文件名为 WindowTabsSettings.txt，现在改为 WindowTabsSettings.json；在 .json 文件生成之前，仍会读取旧的 .txt 文件。"
-                                 zhHant="如果 WindowTabs.exe 所在資料夾裡有設定檔，WindowTabs 就使用它（可攜模式）；否則使用 AppData 中的設定檔。舊版本的設定檔名為 WindowTabsSettings.txt，現在改為 WindowTabsSettings.json；在 .json 檔案存在之前，仍會讀取舊的 .txt 檔案。"
-                                 ja="WindowTabs.exe のフォルダーに設定ファイルがあれば、WindowTabs はそれを使います（ポータブル モード）。なければ AppData のものを使います。以前のバージョンでは WindowTabsSettings.txt という名前でしたが、現在は WindowTabsSettings.json です。.json ファイルができるまでは、古い .txt ファイルも読み込まれます。"
-                                 ar="إذا وُجد ملف إعدادات بجوار WindowTabs.exe فسيستخدمه البرنامج (الوضع المحمول)، وإلا فسيستخدم الملف الموجود في AppData. كان اسمه في الإصدارات القديمة WindowTabsSettings.txt، وأصبح الآن WindowTabsSettings.json، وسيظل ملف .txt القديم يُقرأ حتى إنشاء ملف .json." }
-        let exported = { en="Settings exported."; zh="设置已导出。"; zhHant="設定已匯出。"; ja="設定をエクスポートしました。"; ar="تم تصدير الإعدادات." }
-        let reset = { en="Reset…"; zh="重置…"; zhHant="重設…"; ja="リセット…"; ar="إعادة تعيين…" }
-        let resetConfirm = { en="Reset"; zh="重置"; zhHant="重設"; ja="リセット"; ar="إعادة تعيين" }
-        let resetTitle = { en="Reset settings"; zh="重置设置"; zhHant="重設設定"; ja="設定のリセット"; ar="إعادة تعيين الإعدادات" }
-        let resetMessage = { en="Restore every setting to its default and restart WindowTabs? The current settings are saved first, so you can import them back."
-                             zh="将所有设置恢复为默认值并重新启动 WindowTabs？当前设置会先保存下来，之后可以再导入。"
-                             zhHant="將所有設定還原為預設值並重新啟動 WindowTabs？目前的設定會先儲存，之後可以再匯入。"
-                             ja="すべての設定を既定値に戻して WindowTabs を再起動しますか？現在の設定は先に保存されるので、後でインポートして戻せます。"
-                             ar="هل تريد إعادة جميع الإعدادات إلى قيمها الافتراضية وإعادة تشغيل WindowTabs؟ ستُحفظ الإعدادات الحالية أولًا لتتمكن من استيرادها لاحقًا." }
-        let resetAlsoClear = { en="Also clear:"; zh="同时清除："; zhHant="同時清除："; ja="次も消去する："; ar="مسح أيضًا:"}
+        let sessionWindows = loc "General.sessionWindows"
+        let sessionApps = loc "General.sessionApps"
+        let settingsImportFiles =
+            loc "General.settingsImportFiles"
+        let settingsFile = loc "General.settingsFile"
+        let openFolder = loc "General.openFolder"
+        let export = loc "General.export"
+        let import = loc "General.import"
+        let settingsFileHelp = loc "General.settingsFileHelp"
+        let exported = loc "General.exported"
+        let reset = loc "General.reset"
+        let resetConfirm = loc "General.resetConfirm"
+        let resetTitle = loc "General.resetTitle"
+        let resetMessage = loc "General.resetMessage"
+        let resetAlsoClear = loc "General.resetAlsoClear"
         let resetRestarting path =
             { en=sprintf "Settings were reset. WindowTabs will now restart.\n\nYour previous settings were saved to:\n%s" path
               zh=sprintf "设置已重置。WindowTabs 将重新启动。\n\n原来的设置已保存到：\n%s" path
-              zhHant=sprintf "設定已重設。WindowTabs 將重新啟動。\n\n先前的設定已儲存到：\n%s" path
+              zhHant=sprintf "設定已重設。WindowTabs 將重新啟動。\n\n原來的設定已儲存到：\n%s" path;
+              es=sprintf "Se restableció la configuración. WindowTabs se reiniciará ahora.\n\nTu configuración anterior se guardó en:\n%s" path;
+              fr=sprintf "Les paramètres ont été réinitialisés. WindowTabs va maintenant redémarrer.\n\nVos paramètres précédents ont été enregistrés dans :\n%s" path;
+              de=sprintf "Die Einstellungen wurden zurückgesetzt. WindowTabs wird jetzt neu gestartet.\n\nIhre vorherigen Einstellungen wurden gespeichert unter:\n%s" path;
+              pt=sprintf "As configurações foram redefinidas. O WindowTabs será reiniciado agora.\n\nSuas configurações anteriores foram salvas em:\n%s" path;
+              it=sprintf "Le impostazioni sono state ripristinate. WindowTabs verrà riavviato ora.\n\nLe impostazioni precedenti sono state salvate in:\n%s" path;
+              ru=sprintf "Настройки сброшены. WindowTabs сейчас перезапустится.\n\nПредыдущие настройки сохранены в:\n%s" path;
+              hi=sprintf "सेटिंग्स रीसेट हो गई हैं। WindowTabs अब फिर से शुरू होगा।\n\nपिछली सेटिंग्स यहाँ सहेजी गई हैं:\n%s" path;
+              id=sprintf "Pengaturan telah diatur ulang. WindowTabs akan dimulai ulang sekarang.\n\nPengaturan sebelumnya disimpan di:\n%s" path;
+              vi=sprintf "Đã đặt lại cài đặt. WindowTabs sẽ khởi động lại ngay bây giờ.\n\nCài đặt trước đó của bạn đã được lưu tại:\n%s" path;
+              tr=sprintf "Ayarlar sıfırlandı. WindowTabs şimdi yeniden başlatılacak.\n\nÖnceki ayarlarınız şuraya kaydedildi:\n%s" path;
+              pl=sprintf "Ustawienia zostały zresetowane. WindowTabs zostanie teraz uruchomiony ponownie.\n\nPoprzednie ustawienia zapisano w:\n%s" path;
+              nl=sprintf "De instellingen zijn opnieuw ingesteld. WindowTabs wordt nu opnieuw gestart.\n\nUw vorige instellingen zijn opgeslagen in:\n%s" path;
+              th=sprintf "รีเซ็ตการตั้งค่าแล้ว WindowTabs จะเริ่มทำงานใหม่ในตอนนี้\n\nบันทึกการตั้งค่าก่อนหน้าของคุณไว้ที่:\n%s" path;
+              uk=sprintf "Налаштування скинуто. WindowTabs зараз перезапуститься.\n\nПопередні налаштування збережено у:\n%s" path;
               ja=sprintf "設定をリセットしました。WindowTabs を再起動します。\n\n以前の設定の保存先:\n%s" path
-              ar=sprintf "تمت إعادة تعيين الإعدادات. سيُعاد تشغيل WindowTabs الآن.\n\nتم حفظ الإعدادات السابقة في:\n%s" path }
-        let importTitle = { en="Import settings"; zh="导入设置"; zhHant="匯入設定"; ja="設定のインポート"; ar="استيراد الإعدادات" }
-        let notSettingsFile = { en="This file does not contain WindowTabs settings."; zh="此文件不包含 WindowTabs 设置。"; zhHant="此檔案不包含 WindowTabs 設定。"; ja="このファイルには WindowTabs の設定が含まれていません。"; ar="لا يحتوي هذا الملف على إعدادات WindowTabs." }
+              ar=sprintf "تمت إعادة تعيين الإعدادات. سيُعاد تشغيل WindowTabs الآن.\n\nتم حفظ الإعدادات السابقة في:\n%s" path
+              ko=sprintf "설정을 초기화했습니다. WindowTabs를 다시 시작합니다.\n\n이전 설정 저장 위치:\n%s" path } |> inlineLoc
+        let importTitle = loc "General.importTitle"
+        let notSettingsFile = loc "General.notSettingsFile"
         let importedRestarting path =
             { en=sprintf "Settings imported. WindowTabs will now restart to apply them.\n\nYour previous settings were saved to:\n%s" path
               zh=sprintf "设置已导入。WindowTabs 将重新启动以应用这些设置。\n\n原来的设置已保存到：\n%s" path
-              zhHant=sprintf "設定已匯入。WindowTabs 將重新啟動以套用這些設定。\n\n先前的設定已儲存到：\n%s" path
+              zhHant=sprintf "設定已匯入。WindowTabs 將重新啟動以套用這些設定。\n\n原來的設定已儲存到：\n%s" path;
+              es=sprintf "Configuración importada. WindowTabs se reiniciará ahora para aplicarla.\n\nTu configuración anterior se guardó en:\n%s" path;
+              fr=sprintf "Paramètres importés. WindowTabs va maintenant redémarrer pour les appliquer.\n\nVos paramètres précédents ont été enregistrés dans :\n%s" path;
+              de=sprintf "Einstellungen importiert. WindowTabs wird jetzt neu gestartet, um sie anzuwenden.\n\nIhre vorherigen Einstellungen wurden gespeichert unter:\n%s" path;
+              pt=sprintf "Configurações importadas. O WindowTabs será reiniciado agora para aplicá-las.\n\nSuas configurações anteriores foram salvas em:\n%s" path;
+              it=sprintf "Impostazioni importate. WindowTabs verrà riavviato ora per applicarle.\n\nLe impostazioni precedenti sono state salvate in:\n%s" path;
+              ru=sprintf "Настройки импортированы. WindowTabs сейчас перезапустится, чтобы применить их.\n\nПредыдущие настройки сохранены в:\n%s" path;
+              hi=sprintf "सेटिंग्स इम्पोर्ट हो गई हैं। उन्हें लागू करने के लिए WindowTabs अब फिर से शुरू होगा।\n\nपिछली सेटिंग्स यहाँ सहेजी गई हैं:\n%s" path;
+              id=sprintf "Pengaturan diimpor. WindowTabs akan dimulai ulang sekarang untuk menerapkannya.\n\nPengaturan sebelumnya disimpan di:\n%s" path;
+              vi=sprintf "Đã nhập cài đặt. WindowTabs sẽ khởi động lại ngay bây giờ để áp dụng.\n\nCài đặt trước đó của bạn đã được lưu tại:\n%s" path;
+              tr=sprintf "Ayarlar içe aktarıldı. WindowTabs bunları uygulamak için şimdi yeniden başlatılacak.\n\nÖnceki ayarlarınız şuraya kaydedildi:\n%s" path;
+              pl=sprintf "Ustawienia zostały zaimportowane. WindowTabs zostanie teraz uruchomiony ponownie, aby je zastosować.\n\nPoprzednie ustawienia zapisano w:\n%s" path;
+              nl=sprintf "Instellingen geïmporteerd. WindowTabs wordt nu opnieuw gestart om ze toe te passen.\n\nUw vorige instellingen zijn opgeslagen in:\n%s" path;
+              th=sprintf "นำเข้าการตั้งค่าแล้ว WindowTabs จะเริ่มทำงานใหม่เพื่อนำการตั้งค่าไปใช้\n\nบันทึกการตั้งค่าก่อนหน้าของคุณไว้ที่:\n%s" path;
+              uk=sprintf "Налаштування імпортовано. WindowTabs зараз перезапуститься, щоб застосувати їх.\n\nПопередні налаштування збережено у:\n%s" path;
               ja=sprintf "設定をインポートしました。適用するために WindowTabs を再起動します。\n\n以前の設定の保存先:\n%s" path
-              ar=sprintf "تم استيراد الإعدادات. سيُعاد تشغيل WindowTabs لتطبيقها.\n\nتم حفظ الإعدادات السابقة في:\n%s" path }
-        let tabMenuHint = { en="Change it for one group from the tab menu."; zh="可在标签菜单中为单个分组修改。"; zhHant="可在分頁選單中為單一群組修改。"; ja="タブメニューでグループごとに変更できます。"; ar="غيّره لمجموعة واحدة من قائمة علامة التبويب." }
-        let startup = { en="Startup"; zh="启动"; zhHant="啟動"; ja="起動"; ar="بدء التشغيل" }
-        let tabBehavior = { en="Tab behavior"; zh="标签行为"; zhHant="分頁行為"; ja="タブの動作"; ar="سلوك علامات التبويب" }
-        let taskbar = { en="Taskbar"; zh="任务栏"; zhHant="工作列"; ja="タスクバー"; ar="شريط المهام" }
-        let windowSwitcher = { en="Window switcher"; zh="窗口切换器"; zhHant="視窗切換器"; ja="ウィンドウ切り替え"; ar="مبدّل النوافذ" }
+              ar=sprintf "تم استيراد الإعدادات. سيُعاد تشغيل WindowTabs لتطبيقها.\n\nتم حفظ الإعدادات السابقة في:\n%s" path
+              ko=sprintf "설정을 가져왔습니다. WindowTabs를 다시 시작하여 적용합니다.\n\n이전 설정 저장 위치:\n%s" path } |> inlineLoc
+        let tabMenuHint = loc "General.tabMenuHint"
+        let startup = loc "General.startup"
+        let tabBehavior = loc "General.tabBehavior"
+        let taskbar = loc "General.taskbar"
+        let windowSwitcher = loc "General.windowSwitcher"
 
     module Appearance =
-        let system = { en="System"; zh="跟随系统"; zhHant="跟隨系統"; ja="システム"; ar="النظام" }
-        let light = { en="Light"; zh="浅色"; zhHant="淺色"; ja="ライト"; ar="فاتح" }
-        let dark = { en="Dark"; zh="深色"; zhHant="深色"; ja="ダーク"; ar="داكن" }
-        let explorerPreview = { en="File Explorer theme preview"; zh="文件资源管理器主题预览"; zhHant="檔案總管佈景主題預覽"; ja="エクスプローラーのテーマのプレビュー"; ar="معاينة سمة مستكشف الملفات" }
-        let tabColors = { en="Tab colors"; zh="标签配色"; zhHant="分頁配色"; ja="タブの色"; ar="ألوان علامات التبويب" }
-        let colorPreset = { en="Color preset"; zh="配色预设"; zhHant="配色預設集"; ja="配色プリセット"; ar="مجموعة ألوان جاهزة" }
-        let custom = { en="Custom"; zh="自定义"; zhHant="自訂"; ja="カスタム"; ar="مخصص" }
+        let system = loc "Appearance.system"
+        let light = loc "Appearance.light"
+        let dark = loc "Appearance.dark"
+        let explorerPreview = loc "Appearance.explorerPreview"
+        let tabColors = loc "Appearance.tabColors"
+        let show = loc "Appearance.show"
+        let colorPreset = loc "Appearance.colorPreset"
+        let custom = loc "Appearance.custom"
         /// Switcher styles: large icons in a row, or window titles in a column.
-        let switcherHorizontal = { en="Horizontal"; zh="横向"; zhHant="水平"; ja="横"; ar="أفقي" }
-        let switcherVertical = { en="Vertical"; zh="纵向"; zhHant="垂直"; ja="縦"; ar="رأسي" }
+        let switcherMagic = loc "Appearance.switcherMagic"
+        let switcherHorizontal = loc "Appearance.switcherHorizontal"
+        let switcherVertical = loc "Appearance.switcherVertical"
         /// Tab styles, in TabStyle.names order.
         let tabStyles =
-            [| { en="Joined"; zh="连贯"; zhHant="相連"; ja="連結"; ar="متصل" }
-               { en="Folder"; zh="文件夹"; zhHant="資料夾"; ja="フォルダー型"; ar="مجلد" }
-               { en="Floating"; zh="悬浮"; zhHant="懸浮"; ja="フローティング"; ar="عائم" }
-               { en="Classic trapezoid"; zh="经典梯形"; zhHant="傳統梯形"; ja="クラシック（台形）"; ar="كلاسيكي شبه منحرف" } |]
+            [| loc "Appearance.tabStyles.0"
+               loc "Appearance.tabStyles.1"
+               loc "Appearance.tabStyles.2"
+               loc "Appearance.tabStyles.3" |]
         /// The tab colours on which the text is shown darker or lighter than chosen.
         /// Samples of the tab text as chosen and as shown, side by side.
-        let textBefore = { en="Before"; zh="调整前"; zhHant="調整前"; ja="調整前"; ar="قبل" }
-        let textAfter = { en="After"; zh="调整后"; zhHant="調整後"; ja="調整後"; ar="بعد" }
-        let colorsByCoding = { en="Set automatically while Tab color coding is By window or By app with Fill."
-                               zh="标签着色为“按窗口”或“按应用”且选择“填充”时，这里自动配置。"
-                               zhHant="分頁著色設為「依視窗」或「依應用程式」且選擇「填滿」時，此處會自動設定。"
-                               ja="タブの色分けが「ウィンドウ別」または「アプリ別」で「塗りつぶし」のときは、ここは自動で設定されます。"
-                               ar="يُضبط تلقائيًا عندما يكون «تلوين علامات التبويب» على «حسب النافذة» أو «حسب التطبيق» مع «تعبئة»." }
-        let textAdjusted = { en="Text color is adjusted on some tabs to stay readable."; zh="部分标签上的文字颜色已调整，以保持清晰。"; zhHant="部分分頁的文字顏色已調整，以維持清晰易讀。"; ja="一部のタブでは、読みやすさのため文字の色を調整しています。"; ar="يُعدّل لون النص في بعض علامات التبويب ليظل مقروءًا." }
+        let textBefore = loc "Appearance.textBefore"
+        let textAfter = loc "Appearance.textAfter"
+        let colorsByCoding = loc "Appearance.colorsByCoding"
+        let textAdjusted = loc "Appearance.textAdjusted"
         /// A colour preset whose colours the user has changed.
-        let editedPreset name = { en=sprintf "%s*" name; zh=sprintf "%s*" name; zhHant=sprintf "%s*" name; ja=sprintf "%s*" name; ar=sprintf "%s*" name }
-        let resetColors = { en="Reset colors"; zh="重置配色"; zhHant="重設配色"; ja="配色をリセット"; ar="إعادة تعيين الألوان" }
-        let swapActiveInactive = { en="Swap active and inactive"; zh="互换激活与非激活"; zhHant="互換使用中與非使用中"; ja="アクティブと非アクティブを入れ替え"; ar="تبديل النشطة وغير النشطة" }
-        let tabLayout = { en="Tab layout"; zh="标签布局"; zhHant="分頁版面"; ja="タブのレイアウト"; ar="تخطيط علامات التبويب" }
-        let resetTabLayout = { en="Reset tab layout"; zh="重置标签布局"; zhHant="重設分頁版面"; ja="タブのレイアウトをリセット"; ar="إعادة تعيين تخطيط علامات التبويب" }
+        let editedPreset name = { en=sprintf "%s*" name; zh=sprintf "%s*" name; zhHant=sprintf "%s*" name;
+                                  es=sprintf "%s*" name;
+                                  fr=sprintf "%s*" name;
+                                  de=sprintf "%s*" name;
+                                  pt=sprintf "%s*" name;
+                                  it=sprintf "%s*" name;
+                                  ru=sprintf "%s*" name;
+                                  hi=sprintf "%s*" name;
+                                  id=sprintf "%s*" name;
+                                  vi=sprintf "%s*" name;
+                                  tr=sprintf "%s*" name;
+                                  pl=sprintf "%s*" name;
+                                  nl=sprintf "%s*" name;
+                                  th=sprintf "%s*" name;
+                                  uk=sprintf "%s*" name;
+                                  ja=sprintf "%s*" name; ar=sprintf "%s*" name; ko=sprintf "%s*" name } |> inlineLoc
+        let resetColors = loc "Appearance.resetColors"
+        let swapActiveInactive = loc "Appearance.swapActiveInactive"
+        let tabLayout = loc "Appearance.tabLayout"
+        let resetTabLayout = loc "Appearance.resetTabLayout"
         /// Stable source order; ThemePresets arranges the displayed colour families.
         let presets =
-            [| { en="Default"; zh="默认"; zhHant="預設"; ja="既定"; ar="افتراضي" }
+            [| loc "Appearance.presets.0"
                Settings.tabColorNames.[1]
                Settings.tabColorNames.[4]
-               { en="Slate"; zh="石板灰"; zhHant="石板灰"; ja="スレート"; ar="رمادي أردوازي" }
+               loc "Appearance.presets.1"
                Settings.tabColorNames.[14]
-               { en="Sand"; zh="沙色"; zhHant="沙色"; ja="サンド"; ar="رملي" }
-               { en="Amber"; zh="琥珀橙"; zhHant="琥珀橘"; ja="アンバー"; ar="كهرماني" }
+               loc "Appearance.presets.2"
+               loc "Appearance.presets.3"
                Settings.tabColorNames.[11]
                Settings.tabColorNames.[6]
-               { en="Windows accent"; zh="Windows 强调色"; zhHant="Windows 強調色"; ja="Windows のアクセント"; ar="لون تمييز Windows" }
-               { en="Aero"; zh="Aero 蓝"; zhHant="Aero 藍"; ja="Aero ブルー"; ar="أزرق Aero" } |]
-        let pickerHelp = { en="Color picker: arrow keys adjust saturation and brightness; Shift + arrow keys adjust hue"
-                           zh="颜色选择器：方向键调整饱和度和亮度；Shift + 方向键调整色相"
-                           zhHant="顏色選擇器：方向鍵調整飽和度和亮度；Shift + 方向鍵調整色相"
-                           ja="色の選択：方向キーで彩度と明るさを調整し、Shift + 方向キーで色相を調整します"
-                           ar="منتقي الألوان: تعدّل مفاتيح الأسهم التشبع والسطوع؛ وتعدّل الأسهم مع Shift درجة اللون" }
-        let chooseColor = { en="Choose color"; zh="选择颜色"; zhHant="選擇顏色"; ja="色を選択"; ar="اختيار اللون" }
-        let decrease = { en="Decrease"; zh="减小"; zhHant="減少"; ja="減らす"; ar="تقليل" }
-        let increase = { en="Increase"; zh="增大"; zhHant="增加"; ja="増やす"; ar="زيادة" }
+               loc "Appearance.presets.4"
+               loc "Appearance.presets.5" |]
+        let pickerHelp = loc "Appearance.pickerHelp"
+        let chooseColor = loc "Appearance.chooseColor"
+        let decrease = loc "Appearance.decrease"
+        let increase = loc "Appearance.increase"
 
     module Shortcuts =
-        let keyboard = { en="Keyboard"; zh="键盘"; zhHant="鍵盤"; ja="キーボード"; ar="لوحة المفاتيح" }
+        let keyboard = loc "Shortcuts.keyboard"
         /// The card of the two keys that reach everything else: the window search and the palette.
-        let startHere = { en="Start here"; zh="从这里开始"; zhHant="從這裡開始"; ja="ここから始める"; ar="ابدأ من هنا" }
-        let startHereNote = { en="Type a few letters to find any window, or to run any command or setting."
-                              zh="输入几个字，即可找到任意窗口，或运行任意命令和设置。"
-                              zhHant="輸入幾個字，即可找到任何視窗，或執行任何命令與設定。"
-                              ja="数文字入力するだけで、任意のウィンドウを探したり、コマンドや設定を実行したりできます。"
-                              ar="اكتب بضعة أحرف للعثور على أي نافذة، أو لتشغيل أي أمر أو إعداد." }
-        let mouse = { en="Mouse"; zh="鼠标"; zhHant="滑鼠"; ja="マウス"; ar="الفأرة" }
+        let startHere = loc "Shortcuts.startHere"
+        let startHereNote = loc "Shortcuts.startHereNote"
+        let mouse = loc "Shortcuts.mouse"
         /// Cards for the commands that turn settings on or off and open pages, and the app's own.
-        let keyboardNote = { en="Click a shortcut, then press the new combination. Esc cancels. The command palette sets one too: Alt+Enter on a command."
-                             zh="点击快捷键后按下新的组合键。按 Esc 取消。在命令面板中选中命令后按 Alt+Enter 也可设置。"
-                             zhHant="按一下快速鍵後按下新的組合鍵。按 Esc 取消。在命令面板中選取命令後按 Alt+Enter 也可設定。"
-                             ja="ショートカットをクリックして、新しいキーの組み合わせを押します。Esc でキャンセルします。コマンドパレットでコマンドを選んで Alt+Enter でも設定できます。"
-                             ar="انقر اختصارًا ثم اضغط مجموعة المفاتيح الجديدة. اضغط Esc للإلغاء. وتعيّنه لوحة الأوامر أيضًا: Alt+Enter على أمر." }
+        let keyboardNote = loc "Shortcuts.keyboardNote"
         /// Hovering the reset button: what it resets and what it leaves.
-        let restoreDefaultsHelp = { en="Restore default shortcuts: the ones on this page, every key given to a command or a list in the command palette, and the keys given to windows in the window search, which are cleared."
-                                    zh="恢复默认快捷键：包括本页的快捷键、在命令面板中为命令或列表设置的按键，以及在窗口搜索中为窗口设置的按键（会被清除）。"
-                                    zhHant="還原預設快速鍵：包括本頁的快速鍵、在命令面板中為命令或清單設定的按鍵，以及在視窗搜尋中為視窗設定的按鍵（會被清除）。"
-                                    ja="既定のショートカットに戻します。このページのショートカット、コマンドパレットでコマンドやリストに設定したキー、ウィンドウ検索でウィンドウに設定したキー（解除されます）が対象です。"
-                                    ar="استعادة الاختصارات الافتراضية: اختصارات هذه الصفحة، وكل مفتاح عُيّن لأمر أو لقائمة في لوحة الأوامر، والمفاتيح المعيّنة للنوافذ في بحث النوافذ، التي تُزال." }
-        let restoreDefaults = { en="Restore default shortcuts"; zh="恢复默认快捷键"; zhHant="還原預設快速鍵"; ja="既定のショートカットに戻す"; ar="استعادة الاختصارات الافتراضية" }
-        let inUse = { en="Shortcut already in use"; zh="快捷键已被占用"; zhHant="快速鍵已被占用"; ja="ショートカットは使用中です"; ar="الاختصار مستخدم بالفعل" }
+        let restoreDefaultsHelp = loc "Shortcuts.restoreDefaultsHelp"
+        let restoreDefaults = loc "Shortcuts.restoreDefaults"
+        let inUse = loc "Shortcuts.inUse"
+        let inUseByAnotherApp = loc "Shortcuts.inUseByAnotherApp"
         /// A key pressed for one command that another had: it moves, and the other is left without.
-        let takenFrom name = { en=sprintf "Taken from %s" name; zh=sprintf "已从“%s”移过来" name; zhHant=sprintf "已從「%s」移過來" name; ja=sprintf "「%s」から移しました" name; ar=sprintf "نُقل من «%s»" name }
+        let takenFrom name = { en=sprintf "Taken from %s" name; zh=sprintf "已从“%s”转移到此处" name; zhHant=sprintf "已從「%s」移至此處" name;
+                               es=sprintf "Antes asignado a «%s»" name;
+                               fr=sprintf "Auparavant attribué à « %s »" name;
+                               de=sprintf "Übernommen von %s" name;
+                               pt=sprintf "Antes atribuído a “%s”" name;
+                               it=sprintf "Spostata da %s" name;
+                               ru=sprintf "Перенесено из «%s»" name;
+                               hi=sprintf "पहले “%s” को दिया गया था" name;
+                               id=sprintf "Diambil dari %s" name;
+                               vi=sprintf "Đã chuyển từ %s" name;
+                               tr=sprintf "Şuradan alındı: %s" name;
+                               pl=sprintf "Przejęto z: %s" name;
+                               nl=sprintf "Overgenomen van %s" name;
+                               th=sprintf "ย้ายมาจาก %s" name;
+                               uk=sprintf "Перенесено з «%s»" name;
+                               ja=sprintf "「%s」から移しました" name; ar=sprintf "نُقل من «%s»" name; ko=sprintf "‘%s’에서 가져왔습니다" name } |> inlineLoc
         // Shortcut field messages are kept short to fit.
-        let alreadySet = { en="Already set"; zh="已是当前快捷键"; zhHant="已是目前的快速鍵"; ja="設定済み"; ar="هذا هو الاختصار الحالي" }
+        let alreadySet = loc "Shortcuts.alreadySet"
         /// A key pressed, then what was said of it, as "Alt+J: Used by Next tab".
-        let keySays key (said:string) = { en=sprintf "%s: %s" key said; zh=sprintf "%s：%s" key said; zhHant=sprintf "%s：%s" key said; ja=sprintf "%s: %s" key said; ar=sprintf "%s: %s" key said }
+        let keySays key (said:string) = { en=sprintf "%s: %s" key said; zh=sprintf "%s：%s" key said; zhHant=sprintf "%s：%s" key said;
+                                          es=sprintf "%s: %s" key said;
+                                          fr=sprintf "%s: %s" key said;
+                                          de=sprintf "%s: %s" key said;
+                                          pt=sprintf "%s: %s" key said;
+                                          it=sprintf "%s: %s" key said;
+                                          ru=sprintf "%s: %s" key said;
+                                          hi=sprintf "%s: %s" key said;
+                                          id=sprintf "%s: %s" key said;
+                                          vi=sprintf "%s: %s" key said;
+                                          tr=sprintf "%s: %s" key said;
+                                          pl=sprintf "%s: %s" key said;
+                                          nl=sprintf "%s: %s" key said;
+                                          th=sprintf "%s: %s" key said;
+                                          uk=sprintf "%s: %s" key said;
+                                          ja=sprintf "%s: %s" key said; ar=sprintf "%s: %s" key said; ko=sprintf "%s: %s" key said } |> inlineLoc
         /// Alt+Enter, which sets a shortcut in the palette.
-        let usedByPalette = { en="Used by the command palette (set shortcut)"; zh="命令面板已占用（设置快捷键）"
-                              zhHant="命令面板已占用（設定快速鍵）"
-                              ja="コマンドパレットが使用中（ショートカットの設定）"; ar="تستخدمه لوحة الأوامر (تعيين اختصار)" }
-        let includeCtrlOrAlt = { en="Include Ctrl or Alt"; zh="需要包含 Ctrl 或 Alt"; zhHant="必須包含 Ctrl 或 Alt"; ja="Ctrl か Alt が必要です"; ar="يجب أن يتضمن Ctrl أو Alt" }
+        let usedByPalette = loc "Shortcuts.usedByPalette"
+        let includeCtrlOrAlt = loc "Shortcuts.includeCtrlOrAlt"
         /// A key of the lists may also be Tab or a function key alone.
-        let includeCtrlAltOrTab = { en="Use Tab, a function key, or Ctrl or Alt"; zh="请使用 Tab、功能键，或包含 Ctrl 或 Alt"; zhHant="請使用 Tab、功能鍵，或包含 Ctrl 或 Alt"; ja="Tab、ファンクション キー、または Ctrl か Alt を使ってください"; ar="استخدم Tab أو مفتاح وظيفة أو Ctrl أو Alt" }
-        let pressShortcut = { en="Press a shortcut…"; zh="按下组合键…"; zhHant="按下快速鍵…"; ja="キーを押してください…"; ar="اضغط اختصارًا…" }
+        let includeCtrlAltOrTab = loc "Shortcuts.includeCtrlAltOrTab"
+        let pressShortcut = loc "Shortcuts.pressShortcut"
         /// For keys sent one after another, as a gesture's may be.
-        let pressKeys = { en="Press keys, one after another…"; zh="依次按下按键…"; zhHant="依序按下按鍵…"; ja="キーを順に押してください…"; ar="اضغط المفاتيح واحدًا تلو الآخر…" }
-        let notSet = { en="Not set"; zh="未设置"; zhHant="未設定"; ja="未設定"; ar="غير معيّن" }
+        let pressKeys = loc "Shortcuts.pressKeys"
+        let notSet = loc "Shortcuts.notSet"
 
     /// Commands run by name, from the palette or the command line, that no setting names already.
     module Commands =
-        let private splitWords = { en="split view pane"; zh="分屏 窗格"; zhHant="分割畫面 窗格"; ja="分割 ペイン"; ar="عرض مقسّم جزء" }
-        let splitSwap = { caption={ en="Swap panes"; zh="交换窗格"; zhHant="交換窗格"; ja="ペインを入れ替え"; ar="تبديل الأجزاء" }
-                          description={ en="The two halves of the focused pane's split change places."
-                                        zh="当前窗格所在分屏的两个窗格互换位置。"
-                                        zhHant="目前窗格所在分割畫面的兩個窗格互換位置。"
-                                        ja="フォーカスしているペインの分割の両側を入れ替えます。"
-                                        ar="يتبادل نصفا التقسيم الذي يحتوي على الجزء المركّز مكانيهما." }
+        let borderWidth = { caption=TabMenu.borderWidth
+                            description=loc "Commands.borderWidth.description"
+                            keywords=loc "Commands.borderWidth.keywords" }
+        let borderRadius = { caption=TabMenu.borderRadius
+                             description=loc "Commands.borderRadius.description"
+                             keywords=loc "Commands.borderRadius.keywords" }
+        let useGlobalBorder = {
+            caption=TabMenu.useGlobalBorder
+            description=loc "Commands.useGlobalBorder.description"
+            keywords=loc "Commands.useGlobalBorder.keywords" }
+        let groupBorderVisible = {
+            caption=TabMenu.showGroupBorder
+            description=loc "Commands.groupBorderVisible.description"
+            keywords=Settings.showGroupBorders.keywords }
+        let borderActiveOnly = {
+            caption=loc "Commands.borderActiveOnly.caption"
+            description=loc "Commands.borderActiveOnly.description"
+            keywords=loc "Commands.borderActiveOnly.keywords" }
+        let borderTabs = {
+            caption=loc "Commands.borderTabs.caption"
+            description=loc "Commands.borderTabs.description"
+            keywords=loc "Commands.borderTabs.keywords" }
+        let borderOpacity = {
+            caption=TabMenu.borderOpacity
+            description=loc "Commands.borderOpacity.description"
+            keywords=loc "Commands.borderOpacity.keywords" }
+        let borderColor = { caption=TabMenu.borderColor
+                            description=loc "Commands.borderColor.description"
+                            keywords=loc "Commands.borderColor.keywords" }
+        let switchGroupWindows =
+            { caption=loc "Commands.switchGroupWindows.caption"
+              description=loc "Commands.switchGroupWindows.description"
+              keywords=none }
+        let switchToTab number =
+            { caption={ en= $"Switch to tab {number}"; zh= $"切换到第 {number} 个标签"; zhHant= $"切換到第 {number} 個分頁"; es= $"Ir a la pestaña {number}";
+                        fr= $"Passer à l’onglet {number}"; de= $"Zu Tab {number} wechseln"; pt= $"Ir para a aba {number}";
+                        it= $"Passa alla scheda {number}"; ru= $"Перейти на вкладку {number}"; hi= $"टैब {number} पर जाएँ";
+                        id= $"Beralih ke tab {number}"; vi= $"Chuyển đến thẻ {number}"; tr= $"{number}. sekmeye geç";
+                        pl= $"Przejdź do karty {number}"; nl= $"Naar tabblad {number}"; th= $"ไปที่แท็บ {number}";
+                        uk= $"Перейти до вкладки {number}"; ja= $"{number} 番目のタブに切り替える"; ko= $"{number}번째 탭으로 전환";
+                        ar= $"التبديل إلى علامة التبويب {number}" } |> inlineLoc
+              description=none; keywords=none }
+        let private splitWords = loc "Commands.splitWords"
+        let splitSwap = { caption=TabMenu.splitSwap
+                          description=loc "Commands.splitSwap.description"
                           keywords=splitWords }
-        let splitEqualize = { caption={ en="Equal panes"; zh="均分窗格"; zhHant="平均分配窗格"; ja="均等に分割"; ar="أجزاء متساوية" }
-                              description={ en="Gives both halves of the focused pane's split the same room."
-                                            zh="让当前窗格所在分屏的两个窗格占同样的空间。"
-                                            zhHant="讓目前窗格所在分割畫面的兩個窗格占用相同空間。"
-                                            ja="フォーカスしているペインの分割の両側を同じ広さにします。"
-                                            ar="يمنح نصفي التقسيم الذي يحتوي على الجزء المركّز المساحة نفسها." }
+        let splitEqualize = { caption=TabMenu.splitEqual
+                              description=loc "Commands.splitEqualize.description"
                               keywords=splitWords }
-        let splitTurn = { caption={ en="Toggle split direction"; zh="切换分屏方向"; zhHant="切換分割方向"; ja="分割の向きを切り替え"; ar="تدوير التقسيم" }
-                          description={ en="Side by side becomes top and bottom, and back."
-                                        zh="左右变为上下，再按一次变回。"
-                                        zhHant="左右變成上下，再按一次則變回。"
-                                        ja="左右を上下に、またその逆に切り替えます。"
-                                        ar="يتحول العرض جنبًا إلى جنب إلى أعلى وأسفل، والعكس." }
+        let splitTurn = { caption=loc "Commands.splitTurn.caption"
+                          description=loc "Commands.splitTurn.description"
                           keywords=splitWords }
-        let splitClosePane = { caption={ en="Close the pane"; zh="关闭当前窗格"; zhHant="關閉目前窗格"; ja="ペインを閉じる"; ar="إغلاق الجزء" }
-                               description={ en="The focused pane leaves the split and its neighbour takes its room; the window stays a tab."
-                                             zh="当前窗格退出分屏，空间让给相邻的窗格；窗口仍保留为标签。"
-                                             zhHant="目前窗格退出分割畫面，空間讓給相鄰的窗格；視窗仍保留為分頁。"
-                                             ja="フォーカスしているペインを分割から外し、隣のペインがその場所を使います。ウィンドウはタブとして残ります。"
-                                             ar="يغادر الجزء المركّز التقسيم ويأخذ جاره مكانه؛ وتبقى النافذة علامة تبويب." }
+        let splitClosePane = { caption=loc "Commands.splitClosePane.caption"
+                               description=loc "Commands.splitClosePane.description"
                                keywords=splitWords }
-        let splitWithNext = { caption={ en="Split with the next tab"; zh="与下一个标签分屏"; zhHant="與下一個分頁分割"; ja="次のタブと分割表示"; ar="تقسيم مع علامة التبويب التالية" }
-                              description={ en="The tab in front and the one after it, side by side."; zh="当前标签和它后面的标签左右并排。"; zhHant="目前分頁和它後面的分頁左右並排。"; ja="手前のタブとその次のタブを左右に並べます。"; ar="العلامة الأمامية والتي تليها جنبًا إلى جنب." }
+        let splitWithNext = { caption=loc "Commands.splitWithNext.caption"
+                              description=loc "Commands.splitWithNext.description"
                               keywords=splitWords }
-        let splitEnd = { caption={ en="End split view"; zh="结束分屏"; zhHant="結束分割畫面"; ja="分割表示を終了"; ar="إنهاء العرض المقسّم" }
-                         description={ en="Every window becomes a tab again."; zh="所有窗口恢复为标签。"; zhHant="所有視窗恢復為分頁。"; ja="すべてのウィンドウをタブに戻します。"; ar="تعود كل نافذة إلى علامة تبويب." }
+        let splitEnd = { caption=TabMenu.splitMerge
+                         description=loc "Commands.splitEnd.description"
                          keywords=splitWords }
-        let splitFocusOther = { caption={ en="Focus the next pane"; zh="焦点切到下一个窗格"; zhHant="將焦點移到下一個窗格"; ja="次のペインにフォーカス"; ar="التركيز على الجزء التالي" }
-                                description={ en="Around the panes in turn; brings parked panes back."
-                                              zh="按顺序在各窗格之间轮换；已收起的窗格会重新显示。"
-                                              zhHant="依序在各窗格之間輪換；已收合的窗格會重新顯示。"
-                                              ja="ペインを順に巡ります。しまわれたペインは元に戻します。"
-                                              ar="يتنقل بين الأجزاء بالتناوب، ويعيد الأجزاء المخفية." }
+        let splitFocusOther = { caption=loc "Commands.splitFocusOther.caption"
+                                description=loc "Commands.splitFocusOther.description"
                                 keywords=splitWords }
-        let private tabWords = { en="tab"; zh="标签"; zhHant="分頁"; ja="タブ"; ar="علامة تبويب" }
-        let renameTab = { caption={ en="Rename tab"; zh="重命名标签"; zhHant="重新命名分頁"; ja="タブの名前を変更"; ar="إعادة تسمية علامة التبويب" }
-                          description={ en="Edits the name on the tab; an empty name brings the window's own back."
-                                        zh="在标签上编辑名称；留空则恢复窗口自己的标题。"
-                                        zhHant="在分頁上編輯名稱；留空則恢復視窗本身的標題。"
-                                        ja="タブ上で名前を編集します。空にするとウィンドウ自身のタイトルに戻ります。"
-                                        ar="يحرر الاسم على علامة التبويب؛ ويعيد الاسم الفارغ عنوان النافذة نفسها." }
+        let private tabWords = loc "Commands.tabWords"
+        let renameTab = { caption=loc "Commands.renameTab.caption"
+                          description=loc "Commands.renameTab.description"
                           keywords=tabWords }
-        let resetTabName = { caption={ en="Reset tab name"; zh="重置标签名称"; zhHant="重設分頁名稱"; ja="タブ名をリセット"; ar="إعادة تعيين اسم علامة التبويب" }
-                             description={ en="The tab follows the window's title again."; zh="标签重新跟随窗口标题。"; zhHant="分頁重新跟隨視窗標題。"; ja="タブはウィンドウのタイトルに再び従います。"; ar="تتبع علامة التبويب عنوان النافذة من جديد." }
+        let resetTabName = { caption=loc "Commands.resetTabName.caption"
+                             description=loc "Commands.resetTabName.description"
                              keywords=tabWords }
-        let private pinWords = { en="pin unpin keep"; zh="固定 取消固定 置顶 钉住"; zhHant="釘選 取消釘選 置頂 固定"; ja="固定 固定解除 ピン留め"; ar="تثبيت إلغاء" }
-        let pinTab = { caption={ en="Pin tab"; zh="固定标签"; zhHant="釘選分頁"; ja="タブを固定"; ar="تثبيت علامة التبويب" }
-                       description={ en="A pinned tab stays first and shows a pin for its close button; closing tabs together leaves it."
-                                     zh="固定的标签排在最前，关闭按钮处显示图钉；批量关闭标签时保留。"
-                                     zhHant="釘選的分頁排在最前面，關閉按鈕位置顯示圖釘；批次關閉分頁時會保留。"
-                                     ja="固定したタブは先頭に並び、閉じるボタンの代わりにピンを表示します。まとめて閉じるときも残ります。"
-                                     ar="تبقى علامة التبويب المثبتة أولًا وتعرض دبوسًا مكان زر الإغلاق؛ ولا تُغلق عند إغلاق علامات التبويب معًا." }
+        let private pinWords = loc "Commands.pinWords"
+        let pinTab = { caption=loc "Commands.pinTab.caption"
+                       description=loc "Commands.pinTab.description"
                        keywords=pinWords }
         /// The same command, for a tab already pinned.
-        let unpinTab = { pinTab with caption={ en="Unpin tab"; zh="取消固定标签"; zhHant="取消釘選分頁"; ja="タブの固定を解除"; ar="إلغاء تثبيت علامة التبويب" } }
-        let tabColor = { caption={ en="Tab color…"; zh="标签颜色…"; zhHant="分頁顏色…"; ja="タブの色…"; ar="لون علامة التبويب…" }
-                         description={ en="A color of the palette for the tab in front, or none."; zh="为当前标签选一种调色板颜色，或清除。"; zhHant="為目前分頁選擇一種調色盤顏色，或清除。"; ja="前面のタブにパレットの色を付けるか、解除します。"; ar="لون من اللوحة لعلامة التبويب الأمامية، أو لا شيء." }
-                         keywords={ en="colour"; zh="颜色 着色"; zhHant="顏色 著色"; ja="色 カラー"; ar="لون" } }
-        let private colorWords = { en="colour color"; zh="颜色 着色"; zhHant="顏色 著色"; ja="色 カラー"; ar="لون" }
-        let customTabColor = { caption={ en="Custom tab color…"; zh="自定义标签颜色…"; zhHant="自訂分頁顏色…"; ja="タブの色をカスタム…"; ar="لون مخصص لعلامة التبويب…" }
-                               description={ en="A color of your own for the tab in front."; zh="为当前标签选择自定义颜色。"; zhHant="為目前分頁選擇自訂顏色。"; ja="前面のタブに好きな色を付けます。"; ar="لون من اختيارك لعلامة التبويب الأمامية." }
-                               keywords=colorWords }
-        let rememberTabColor = { caption={ en="Remember tab color for this app"; zh="为此应用记住标签颜色"; zhHant="為此應用程式記住分頁顏色"; ja="このアプリのタブの色を記憶"; ar="تذكّر لون علامة التبويب لهذا التطبيق" }
-                                 description={ en="New windows of the app take the tab's color; again, and the app forgets it."
-                                               zh="此应用的新窗口沿用该标签颜色；再执行一次则忘记。"
-                                               zhHant="此應用程式的新視窗會沿用該分頁顏色；再執行一次則會清除。"
-                                               ja="アプリの新しいウィンドウにもこの色を使います。もう一度実行すると忘れます。"
-                                               ar="تأخذ نوافذ التطبيق الجديدة لون علامة التبويب؛ ومرة أخرى ينساه التطبيق." }
-                                 keywords=colorWords }
-        let rememberGroupColor = { caption={ en="Remember tab color for this group"; zh="为此分组记住标签颜色"; zhHant="為此群組記住分頁顏色"; ja="このグループのタブの色を記憶"; ar="تذكّر لون علامة التبويب لهذه المجموعة" }
-                                   description={ en="Every tab in the group takes the tab's color, for a group across apps or one made by dragging; again, and the group forgets it."
-                                                 zh="分组中的每个标签沿用该颜色，适用于跨应用分组或拖拽形成的分组；再执行一次则忘记。"
-                                                 zhHant="群組中的每個分頁都沿用該顏色，適用於跨應用程式群組或拖曳形成的群組；再執行一次則會清除。"
-                                                 ja="グループのすべてのタブにこの色を使います。アプリをまたぐグループやドラッグで作ったグループが対象。もう一度実行すると忘れます。"
-                                                 ar="تأخذ كل علامات التبويب في المجموعة لون علامة التبويب، لمجموعة عبر التطبيقات أو مجموعة أُنشئت بالسحب؛ ومرة أخرى تنساه المجموعة." }
-                                   keywords=colorWords }
-        let clearTabColor = { caption={ en="Clear tab color"; zh="清除标签颜色"; zhHant="清除分頁顏色"; ja="タブの色を解除"; ar="مسح لون علامة التبويب" }
-                              description={ en="No color on the tab in front, nor kept for its app."; zh="清除当前标签的颜色，并取消为其应用记住的颜色。"; zhHant="清除目前分頁的顏色，並取消為其應用程式記住的顏色。"; ja="前面のタブの色と、そのアプリに記憶した色を解除します。"; ar="لا لون لعلامة التبويب الأمامية، ولا لون محفوظ لتطبيقها." }
+        let unpinTab = { pinTab with caption=loc "Commands.unpinTab.caption" }
+        let tabColor = { caption=loc "Commands.tabColor.caption"
+                         description=loc "Commands.tabColor.description"
+                         keywords=loc "Commands.tabColor.keywords" }
+        let private colorWords = loc "Commands.colorWords"
+        let swapTabColors = { caption=loc "Commands.swapTabColors.caption"
+                              description=loc "Commands.swapTabColors.description"
                               keywords=colorWords }
-        let moveTabLeft = { caption={ en="Move tab left"; zh="向左移动标签"; zhHant="將分頁向左移動"; ja="タブを左へ移動"; ar="نقل علامة التبويب إلى اليسار" }
-                            description={ en="One place; up, with tabs at the side."; zh="移动一格；标签在侧边时为向上。"; zhHant="移動一格；分頁在側邊時為向上。"; ja="1 つ分。タブが横にあるときは上へ。"; ar="موضعًا واحدًا؛ إلى الأعلى عندما تكون علامات التبويب على الجانب." }
-                            keywords={ en="reorder up"; zh="排序 上移"; zhHant="排序 上移"; ja="並べ替え 上"; ar="ترتيب أعلى" } }
-        let moveTabRight = { caption={ en="Move tab right"; zh="向右移动标签"; zhHant="將分頁向右移動"; ja="タブを右へ移動"; ar="نقل علامة التبويب إلى اليمين" }
-                             description={ en="One place; down, with tabs at the side."; zh="移动一格；标签在侧边时为向下。"; zhHant="移動一格；分頁在側邊時為向下。"; ja="1 つ分。タブが横にあるときは下へ。"; ar="موضعًا واحدًا؛ إلى الأسفل عندما تكون علامات التبويب على الجانب." }
-                             keywords={ en="reorder down"; zh="排序 下移"; zhHant="排序 下移"; ja="並べ替え 下"; ar="ترتيب أسفل" } }
-        let sortTabs = { caption=TabMenu.sortTabs; description=none; keywords={ en="order"; zh="排序"; zhHant="排序"; ja="並べ替え"; ar="ترتيب" } }
-        let closeOtherTabs = { caption={ en="Close other tabs"; zh="关闭其他标签"; zhHant="關閉其他分頁"; ja="他のタブを閉じる"; ar="إغلاق علامات التبويب الأخرى" }
-                               description={ en="Closes every other window of the group but the pinned ones."; zh="关闭分组中的其他窗口，固定的标签除外。"; zhHant="關閉群組中的其他視窗，釘選的分頁除外。"; ja="グループの他のウィンドウを、固定したタブを除いてすべて閉じます。"; ar="يغلق كل النوافذ الأخرى في المجموعة عدا المثبتة." }
+        let resetTabColors = { caption=loc "Commands.resetTabColors.caption"
+                               description=loc "Commands.resetTabColors.description"
+                               keywords=colorWords }
+        let customTabColor = { caption=loc "Commands.customTabColor.caption"
+                               description=loc "Commands.customTabColor.description"
+                               keywords=colorWords }
+        let rememberTabColor = { caption=loc "Commands.rememberTabColor.caption"
+                                 description=loc "Commands.rememberTabColor.description"
+                                 keywords=colorWords }
+        let rememberGroupColor = { caption=loc "Commands.rememberGroupColor.caption"
+                                   description=loc "Commands.rememberGroupColor.description"
+                                   keywords=colorWords }
+        let clearTabColor = { caption=loc "Commands.clearTabColor.caption"
+                              description=loc "Commands.clearTabColor.description"
+                              keywords=colorWords }
+        let moveTabLeft = { caption=loc "Commands.moveTabLeft.caption"
+                            description=loc "Commands.moveTabLeft.description"
+                            keywords=loc "Commands.moveTabLeft.keywords" }
+        let moveTabRight = { caption=loc "Commands.moveTabRight.caption"
+                             description=loc "Commands.moveTabRight.description"
+                             keywords=loc "Commands.moveTabRight.keywords" }
+        let sortTabs = { caption=TabMenu.sortTabs; description=loc "Commands.sortTabs.description"; keywords=loc "Commands.sortTabs.keywords" }
+        let closeOtherTabs = { caption=loc "Commands.closeOtherTabs.caption"
+                               description=loc "Commands.closeOtherTabs.description"
                                keywords=tabWords }
         let closeTabsAfter = { caption=TabMenu.closeToRight
-                               description={ en="Closes every window after the tab in front, but the pinned ones; below, with tabs at the side."; zh="关闭当前标签之后的所有窗口，固定的标签除外；标签在侧边时为下方。"; zhHant="關閉目前分頁之後的所有視窗，釘選的分頁除外；分頁在側邊時為下方。"; ja="前面のタブより後ろのウィンドウを、固定したタブを除いてすべて閉じます。タブが横にあるときは下側。"; ar="يغلق كل النوافذ بعد علامة التبويب الأمامية عدا المثبتة؛ وأسفلها عندما تكون علامات التبويب على الجانب." }
-                               keywords={ en="tab right below after"; zh="标签 右侧 下方 之后"; zhHant="分頁 右側 下方 之後"; ja="タブ 右 下 後ろ"; ar="علامة تبويب يمين أسفل بعد" } }
-        let closeAppTabs = { caption={ en="Close all tabs of this app"; zh="关闭此应用的全部标签"; zhHant="關閉此應用程式的全部分頁"; ja="このアプリのタブをすべて閉じる"; ar="إغلاق جميع علامات تبويب هذا التطبيق" }
-                             description={ en="Every window of the group from the app of the tab in front, but the pinned ones."; zh="分组中属于当前标签所在应用的所有窗口，固定的标签除外。"; zhHant="群組中屬於目前分頁所在應用程式的所有視窗，釘選的分頁除外。"; ja="グループ内で、前面のタブのアプリのウィンドウを、固定したタブを除いてすべて。"; ar="كل نوافذ المجموعة من تطبيق علامة التبويب الأمامية، عدا المثبتة." }
+                               description=loc "Commands.closeTabsAfter.description"
+                               keywords=loc "Commands.closeTabsAfter.keywords" }
+        let closeAppTabs = { caption=loc "Commands.closeAppTabs.caption"
+                             description=loc "Commands.closeAppTabs.description"
                              keywords=tabWords }
-        let private iconNote = { en="For a group with combined taskbar icons."; zh="用于已合并任务栏图标的分组。"; zhHant="用於已合併工作列圖示的群組。"; ja="タスクバーアイコンをまとめたグループ用。"; ar="لمجموعة دُمجت أيقونات شريط المهام لها." }
-        let changeGroupIcon = { caption=TabMenu.changeTaskbarIcon; description=iconNote; keywords={ en="picture image"; zh="图片 图像"; zhHant="圖片 影像"; ja="画像 ピクチャ"; ar="صورة" } }
-        let restoreGroupIcon = { caption=TabMenu.restoreTaskbarIcon; description=iconNote; keywords={ en="default picture"; zh="默认 图片"; zhHant="預設 圖片"; ja="既定 画像"; ar="افتراضي صورة" } }
-        let closeAllTabs = { caption={ en="Close all tabs"; zh="关闭全部标签"; zhHant="關閉全部分頁"; ja="すべてのタブを閉じる"; ar="إغلاق جميع علامات التبويب" }
-                             description={ en="Closes every window of the group but the pinned ones."; zh="关闭分组中的所有窗口，固定的标签除外。"; zhHant="關閉群組中的所有視窗，釘選的分頁除外。"; ja="グループのウィンドウを、固定したタブを除いてすべて閉じます。"; ar="يغلق كل نوافذ المجموعة عدا المثبتة." }
+        let private iconNote = loc "Commands.iconNote"
+        let private tabIconNote = loc "Commands.tabIconNote"
+        let tabIcon = { caption=TabMenu.tabIcon; description=tabIconNote; keywords=tabWords }
+        let changeTabIcon = { caption=TabMenu.changeTabIcon; description=tabIconNote; keywords=tabWords }
+        let restoreTabIcon = { caption=TabMenu.restoreTabIcon; description=loc "Commands.restoreTabIcon.description"; keywords=tabWords }
+        let changeGroupIcon = { caption=TabMenu.changeTaskbarIcon; description=iconNote; keywords=loc "Commands.changeGroupIcon.keywords" }
+        let restoreGroupIcon = { caption=TabMenu.restoreTaskbarIcon; description=iconNote; keywords=loc "Commands.restoreGroupIcon.keywords" }
+        let closeAllTabs = { caption=loc "Commands.closeAllTabs.caption"
+                             description=loc "Commands.closeAllTabs.description"
                              keywords=tabWords }
-        let detachTab = { caption={ en="Move tab to a new group"; zh="拆出到新分组"; zhHant="拆出到新群組"; ja="タブを新しいグループへ"; ar="نقل علامة التبويب إلى مجموعة جديدة" }
-                          description={ en="Takes the tab out on its own, as dragging it to the desktop does."; zh="把标签单独拆出来，与拖到桌面上相同。"; zhHant="把分頁單獨拆出來，與拖曳到桌面相同。"; ja="タブを単独で取り出します。デスクトップへドラッグするのと同じです。"; ar="يخرج علامة التبويب وحدها، كما يفعل سحبها إلى سطح المكتب." }
-                          keywords={ en="detach split ungroup"; zh="分离 取消分组"; zhHant="分離 取消群組"; ja="分離 グループ解除"; ar="فصل إلغاء التجميع" } }
-        let ungroupTabs = { caption={ en="Ungroup this group"; zh="解除此分组"; zhHant="解散此群組"; ja="このグループを解除"; ar="إلغاء تجميع هذه المجموعة" }
-                            description={ en="Takes every other tab out on its own, as dragging each to the desktop does. The tab in front stays."
-                                          zh="把其他标签都各自拆出来，与逐个拖到桌面上相同。当前标签留在原处。"
-                                          zhHant="把其他分頁各自拆出來，與逐一拖曳到桌面相同。目前分頁留在原處。"
-                                          ja="手前のタブ以外を、それぞれ単独で取り出します。1 つずつデスクトップへドラッグするのと同じです。"
-                                          ar="يُخرج كل علامة تبويب أخرى وحدها، كما يفعل سحب كل منها إلى سطح المكتب. وتبقى علامة التبويب الأمامية." }
-                            keywords={ en="ungroup break apart separate detach all split"; zh="打散 取消分组 拆分 全部拆出 分离"; zhHant="打散 取消群組 拆分 全部拆出 分離"; ja="グループ解除 分離 すべて 取り出す"; ar="فصل تفكيك الكل إلغاء التجميع" } }
-        let groupApp = { caption={ en="Group this app"; zh="合并此应用的窗口"; zhHant="合併此應用程式的視窗"; ja="このアプリのウィンドウをまとめる"; ar="تجميع نوافذ هذا التطبيق" }
-                         description={ en="Brings every window of the app in front into this group, from other groups or on their own."
-                                       zh="把当前应用的所有窗口都并入这个分组，不论它们在别的分组里还是单独一个。"
-                                       zhHant="把目前應用程式的所有視窗都併入這個群組，不論它們在其他群組或獨立存在。"
-                                       ja="手前のアプリのウィンドウを、ほかのグループにあるものも単独のものも、すべてこのグループに入れます。"
-                                       ar="يضم كل نوافذ التطبيق الأمامي إلى هذه المجموعة، سواء كانت في مجموعات أخرى أو منفردة." }
-                         keywords={ en="merge gather combine join windows"; zh="合并 归组 汇总 加入 窗口"; zhHant="合併 歸組 彙總 加入 視窗"; ja="結合 まとめる 集める ウィンドウ"; ar="دمج جمع ضم نوافذ" } }
-        let moveTabToGroup = { caption={ en="Move tab to group…"; zh="移动标签到分组…"; zhHant="移動分頁到群組…"; ja="タブをグループへ移動…"; ar="نقل علامة التبويب إلى مجموعة…" }
-                               description={ en="Lists the other groups by their first tab."; zh="按各分组的第一个标签列出其他分组。"; zhHant="依各群組的第一個分頁列出其他群組。"; ja="他のグループを先頭のタブで一覧表示します。"; ar="يعرض المجموعات الأخرى بعلامة التبويب الأولى لكل منها." }
-                               keywords={ en="join"; zh="加入 合并"; zhHant="加入 合併"; ja="参加 結合"; ar="انضمام" } }
-        let private groupNote = { en="For this group; the setting is for new groups."; zh="只对当前分组有效；设置项针对新分组。"; zhHant="僅對目前群組有效；設定項目則針對新群組。"; ja="このグループのみ。設定は新しいグループに適用されます。"; ar="لهذه المجموعة؛ أما الإعداد فللمجموعات الجديدة." }
+        let detachTab = { caption=loc "Commands.detachTab.caption"
+                          description=loc "Commands.detachTab.description"
+                          keywords=loc "Commands.detachTab.keywords" }
+        let ungroupTabs = { caption=loc "Commands.ungroupTabs.caption"
+                            description=loc "Commands.ungroupTabs.description"
+                            keywords=loc "Commands.ungroupTabs.keywords" }
+        let groupApp = { caption=loc "Commands.groupApp.caption"
+                         description=loc "Commands.groupApp.description"
+                         keywords=loc "Commands.groupApp.keywords" }
+        let newGroupDescription = loc "Commands.newGroupDescription"
+        let addExisting = { caption=TabMenu.addExisting; description=loc "Commands.addExisting.description"; keywords=loc "Commands.addExisting.keywords" }
+        let moveTabToGroup = { caption=loc "Commands.moveTabToGroup.caption"
+                               description=loc "Commands.moveTabToGroup.description"
+                               keywords=loc "Commands.moveTabToGroup.keywords" }
+        let private groupNote = loc "Commands.groupNote"
         /// A setting's own name for the group in front alone: listed and found beside the setting,
         /// and told apart from it.
+        let private forThisGroupSuffix =
+            { en=" for this group"; zh="（此分组）"; zhHant="（此群組）";
+              es=" (este grupo)";
+              fr=" (ce groupe)";
+              de=" (diese Gruppe)";
+              pt=" (este grupo)";
+              it=" (questo gruppo)";
+              ru=" (эта группа)";
+              hi=" (यह समूह)";
+              id=" (grup ini)";
+              vi=" (nhóm này)";
+              tr=" (bu grup)";
+              pl=" (ta grupa)";
+              nl=" (deze groep)";
+              th=" (กลุ่มนี้)";
+              uk=" (ця група)";
+              ja="（このグループ）"; ar=" لهذه المجموعة"; ko=" (이 그룹)" } |> inlineLoc
         let private forThisGroup (setting:LocalizedText) (more:string) =
-            { en=setting.en+" for this group"+more; zh=setting.zh+"（此分组）"+more; zhHant=setting.zhHant+"（此群組）"+more; ja=setting.ja+"（このグループ）"+more; ar=setting.ar+" لهذه المجموعة"+more }
-        let iconsOnly = { caption=forThisGroup TabMenu.showIconsOnly ""; description={ en="Again, and the titles come back."; zh="再次执行则恢复标题。"; zhHant="再執行一次則恢復標題。"; ja="もう一度実行するとタイトルが戻ります。"; ar="مرة أخرى، وتعود العناوين." }; keywords={ en="titles compact"; zh="标题 紧凑"; zhHant="標題 精簡"; ja="タイトル コンパクト"; ar="عناوين مضغوط" } }
-        let groupTabPosition = { caption=forThisGroup Settings.tabPosition.caption "…"; description=groupNote; keywords={ en="top left right side"; zh="顶部 左侧 右侧"; zhHant="頂部 左側 右側"; ja="上 左 右"; ar="أعلى يسار يمين" } }
-        let groupTabAlignment = { caption=forThisGroup Settings.tabAlignment.caption "…"; description=groupNote; keywords={ en="alignment center"; zh="对齐 居中"; zhHant="對齊 置中"; ja="配置 中央"; ar="محاذاة وسط" } }
-        let groupAutoHide = { caption=forThisGroup Settings.autoHide.caption "…"; description=groupNote; keywords={ en="collapse"; zh="收起"; zhHant="收合"; ja="折りたたみ"; ar="طيّ" } }
-        let combineGroupIcons = { caption=forThisGroup TabMenu.combineTaskbarIcons ""; description=groupNote; keywords={ en="merge taskbar"; zh="合并 任务栏"; zhHant="合併 工作列"; ja="結合 タスクバー"; ar="دمج شريط المهام" } }
-        let tabsForApp = { caption={ en="Use tabs for this app"; zh="此应用使用标签"; zhHant="此應用程式使用分頁"; ja="このアプリでタブを使う"; ar="استخدام علامات التبويب لهذا التطبيق" }
-                           description={ en="Turns tabs on or off for the app of the window in front."; zh="为当前窗口所属的应用开启或关闭标签。"; zhHant="為目前視窗所屬的應用程式開啟或關閉分頁。"; ja="前面のウィンドウのアプリでタブをオン／オフにします。"; ar="يشغّل علامات التبويب أو يوقفها لتطبيق النافذة الأمامية." }
-                           keywords={ en="enable disable application"; zh="启用 禁用 应用"; zhHant="啟用 停用 應用程式"; ja="有効 無効 アプリ"; ar="تمكين تعطيل تطبيق" } }
-        let autoGroupApp = { caption={ en="Auto-group this app"; zh="自动分组此应用"; zhHant="自動為此應用程式建立群組"; ja="このアプリを自動グループ化"; ar="تجميع هذا التطبيق تلقائيًا" }
-                             description={ en="On or off for the app of the window in front."; zh="为当前窗口所属的应用开启或关闭。"; zhHant="為目前視窗所屬的應用程式開啟或關閉。"; ja="前面のウィンドウのアプリでオン／オフにします。"; ar="تشغيل أو إيقاف لتطبيق النافذة الأمامية." }
-                             keywords={ en="application grouping"; zh="应用 分组"; zhHant="應用程式 群組"; ja="アプリ グループ化"; ar="تطبيق تجميع" } }
-        let numberShortcutForApp = { caption={ en="Switch tabs by number in this app"; zh="在此应用中按数字切换标签"; zhHant="在此應用程式中以數字切換分頁"; ja="このアプリのタブを番号で切り替え"; ar="التبديل بين علامات التبويب باستخدام الأرقام في هذا التطبيق" }
-                                     description={ en="On or off for the app of the window in front."; zh="为当前窗口所属的应用开启或关闭。"; zhHant="為目前視窗所屬的應用程式開啟或關閉。"; ja="前面のウィンドウのアプリでオン／オフにします。"; ar="تشغيل أو إيقاف لتطبيق النافذة الأمامية." }
-                                     keywords={ en="digit application"; zh="数字 应用"; zhHant="數字 應用程式"; ja="数字 アプリ"; ar="رقم تطبيق" } }
-        let tabShortcutsForApp = { caption={ en="Use tab shortcuts in this app"; zh="在此应用中使用标签快捷键"; zhHant="在此應用程式中使用分頁快速鍵"; ja="このアプリでタブのショートカットを使う"; ar="استخدام اختصارات علامات التبويب في هذا التطبيق" }
-                                   description={ en="Off, the app keeps keys such as Ctrl+Tab for itself."; zh="关闭后，Ctrl+Tab 这类按键留给应用自己。"; zhHant="關閉後，Ctrl+Tab 這類按鍵會留給應用程式自己。"; ja="オフにすると Ctrl+Tab などのキーはアプリに渡されます。"; ar="عند الإيقاف يحتفظ التطبيق بمفاتيح مثل Ctrl+Tab لنفسه." }
-                                   keywords={ en="exclude blacklist application keys"; zh="排除 黑名单 应用 按键"; zhHant="排除 黑名單 應用程式 按鍵"; ja="除外 ブラックリスト アプリ キー"; ar="استبعاد قائمة سوداء تطبيق مفاتيح" } }
-        let mouseGesturesForApp = { caption={ en="Use gestures in this app"; zh="在此应用中使用手势"; zhHant="在此應用程式中使用手勢"; ja="このアプリでジェスチャーを使う"; ar="استخدام الإيماءات في هذا التطبيق" }
-                                    description={ en="Off, the app keeps the right button, the gestures for all apps included."; zh="关闭后，右键留给应用自己，全局手势也不生效。"; zhHant="關閉後，右鍵會留給應用程式自己，全域手勢也不生效。"; ja="オフにすると右ボタンはアプリに渡され、全体のジェスチャーも使われません。"; ar="عند الإيقاف يحتفظ التطبيق بالزر الأيمن، بما في ذلك إيماءات كل التطبيقات." }
-                                    keywords={ en="mouse gestures exclude right click"; zh="鼠标手势 排除 右键"; zhHant="滑鼠手勢 排除 右鍵"; ja="マウスジェスチャー 除外 右クリック"; ar="إيماءات الماوس استبعاد نقرة يمين" } }
-        let restoreWorkspaceNamed = { caption={ en="Restore workspace…"; zh="恢复工作区…"; zhHant="還原工作區…"; ja="ワークスペースを復元…"; ar="استعادة مساحة عمل…" }
-                                      description={ en="Lists the saved workspaces."; zh="列出已保存的工作区。"; zhHant="列出已儲存的工作區。"; ja="保存済みのワークスペースを一覧表示します。"; ar="يعرض مساحات العمل المحفوظة." }
-                                      keywords={ en="layout"; zh="布局"; zhHant="版面配置"; ja="配置"; ar="تخطيط" } }
-        let deleteWorkspace = { caption={ en="Delete workspace…"; zh="删除工作区…"; zhHant="刪除工作區…"; ja="ワークスペースを削除…"; ar="حذف مساحة عمل…" }
-                                description={ en="Lists the saved workspaces; the one chosen is forgotten."; zh="列出已保存的工作区；选中的会被删除。"; zhHant="列出已儲存的工作區；選取的那個會被刪除。"; ja="保存済みのワークスペースを一覧表示し、選んだものを削除します。"; ar="يعرض مساحات العمل المحفوظة؛ وتُنسى المختارة." }
-                                keywords={ en="remove layout"; zh="移除 布局"; zhHant="移除 版面配置"; ja="削除 配置"; ar="إزالة تخطيط" } }
-        let openSettings = { caption={ en="Open settings"; zh="打开设置"; zhHant="開啟設定"; ja="設定を開く"; ar="فتح الإعدادات" }
-                             description=none
-                             keywords={ en="preferences options"; zh="偏好 选项"; zhHant="偏好 選項"; ja="環境設定 オプション"; ar="التفضيلات الخيارات" } }
+            LocalizedText.dynamic (fun code -> setting.forLanguage code + forThisGroupSuffix.forLanguage code + more)
+        let iconsOnly = { caption=forThisGroup TabMenu.showIconsOnly ""; description=loc "Commands.iconsOnly.description"; keywords=loc "Commands.iconsOnly.keywords" }
+        let groupTopmost = { caption=loc "Commands.groupTopmost.caption"; description=loc "Commands.groupTopmost.description"; keywords=loc "Commands.groupTopmost.keywords" }
+        let keepWindowSizes = { caption=TabMenu.keepWindowSizes; description=loc "Commands.keepWindowSizes.description"
+                                keywords=loc "Commands.keepWindowSizes.keywords" }
+        let inactiveOffScreen = { caption=TabMenu.transparentMode; description=TabMenu.transparentModeNote; keywords=TabMenu.windowBehavior }
+        let groupTabPosition = { caption=forThisGroup Settings.tabPosition.caption "…"; description=groupNote; keywords=loc "Commands.groupTabPosition.keywords" }
+        let groupTabAlignment = { caption=forThisGroup Settings.tabAlignment.caption "…"; description=groupNote; keywords=loc "Commands.groupTabAlignment.keywords" }
+        let groupAutoHide = { caption=forThisGroup Settings.autoHide.caption "…"; description=groupNote; keywords=loc "Commands.groupAutoHide.keywords" }
+        let combineGroupIcons = { caption=forThisGroup TabMenu.combineTaskbarIcons ""; description=groupNote; keywords=loc "Commands.combineGroupIcons.keywords" }
+        let tabsForApp = { caption=loc "Commands.tabsForApp.caption"
+                           description=loc "Commands.tabsForApp.description"
+                           keywords=loc "Commands.tabsForApp.keywords" }
+        let autoGroupApp = { caption=loc "Commands.autoGroupApp.caption"
+                             description=loc "Commands.autoGroupApp.description"
+                             keywords=loc "Commands.autoGroupApp.keywords" }
+        let numberShortcutForApp = { caption=loc "Commands.numberShortcutForApp.caption"
+                                     description=loc "Commands.numberShortcutForApp.description"
+                                     keywords=loc "Commands.numberShortcutForApp.keywords" }
+        let tabShortcutsForApp = { caption=loc "Commands.tabShortcutsForApp.caption"
+                                   description=loc "Commands.tabShortcutsForApp.description"
+                                   keywords=loc "Commands.tabShortcutsForApp.keywords" }
+        let mouseGesturesForApp = { caption=loc "Commands.mouseGesturesForApp.caption"
+                                    description=loc "Commands.mouseGesturesForApp.description"
+                                    keywords=loc "Commands.mouseGesturesForApp.keywords" }
+        let restoreWorkspaceNamed = { caption=loc "Commands.restoreWorkspaceNamed.caption"
+                                      description=loc "Commands.restoreWorkspaceNamed.description"
+                                      keywords=loc "Commands.restoreWorkspaceNamed.keywords" }
+        let deleteWorkspace = { caption=loc "Commands.deleteWorkspace.caption"
+                                description=loc "Commands.deleteWorkspace.description"
+                                keywords=loc "Commands.deleteWorkspace.keywords" }
+        let openSettings = { caption=loc "Commands.openSettings.caption"
+                             description=loc "Commands.openSettings.description"
+                             keywords=loc "Commands.openSettings.keywords" }
+        let private settingsPagePrefix =
+            { en="Settings: "; zh="设置："; zhHant="設定：";
+              es="Configuración: ";
+              fr="Paramètres : ";
+              de="Einstellungen: ";
+              pt="Configurações: ";
+              it="Impostazioni: ";
+              ru="Настройки: ";
+              hi="सेटिंग: ";
+              id="Pengaturan: ";
+              vi="Cài đặt: ";
+              tr="Ayarlar: ";
+              pl="Ustawienia: ";
+              nl="Instellingen: ";
+              th="การตั้งค่า: ";
+              uk="Налаштування: ";
+              ja="設定: "; ar="الإعدادات: "; ko="설정: " } |> inlineLoc
         /// One settings page by name, as "Settings: General".
         let settingsPage (page:LocalizedText) =
-            { caption={ en="Settings: "+page.en; zh="设置："+page.zh; zhHant="設定："+page.zhHant; ja="設定: "+page.ja; ar="الإعدادات: "+page.ar }
+            { caption=LocalizedText.dynamic (fun code -> settingsPagePrefix.forLanguage code + page.forLanguage code)
               description=none
-              keywords={ en="open page"; zh="打开 页面"; zhHant="開啟 頁面"; ja="開く ページ"; ar="فتح صفحة" } }
+              keywords=loc "Commands.settingsPage.keywords" }
         let exit = { caption=Tray.exit
-                     description={ en="Every window gets its own frame back."; zh="所有窗口恢复各自的边框。"; zhHant="所有視窗恢復各自的邊框。"; ja="すべてのウィンドウが元の枠に戻ります。"; ar="تستعيد كل نافذة إطارها الخاص." }
-                     keywords={ en="quit close"; zh="退出 关闭"; zhHant="結束 關閉"; ja="終了"; ar="إنهاء إغلاق" } }
-        let refreshWindows = { caption={ en="Rescan windows"; zh="重新扫描窗口"; zhHant="重新掃描視窗"; ja="ウィンドウを再スキャン"; ar="إعادة فحص النوافذ" }
-                               description={ en="Groups any window that was missed."; zh="把漏掉的窗口加入分组。"; zhHant="把漏掉的視窗加入群組。"; ja="見落とされたウィンドウをグループに入れます。"; ar="يضيف أي نافذة فاتها البرنامج إلى مجموعة." }
-                               keywords={ en="rescan refresh reload"; zh="刷新 重新加载"; zhHant="重新整理 重新載入"; ja="更新 再読み込み"; ar="تحديث إعادة تحميل" } }
+                     description=loc "Commands.exit.description"
+                     keywords=loc "Commands.exit.keywords" }
+        let refreshWindows = { caption=loc "Commands.refreshWindows.caption"
+                               description=loc "Commands.refreshWindows.description"
+                               keywords=loc "Commands.refreshWindows.keywords" }
+        let minimizeWindow = { caption=loc "Commands.minimizeWindow.caption"
+                               description=loc "Commands.minimizeWindow.description"
+                               keywords=loc "Commands.minimizeWindow.keywords" }
+        let toggleMaximizeWindow = { caption=loc "Commands.toggleMaximizeWindow.caption"
+                                     description=loc "Commands.toggleMaximizeWindow.description"
+                                     keywords=loc "Commands.toggleMaximizeWindow.keywords" }
+        let snapWindowLeft = { caption=loc "Commands.snapWindowLeft.caption"
+                               description=loc "Commands.snapWindowLeft.description"
+                               keywords=loc "Commands.snapWindowLeft.keywords" }
+        let snapWindowRight = { caption=loc "Commands.snapWindowRight.caption"
+                                description=loc "Commands.snapWindowRight.description"
+                                keywords=loc "Commands.snapWindowRight.keywords" }
+        let moveWindowNextMonitor = { caption=loc "Commands.moveWindowNextMonitor.caption"
+                                      description=loc "Commands.moveWindowNextMonitor.description"
+                                      keywords=loc "Commands.moveWindowNextMonitor.keywords" }
+        let closeWindow = { caption=loc "Commands.closeWindow.caption"
+                            description=loc "Commands.closeWindow.description"
+                            keywords=loc "Commands.closeWindow.keywords" }
+        let systemScreenshot = { caption=loc "Commands.systemScreenshot.caption"
+                                 description=loc "Commands.systemScreenshot.description"
+                                 keywords=loc "Commands.systemScreenshot.keywords" }
 
-    /// Written to the console a command line was given from.
     /// The group editor's popup.
     module GroupEditor =
-        let title = { en="Edit groups"; zh="编辑分组"; zhHant="編輯群組"; ja="グループを編集"; ar="تحرير المجموعات" }
+        let noNewWindow =
+            loc "GroupEditor.noNewWindow"
+        let temporaryTab = loc "GroupEditor.temporaryTab"
+        let undo = loc "GroupEditor.undo"
+        let redo = loc "GroupEditor.redo"
+        let groupByApp = loc "GroupEditor.groupByApp"
+        let previews = loc "GroupEditor.previews"
+        let previewSetting = {
+            caption=loc "GroupEditor.previewSetting.caption"
+            description=loc "GroupEditor.previewSetting.description"
+            keywords=loc "GroupEditor.previewSetting.keywords" }
+        let title = loc "GroupEditor.title"
         let windows count =
-            { en=(if count=1 then "1 window" else sprintf "%d windows" count); zh=sprintf "%d 个窗口" count; zhHant=sprintf "%d 個視窗" count; ja=sprintf "%d 個のウィンドウ" count; ar=sprintf "%d نافذة" count }
-        let save = { en="Save"; zh="保存"; zhHant="儲存"; ja="保存"; ar="حفظ" }
-        let hint = { en="Drag tabs along the strip or onto a pane; the corner button splits a pane; right-click a tab for more; Esc goes back."
-                     zh="沿标签条或往窗格里拖标签；窗格角上的按钮可拆分；右键标签有更多操作；Esc 回到全部分组。"
-                     zhHant="沿分頁列或往窗格裡拖曳分頁；窗格角落的按鈕可分割；在分頁上按右鍵有更多操作；Esc 回到全部分組。"
-                     ja="タブをストリップに沿って、またはペインへドラッグ。ペイン隅のボタンで分割、タブの右クリックで他の操作、Esc で戻ります。"
-                     ar="اسحب علامات التبويب على طول الشريط أو إلى لوحة؛ زر الزاوية يقسم اللوحة؛ انقر بزر الفأرة الأيمن على علامة تبويب للمزيد؛ وEsc يعود." }
-        let noGroup = { en="The window in front is in no group."; zh="当前窗口不在任何分组里。"; zhHant="目前視窗不在任何群組中。"; ja="手前のウィンドウはどのグループにもありません。"; ar="النافذة الأمامية ليست في أي مجموعة." }
+            let last = count % 10
+            let teen = count % 100 >= 11 && count % 100 <= 14
+            let few = last >= 2 && last <= 4 && not teen
+            let slavic one several many =
+                let noun = if last=1 && not teen then one elif few then several else many
+                sprintf "%d %s" count noun
+            { en=(if count=1 then "1 window" else sprintf "%d windows" count); zh=sprintf "%d 个窗口" count; zhHant=sprintf "%d 個視窗" count;
+              es=(if count=1 then "1 ventana" else sprintf "%d ventanas" count);
+              fr=(if count<=1 then sprintf "%d fenêtre" count else sprintf "%d fenêtres" count);
+              de=(sprintf "%d Fenster" count);
+              pt=(if count=1 then "1 janela" else sprintf "%d janelas" count);
+              it=(if count=1 then "1 finestra" else sprintf "%d finestre" count);
+              ru=(slavic "окно" "окна" "окон");
+              hi=sprintf "%d विंडो" count;
+              id=(sprintf "%d jendela" count);
+              vi=(sprintf "%d cửa sổ" count);
+              tr=(sprintf "%d pencere" count);
+              pl=(sprintf "%d %s" count (if count=1 then "okno" elif few then "okna" else "okien"));
+              nl=(if count=1 then "1 venster" else sprintf "%d vensters" count);
+              th=(sprintf "%d หน้าต่าง" count);
+              uk=(slavic "вікно" "вікна" "вікон");
+              ja=sprintf "%d 個のウィンドウ" count; ar=arabicWindows count; ko=sprintf "창 %d개" count } |> inlineLoc
+        let save = loc "GroupEditor.save"
+        let hint = loc "GroupEditor.hint"
+        let noGroup = loc "GroupEditor.noGroup"
         /// What saving did.
+        let groupedByApp = loc "GroupEditor.groupedByApp"
         let applied moved detached made closed =
-            let parts (en:string list) = System.String.Join(", ",en |> List.filter(fun part -> part<>""))
-            { en=parts [ (if moved=0 then "" elif moved=1 then "1 window moved" else sprintf "%d windows moved" moved)
-                         (if detached=0 then "" elif detached=1 then "1 window taken out" else sprintf "%d windows taken out" detached)
-                         (if made=0 then "" elif made=1 then "1 group made" else sprintf "%d groups made" made)
-                         (if closed=0 then "" elif closed=1 then "1 window closed" else sprintf "%d windows closed" closed) ]
-              zh=parts [ (if moved=0 then "" else sprintf "移动 %d 个窗口" moved); (if detached=0 then "" else sprintf "移出 %d 个窗口" detached); (if made=0 then "" else sprintf "新建 %d 个分组" made); (if closed=0 then "" else sprintf "关闭 %d 个窗口" closed) ]
-              zhHant=parts [ (if moved=0 then "" else sprintf "移動 %d 個視窗" moved); (if detached=0 then "" else sprintf "移出 %d 個視窗" detached); (if made=0 then "" else sprintf "新增 %d 個群組" made); (if closed=0 then "" else sprintf "關閉 %d 個視窗" closed) ]
-              ja=parts [ (if moved=0 then "" else sprintf "%d 個のウィンドウを移動" moved); (if detached=0 then "" else sprintf "%d 個のウィンドウを外しました" detached); (if made=0 then "" else sprintf "%d 個のグループを作成" made); (if closed=0 then "" else sprintf "%d 個のウィンドウを閉じました" closed) ]
-              ar=parts [ (if moved=0 then "" else sprintf "نُقلت %d نافذة" moved); (if detached=0 then "" else sprintf "أُخرجت %d نافذة" detached); (if made=0 then "" else sprintf "أُنشئت %d مجموعة" made); (if closed=0 then "" else sprintf "أُغلقت %d نافذة" closed) ] }
-        let nothingChanged = { en="Nothing changed."; zh="没有改动。"; zhHant="沒有任何變更。"; ja="変更はありません。"; ar="لم يتغير شيء." }
-        let dropHere = { en="Drop a window here"; zh="拖窗口到这里"; zhHant="將視窗拖曳到這裡"; ja="ここにウィンドウをドロップ"; ar="أفلت نافذة هنا" }
+            let parts separator = List.filter ((<>) "") >> String.concat separator
+            { en=parts ", " [ (if moved=0 then "" elif moved=1 then "1 window moved" else sprintf "%d windows moved" moved)
+                              (if detached=0 then "" elif detached=1 then "1 window detached" else sprintf "%d windows detached" detached)
+                              (if made=0 then "" elif made=1 then "1 group created" else sprintf "%d groups created" made)
+                              (if closed=0 then "" elif closed=1 then "1 window closed" else sprintf "%d windows closed" closed) ]
+              zh=String.concat "，" [ if moved<>0 then yield sprintf "移动了 %d 个窗口" moved
+                                     if detached<>0 then yield sprintf "移出了 %d 个窗口" detached
+                                     if made<>0 then yield sprintf "新建了 %d 个分组" made
+                                     if closed<>0 then yield sprintf "关闭了 %d 个窗口" closed ]
+              zhHant=String.concat "，" [ if moved<>0 then yield sprintf "移動了 %d 個視窗" moved
+                                         if detached<>0 then yield sprintf "移出了 %d 個視窗" detached
+                                         if made<>0 then yield sprintf "新增了 %d 個群組" made
+                                         if closed<>0 then yield sprintf "關閉了 %d 個視窗" closed ];
+              es=parts ", " [ (if moved=0 then "" elif moved=1 then "1 ventana movida" else sprintf "%d ventanas movidas" moved)
+                              (if detached=0 then "" elif detached=1 then "1 ventana separada" else sprintf "%d ventanas separadas" detached)
+                              (if made=0 then "" elif made=1 then "1 grupo creado" else sprintf "%d grupos creados" made)
+                              (if closed=0 then "" elif closed=1 then "1 ventana cerrada" else sprintf "%d ventanas cerradas" closed) ];
+              fr=parts ", " [ (if moved=0 then "" elif moved=1 then "1 fenêtre déplacée" else sprintf "%d fenêtres déplacées" moved)
+                              (if detached=0 then "" elif detached=1 then "1 fenêtre détachée" else sprintf "%d fenêtres détachées" detached)
+                              (if made=0 then "" elif made=1 then "1 groupe créé" else sprintf "%d groupes créés" made)
+                              (if closed=0 then "" elif closed=1 then "1 fenêtre fermée" else sprintf "%d fenêtres fermées" closed) ];
+              de=parts ", " [ (if moved=0 then "" elif moved=1 then "1 Fenster verschoben" else sprintf "%d Fenster verschoben" moved)
+                              (if detached=0 then "" elif detached=1 then "1 Fenster herausgelöst" else sprintf "%d Fenster herausgelöst" detached)
+                              (if made=0 then "" elif made=1 then "1 Gruppe erstellt" else sprintf "%d Gruppen erstellt" made)
+                              (if closed=0 then "" elif closed=1 then "1 Fenster geschlossen" else sprintf "%d Fenster geschlossen" closed) ];
+              pt=parts ", " [ (if moved=0 then "" elif moved=1 then "1 janela movida" else sprintf "%d janelas movidas" moved)
+                              (if detached=0 then "" elif detached=1 then "1 janela removida do grupo" else sprintf "%d janelas removidas do grupo" detached)
+                              (if made=0 then "" elif made=1 then "1 grupo criado" else sprintf "%d grupos criados" made)
+                              (if closed=0 then "" elif closed=1 then "1 janela fechada" else sprintf "%d janelas fechadas" closed) ];
+              it=parts ", " [ (if moved=0 then "" elif moved=1 then "1 finestra spostata" else sprintf "%d finestre spostate" moved)
+                              (if detached=0 then "" elif detached=1 then "1 finestra separata" else sprintf "%d finestre separate" detached)
+                              (if made=0 then "" elif made=1 then "1 gruppo creato" else sprintf "%d gruppi creati" made)
+                              (if closed=0 then "" elif closed=1 then "1 finestra chiusa" else sprintf "%d finestre chiuse" closed) ];
+              ru=parts ", " [ (if moved=0 then "" else sprintf "перемещено окон: %d" moved)
+                              (if detached=0 then "" else sprintf "отделено окон: %d" detached)
+                              (if made=0 then "" else sprintf "создано групп: %d" made)
+                              (if closed=0 then "" else sprintf "закрыто окон: %d" closed) ];
+              hi=parts ", " [ (if moved=0 then "" elif moved=1 then "1 विंडो स्थानांतरित की गई" else sprintf "%d विंडो स्थानांतरित की गईं" moved)
+                              (if detached=0 then "" elif detached=1 then "1 विंडो अलग की गई" else sprintf "%d विंडो अलग की गईं" detached)
+                              (if made=0 then "" elif made=1 then "1 समूह बनाया गया" else sprintf "%d समूह बनाए गए" made)
+                              (if closed=0 then "" elif closed=1 then "1 विंडो बंद की गई" else sprintf "%d विंडो बंद की गईं" closed) ];
+              id=parts ", " [ (if moved=0 then "" else sprintf "%d jendela dipindahkan" moved)
+                              (if detached=0 then "" else sprintf "%d jendela dipisahkan" detached)
+                              (if made=0 then "" else sprintf "%d grup dibuat" made)
+                              (if closed=0 then "" else sprintf "%d jendela ditutup" closed) ];
+              vi=parts ", " [ (if moved=0 then "" else sprintf "đã chuyển %d cửa sổ" moved)
+                              (if detached=0 then "" else sprintf "đã tách %d cửa sổ" detached)
+                              (if made=0 then "" else sprintf "đã tạo %d nhóm" made)
+                              (if closed=0 then "" else sprintf "đã đóng %d cửa sổ" closed) ];
+              tr=parts ", " [ (if moved=0 then "" else sprintf "%d pencere taşındı" moved)
+                              (if detached=0 then "" else sprintf "%d pencere ayrıldı" detached)
+                              (if made=0 then "" else sprintf "%d grup oluşturuldu" made)
+                              (if closed=0 then "" else sprintf "%d pencere kapatıldı" closed) ];
+              pl=parts ", " [ (if moved=0 then "" else sprintf "przeniesione okna: %d" moved)
+                              (if detached=0 then "" else sprintf "odłączone okna: %d" detached)
+                              (if made=0 then "" else sprintf "utworzone grupy: %d" made)
+                              (if closed=0 then "" else sprintf "zamknięte okna: %d" closed) ];
+              nl=parts ", " [ (if moved=0 then "" elif moved=1 then "1 venster verplaatst" else sprintf "%d vensters verplaatst" moved)
+                              (if detached=0 then "" elif detached=1 then "1 venster losgemaakt" else sprintf "%d vensters losgemaakt" detached)
+                              (if made=0 then "" elif made=1 then "1 groep gemaakt" else sprintf "%d groepen gemaakt" made)
+                              (if closed=0 then "" elif closed=1 then "1 venster gesloten" else sprintf "%d vensters gesloten" closed) ];
+              th=parts ", " [ (if moved=0 then "" else sprintf "ย้าย %d หน้าต่าง" moved)
+                              (if detached=0 then "" else sprintf "แยก %d หน้าต่าง" detached)
+                              (if made=0 then "" else sprintf "สร้าง %d กลุ่ม" made)
+                              (if closed=0 then "" else sprintf "ปิด %d หน้าต่าง" closed) ];
+              uk=parts ", " [ (if moved=0 then "" else sprintf "переміщено вікон: %d" moved)
+                              (if detached=0 then "" else sprintf "відокремлено вікон: %d" detached)
+                              (if made=0 then "" else sprintf "створено груп: %d" made)
+                              (if closed=0 then "" else sprintf "закрито вікон: %d" closed) ];
+              ja=parts "。" [ (if moved=0 then "" else sprintf "%d 個のウィンドウを移動しました" moved); (if detached=0 then "" else sprintf "%d 個のウィンドウを外しました" detached); (if made=0 then "" else sprintf "%d 個のグループを作成しました" made); (if closed=0 then "" else sprintf "%d 個のウィンドウを閉じました" closed) ]
+              ar=String.concat "، " [ if moved<>0 then yield "نُقلت " + arabicWindows moved
+                                      if detached<>0 then yield "فُصلت " + arabicWindows detached
+                                      if made<>0 then yield "أُنشئت " + arabicGroups made
+                                      if closed<>0 then yield "أُغلقت " + arabicWindows closed ]
+              ko=parts ". " [ (if moved=0 then "" else sprintf "창 %d개를 이동했습니다" moved); (if detached=0 then "" else sprintf "창 %d개를 그룹에서 분리했습니다" detached); (if made=0 then "" else sprintf "그룹 %d개를 만들었습니다" made); (if closed=0 then "" else sprintf "창 %d개를 닫았습니다" closed) ] } |> inlineLoc
+        let nothingChanged = loc "GroupEditor.nothingChanged"
+        let dropHere = loc "GroupEditor.dropHere"
         /// Said in the footer while the split button's slots are still empty.
         let emptyCellsClose count =
-            { en=(if count=1 then "1 empty cell will close at Save." else sprintf "%d empty cells will close at Save." count)
-              zh=sprintf "%d 个空格子会在保存时合并。" count
-              zhHant=sprintf "%d 個空格會在儲存時合併。" count
-              ja=sprintf "空のセル %d 個は保存時に閉じられます。" count
-              ar=sprintf "ستُغلق %d خلية فارغة عند الحفظ." count }
-        let splitButton = { en="Split this pane"; zh="拆分这个窗格"; zhHant="分割這個窗格"; ja="このペインを分割"; ar="تقسيم هذا الجزء" }
+            { en=(if count=1 then "Saving will remove 1 empty pane." else sprintf "Saving will remove %d empty panes." count)
+              zh=sprintf "保存时将移除 %d 个空窗格。" count
+              zhHant=sprintf "儲存時會移除 %d 個空白窗格。" count;
+              es=(if count=1 then "Al guardar se eliminará un panel vacío." else sprintf "Al guardar se eliminarán %d paneles vacíos." count);
+              fr=(if count=1 then "Un volet vide sera supprimé à l’enregistrement." else sprintf "%d volets vides seront supprimés à l’enregistrement." count);
+              de=(if count=1 then "Beim Speichern wird ein leerer Bereich entfernt." else sprintf "Beim Speichern werden %d leere Bereiche entfernt." count);
+              pt=(if count=1 then "Um painel vazio será removido ao salvar." else sprintf "%d painéis vazios serão removidos ao salvar." count);
+              it=(if count=1 then "Al salvataggio verrà rimosso un riquadro vuoto." else sprintf "Al salvataggio verranno rimossi %d riquadri vuoti." count);
+              ru=(if count=1 then "При сохранении будет удалена одна пустая панель." else sprintf "При сохранении будут удалены пустые панели (%d)." count);
+              hi=(if count=1 then "सहेजने पर एक खाली फलक हट जाएगा।" else sprintf "सहेजने पर %d खाली फलक हट जाएँगे।" count);
+              id=(if count=1 then "Satu panel kosong akan dihapus saat disimpan." else sprintf "%d panel kosong akan dihapus saat disimpan." count);
+              vi=(if count=1 then "Một ngăn trống sẽ bị xóa khi lưu." else sprintf "%d ngăn trống sẽ bị xóa khi lưu." count);
+              tr=(if count=1 then "Kaydettiğinizde bir boş bölme kaldırılacak." else sprintf "Kaydettiğinizde %d boş bölme kaldırılacak." count);
+              pl=(if count=1 then "Przy zapisie zostanie usunięty jeden pusty panel." else sprintf "Przy zapisie zostaną usunięte puste panele (%d)." count);
+              nl=(if count=1 then "Bij het opslaan wordt één leeg deelvenster verwijderd." else sprintf "Bij het opslaan worden %d lege deelvensters verwijderd." count);
+              th=(if count=1 then "ระบบจะลบบานหน้าต่างว่าง 1 บานเมื่อบันทึก" else sprintf "ระบบจะลบบานหน้าต่างว่าง %d บานเมื่อบันทึก" count);
+              uk=(if count=1 then "Під час збереження буде видалено одну порожню панель." else sprintf "Під час збереження буде видалено порожні панелі (%d)." count);
+              ja=sprintf "保存すると空のペインが %d 個削除されます。" count
+              ar=sprintf "عدد الأجزاء الفارغة التي ستُزال عند الحفظ: %d" count
+              ko=sprintf "저장하면 빈 창 영역 %d개가 제거됩니다." count } |> inlineLoc
+        let splitButton = loc "GroupEditor.splitButton"
         /// The title's count of rows and of windows in all.
         let summary groups windows =
+            let slavic count one several many =
+                let last = count % 10
+                let teen = count % 100 >= 11 && count % 100 <= 14
+                let noun = if last=1 && not teen then one elif last>=2 && last<=4 && not teen then several else many
+                sprintf "%d %s" count noun
+            let polish count one several many =
+                let last = count % 10
+                let teen = count % 100 >= 11 && count % 100 <= 14
+                let noun = if count=1 then one elif last>=2 && last<=4 && not teen then several else many
+                sprintf "%d %s" count noun
             { en=sprintf "%d %s, %d %s" groups (if groups=1 then "group" else "groups") windows (if windows=1 then "window" else "windows")
               zh=sprintf "%d 个分组，共 %d 个窗口" groups windows
-              zhHant=sprintf "%d 個群組，共 %d 個視窗" groups windows
+              zhHant=sprintf "%d 個群組，共 %d 個視窗" groups windows;
+              es=sprintf "%d %s, %d %s" groups (if groups=1 then "grupo" else "grupos") windows (if windows=1 then "ventana" else "ventanas");
+              fr=sprintf "%d %s, %d %s" groups (if groups<=1 then "groupe" else "groupes") windows (if windows<=1 then "fenêtre" else "fenêtres");
+              de=sprintf "%d %s, %d Fenster" groups (if groups=1 then "Gruppe" else "Gruppen") windows;
+              pt=sprintf "%d %s, %d %s" groups (if groups=1 then "grupo" else "grupos") windows (if windows=1 then "janela" else "janelas");
+              it=sprintf "%d %s, %d %s" groups (if groups=1 then "gruppo" else "gruppi") windows (if windows=1 then "finestra" else "finestre");
+              ru=sprintf "%s, %s" (slavic groups "группа" "группы" "групп") (slavic windows "окно" "окна" "окон");
+              hi=sprintf "%d समूह, %d विंडो" groups windows;
+              id=sprintf "%d grup, %d jendela" groups windows;
+              vi=sprintf "%d nhóm, %d cửa sổ" groups windows;
+              tr=sprintf "%d grup, %d pencere" groups windows;
+              pl=sprintf "%s, %s" (polish groups "grupa" "grupy" "grup") (polish windows "okno" "okna" "okien");
+              nl=sprintf "%d %s, %d %s" groups (if groups=1 then "groep" else "groepen") windows (if windows=1 then "venster" else "vensters");
+              th=sprintf "%d กลุ่ม, %d หน้าต่าง" groups windows;
+              uk=sprintf "%s, %s" (slavic groups "група" "групи" "груп") (slavic windows "вікно" "вікна" "вікон");
               ja=sprintf "グループ %d、ウィンドウ %d" groups windows
-              ar=sprintf "%d مجموعة، %d نافذة" groups windows }
+              ar=sprintf "عدد المجموعات: %d، عدد النوافذ: %d" groups windows
+              ko=sprintf "그룹 %d개, 창 %d개" groups windows } |> inlineLoc
         /// The bin's label, and what it says while empty.
-        let closeBin = { en="Close on save"; zh="保存时关闭"; zhHant="儲存時關閉"; ja="保存時に閉じる"; ar="تُغلق عند الحفظ" }
-        let closeBinEmpty = { en="Drop here to close on Save"; zh="拖到这里，保存时关闭"; zhHant="拖曳到這裡，儲存時關閉"; ja="ここにドロップで保存時に閉じる"; ar="أفلت هنا للإغلاق عند الحفظ" }
+        let closeBin = loc "GroupEditor.closeBin"
+        let closeBinEmpty = loc "GroupEditor.closeBinEmpty"
         /// The row menu's item that puts every window of the row in the bin.
-        let closeRow = { en="Close its windows on save"; zh="保存时关闭这些窗口"; zhHant="儲存時關閉這些視窗"; ja="保存時にこれらのウィンドウを閉じる"; ar="إغلاق نوافذه عند الحفظ" }
+        let closeRow = loc "GroupEditor.closeRow"
         /// The band under the rows that starts a row of one, and the tab menu's item for it.
-        let newGroup = { en="New group"; zh="新建组"; zhHant="新增群組"; ja="新しいグループ"; ar="مجموعة جديدة" }
+        let newGroup = loc "GroupEditor.newGroup"
         /// The row of the windows in no group, shown only while there are any, to drag from.
-        let notGrouped = { en="Not grouped"; zh="未分组"; zhHant="未分組"; ja="未分類"; ar="غير مجمّعة" }
+        let notGrouped = loc "GroupEditor.notGrouped"
         /// The tab's menu: into another row, listed by their first tabs.
-        let moveTo = { en="Move to"; zh="移到"; zhHant="移到"; ja="移動先"; ar="نقل إلى" }
-        let closeOnSave = { en="Close on save"; zh="保存时关闭"; zhHant="儲存時關閉"; ja="保存時に閉じる"; ar="إغلاق عند الحفظ" }
+        let moveTo = loc "GroupEditor.moveTo"
+        let closeOnSave = loc "GroupEditor.closeOnSave"
+        let closeSelectedOnSave = loc "GroupEditor.closeSelectedOnSave"
         /// A window in the bin, kept open after all: back among those with no group.
-        let keepOpen = { en="Keep open"; zh="保留，不关闭"; zhHant="保留，不關閉"; ja="閉じない"; ar="إبقاؤها مفتوحة" }
+        let keepOpen = loc "GroupEditor.keepOpen"
         /// The tab menu's first item: the window itself to the front.
-        let goToWindow = { en="Go to window"; zh="切换到此窗口"; zhHant="切換到此視窗"; ja="このウィンドウへ"; ar="الانتقال إلى النافذة" }
-        let expandRow = { en="Expand"; zh="展开"; zhHant="展開"; ja="展開"; ar="توسيع" }
-        let collapseRow = { en="Collapse"; zh="折叠"; zhHant="收合"; ja="折りたたむ"; ar="طي" }
+        let goToWindow = loc "GroupEditor.goToWindow"
+        let expandRow = loc "GroupEditor.expandRow"
+        let collapseRow = loc "GroupEditor.collapseRow"
         /// In the loose row while no window is on its own: what the row is for.
-        let overviewHint = { en="Drag tabs between rows, or to + New group for a group of their own. Drag a row by its empty room onto another row to merge them. Right-click for more."
-                             zh="标签可拖到其他行，或拖到“+ 新建组”自成一组。按住行的空白处拖到另一行可合并。右键有更多操作。"
-                             zhHant="分頁可拖到其他列，或拖到「+ 新增群組」自成一群組。按住列的空白處拖到另一列可合併。按右鍵有更多操作。"
-                             ja="タブは別の行へ、または「+ 新しいグループ」へドラッグして単独のグループにできます。行の空き部分をつかんで別の行に重ねると結合します。右クリックで他の操作。"
-                             ar="اسحب علامات التبويب بين الصفوف، أو إلى «+ مجموعة جديدة» لتكوين مجموعة مستقلة. اسحب صفًا من فراغه فوق صف آخر لدمجهما. انقر بالزر الأيمن للمزيد." }
+        let overviewHint = loc "GroupEditor.overviewHint"
         /// For a window in a pane: it stays a tab of its group, out of the split.
-        let leavePane = { en="Take out of the pane"; zh="移出窗格"; zhHant="移出窗格"; ja="ペインから外す"; ar="إخراج من اللوحة" }
+        let leavePane = loc "GroupEditor.leavePane"
         /// The row's menu, from a right click on its empty room.
-        let mergeInto = { en="Merge into"; zh="合并到"; zhHant="合併到"; ja="統合先"; ar="دمج في" }
-        let ungroup = { en="Ungroup"; zh="解散分组"; zhHant="解散群組"; ja="グループ解除"; ar="فك التجميع" }
+        let mergeInto = loc "GroupEditor.mergeInto"
+        let ungroup = loc "GroupEditor.ungroup"
 
     module CommandLine =
         /// Shown for --help: the options, then examples to copy.
-        let usage = { en="Usage: WindowTabs [option]\n\nOptions:\n  -c, --command <id> [choice]   Run a command in the running WindowTabs. A command that offers\n                                choices takes the one named, as the palette lists it.\n  -w, --workspace <name>        Restore a saved workspace.\n  -g, --group <program>...      Start the programs and put the windows they open into one group.\n      --commands                List the commands and their ids.\n  -h, --help                    Show this help.\n\nWith no option, WindowTabs starts, replacing a copy already running.\n\nExamples:\n  WindowTabs --commands\n  WindowTabs --command next-tab\n  WindowTabs --command tab-color Blue\n  WindowTabs --command group-tab-position Left\n  WindowTabs --command restore-workspace-named \"Project A\"\n  WindowTabs --workspace \"Project A\"\n  WindowTabs --group notepad.exe \"C:\\Program Files\\App\\app.exe\"\n\nA command acts on the window in front, as its key does: run it from a shortcut or a hotkey\ntool. From a terminal, the terminal is the window in front."
-                      zh="用法：WindowTabs [选项]\n\n选项：\n  -c, --command <id> [选项名]   在运行中的 WindowTabs 里执行命令。有选项的命令按面板中\n                                列出的名称选择其中一项。\n  -w, --workspace <名称>        恢复已保存的工作区。\n  -g, --group <程序>...         启动这些程序，并把它们打开的窗口编成一个分组。\n      --commands                列出所有命令及其 id。\n  -h, --help                    显示本帮助。\n\n不带选项时启动 WindowTabs，并替换正在运行的副本。\n\n示例：\n  WindowTabs --commands\n  WindowTabs --command next-tab\n  WindowTabs --command tab-color Blue\n  WindowTabs --command group-tab-position Left\n  WindowTabs --command restore-workspace-named \"Project A\"\n  WindowTabs --workspace \"Project A\"\n  WindowTabs --group notepad.exe \"C:\\Program Files\\App\\app.exe\"\n\n命令作用于前台窗口，与它的快捷键相同：请从快捷方式或热键工具中运行。\n在终端中运行时，前台窗口就是终端本身。"
-                      zhHant="用法：WindowTabs [選項]\n\n選項：\n  -c, --command <id> [選項名]   在執行中的 WindowTabs 裡執行命令。有選項的命令會依面板中\n                                列出的名稱選擇其中一項。\n  -w, --workspace <名稱>        還原已儲存的工作區。\n  -g, --group <程式>...         啟動這些程式，並把它們開啟的視窗編成一個群組。\n      --commands                列出所有命令及其 id。\n  -h, --help                    顯示本說明。\n\n不帶選項時啟動 WindowTabs，並取代正在執行的副本。\n\n範例：\n  WindowTabs --commands\n  WindowTabs --command next-tab\n  WindowTabs --command tab-color Blue\n  WindowTabs --command group-tab-position Left\n  WindowTabs --command restore-workspace-named \"Project A\"\n  WindowTabs --workspace \"Project A\"\n  WindowTabs --group notepad.exe \"C:\\Program Files\\App\\app.exe\"\n\n命令作用於前景視窗，與其快速鍵相同：請從捷徑或熱鍵工具執行。\n在終端機中執行時，前景視窗就是終端機本身。"
-                      ja="使い方: WindowTabs [オプション]\n\nオプション:\n  -c, --command <id> [選択肢]   実行中の WindowTabs でコマンドを実行します。選択肢のある\n                                コマンドは、パレットに表示される名前で選びます。\n  -w, --workspace <名前>        保存済みのワークスペースを復元します。\n  -g, --group <プログラム>...   プログラムを起動し、開いたウィンドウを 1 つのグループにまとめます。\n      --commands                コマンドとその id を一覧表示します。\n  -h, --help                    このヘルプを表示します。\n\nオプションなしでは WindowTabs を起動し、実行中のコピーを置き換えます。\n\n例:\n  WindowTabs --commands\n  WindowTabs --command next-tab\n  WindowTabs --command tab-color Blue\n  WindowTabs --command group-tab-position Left\n  WindowTabs --command restore-workspace-named \"Project A\"\n  WindowTabs --workspace \"Project A\"\n  WindowTabs --group notepad.exe \"C:\\Program Files\\App\\app.exe\"\n\nコマンドはキーと同じく前面のウィンドウに働きます。ショートカットやホットキー\nツールから実行してください。ターミナルから実行すると、前面にあるのはターミナルです。"
-                      ar="الاستخدام: WindowTabs [خيار]\n\nالخيارات:\n  -c, --command <id> [اختيار]   يشغّل أمرًا في WindowTabs العامل. الأمر الذي يعرض خيارات\n                                يأخذ المسمّى منها كما تسرده اللوحة.\n  -w, --workspace <اسم>         يستعيد مساحة عمل محفوظة.\n  -g, --group <برنامج>...       يشغّل البرامج ويضع النوافذ التي تفتحها في مجموعة واحدة.\n      --commands                يعرض الأوامر ومعرّفاتها.\n  -h, --help                    يعرض هذه المساعدة.\n\nبدون خيار، يبدأ WindowTabs ويحل محل النسخة العاملة.\n\nأمثلة:\n  WindowTabs --commands\n  WindowTabs --command next-tab\n  WindowTabs --command tab-color Blue\n  WindowTabs --command group-tab-position Left\n  WindowTabs --command restore-workspace-named \"Project A\"\n  WindowTabs --workspace \"Project A\"\n  WindowTabs --group notepad.exe \"C:\\Program Files\\App\\app.exe\"\n\nيعمل الأمر على النافذة الأمامية كما يفعل مفتاحه: شغّله من اختصار أو من أداة مفاتيح\nتشغيل سريع. من الطرفية، الطرفية نفسها هي النافذة الأمامية." }
-        let unknownCommand id = { en=sprintf "No command is called %s. --commands lists them." id; zh=sprintf "没有名为 %s 的命令。--commands 可列出全部命令。" id; zhHant=sprintf "沒有名為 %s 的命令。--commands 可列出全部命令。" id; ja=sprintf "%s というコマンドはありません。--commands で一覧表示できます。" id; ar=sprintf "لا يوجد أمر باسم %s. يعرض --commands الأوامر." id }
-        let unavailable caption = { en=sprintf "%s has nothing to act on for the window in front." caption; zh=sprintf "“%s”对当前前台窗口无可操作的内容。" caption; zhHant=sprintf "「%s」對目前的前景視窗沒有可執行的內容。" caption; ja=sprintf "「%s」は前面のウィンドウに対して実行できる操作がありません。" caption; ar=sprintf "لا يجد «%s» ما يعمل عليه في النافذة الأمامية." caption }
+        let usage = loc "CommandLine.usage"
+        let unknownCommand id = { en=sprintf "Unknown command “%s”. Run WindowTabs --commands to list available commands." id; zh=sprintf "找不到命令“%s”。运行 WindowTabs --commands 查看可用命令。" id; zhHant=sprintf "找不到命令「%s」。執行 WindowTabs --commands 可查看可用的命令。" id;
+                                  es=sprintf "No se reconoce el comando «%s». Ejecuta WindowTabs --commands para ver los comandos disponibles." id;
+                                  fr=sprintf "Commande « %s » introuvable. Exécutez WindowTabs --commands pour afficher la liste des commandes." id;
+                                  de=sprintf "Unbekannter Befehl „%s“. Mit WindowTabs --commands zeigen Sie die verfügbaren Befehle an." id;
+                                  pt=sprintf "Comando “%s” não encontrado. Execute WindowTabs --commands para ver os comandos disponíveis." id;
+                                  it=sprintf "Comando «%s» non trovato. Esegui WindowTabs --commands per vedere i comandi disponibili." id;
+                                  ru=sprintf "Команда %s не найдена. --commands выводит список команд." id;
+                                  hi=sprintf "“%s” नाम की कोई कमांड नहीं मिली। उपलब्ध कमांड देखने के लिए WindowTabs --commands चलाएँ।" id;
+                                  id=sprintf "Tidak ada perintah bernama %s. --commands menampilkan daftarnya." id;
+                                  vi=sprintf "Không có lệnh nào tên là %s. Dùng --commands để xem danh sách." id;
+                                  tr=sprintf "%s adında bir komut yok. --commands tüm komutları listeler." id;
+                                  pl=sprintf "Nie ma polecenia o nazwie %s. --commands wyświetla ich listę." id;
+                                  nl=sprintf "Er bestaat geen opdracht met de naam %s. --commands geeft een overzicht." id;
+                                  th=sprintf "ไม่มีคำสั่งชื่อ %s ใช้ --commands เพื่อดูรายการทั้งหมด" id;
+                                  uk=sprintf "Команди %s не існує. --commands виводить список команд." id;
+                                  ja=sprintf "「%s」というコマンドが見つかりません。WindowTabs --commands で一覧を確認してください。" id; ar=sprintf "تعذّر العثور على الأمر «%s». نفّذ WindowTabs --commands لعرض الأوامر المتاحة." id; ko=sprintf "‘%s’ 명령을 찾을 수 없습니다. WindowTabs --commands를 실행해 사용 가능한 명령을 확인하세요." id } |> inlineLoc
+        let unavailable caption = { en=sprintf "The command “%s” is currently unavailable." caption; zh=sprintf "当前无法执行命令“%s”。" caption; zhHant=sprintf "目前無法執行命令「%s」。" caption;
+                                    es=sprintf "El comando «%s» no está disponible en este momento." caption;
+                                    fr=sprintf "La commande « %s » n’est pas disponible pour le moment." caption;
+                                    de=sprintf "Der Befehl „%s“ ist derzeit nicht verfügbar." caption;
+                                    pt=sprintf "O comando “%s” não está disponível no momento." caption;
+                                    it=sprintf "Il comando «%s» non è disponibile al momento." caption;
+                                    ru=sprintf "Команда «%s» сейчас недоступна." caption;
+                                    hi=sprintf "“%s” कमांड अभी उपलब्ध नहीं है।" caption;
+                                    id=sprintf "Perintah “%s” saat ini tidak tersedia." caption;
+                                    vi=sprintf "Hiện không thể chạy lệnh “%s”." caption;
+                                    tr=sprintf "“%s” komutu şu anda kullanılamıyor." caption;
+                                    pl=sprintf "Polecenie „%s” jest teraz niedostępne." caption;
+                                    nl=sprintf "De opdracht ‘%s’ is momenteel niet beschikbaar." caption;
+                                    th=sprintf "ไม่สามารถใช้คำสั่ง “%s” ได้ในขณะนี้" caption;
+                                    uk=sprintf "Команда «%s» зараз недоступна." caption;
+                                    ja=sprintf "現在、コマンド「%s」は実行できません。" caption; ar=sprintf "الأمر «%s» غير متاح حاليًا." caption; ko=sprintf "지금은 ‘%s’ 명령을 실행할 수 없습니다." caption } |> inlineLoc
         /// A command line that is not one: what was wrong, and where to look.
-        let unknownOption word = { en=sprintf "Unknown option %s." word; zh=sprintf "未知选项 %s。" word; zhHant=sprintf "不明的選項 %s。" word; ja=sprintf "不明なオプション %s です。" word; ar=sprintf "خيار غير معروف %s." word }
-        let didYouMean option = { en=sprintf "Did you mean %s?" option; zh=sprintf "是否想输入 %s？" option; zhHant=sprintf "您是不是要輸入 %s？" option; ja=sprintf "%s のことですか?" option; ar=sprintf "هل تقصد %s؟" option }
-        let needsValue option = { en=sprintf "%s needs a value, as the examples in --help show." option; zh=sprintf "%s 需要一个值，参见 --help 中的示例。" option; zhHant=sprintf "%s 需要一個值，請參閱 --help 中的範例。" option; ja=sprintf "%s には値が必要です。--help の例を参照してください。" option; ar=sprintf "يحتاج %s إلى قيمة، كما تُظهر أمثلة --help." option }
-        let seeHelp = { en="WindowTabs --help lists the options."; zh="WindowTabs --help 会列出所有选项。"; zhHant="WindowTabs --help 會列出所有選項。"; ja="WindowTabs --help でオプションを一覧表示します。"; ar="يعرض WindowTabs --help الخيارات." }
+        let unknownOption word = { en=sprintf "Unknown option %s." word; zh=sprintf "无法识别选项“%s”。" word; zhHant=sprintf "無法辨識選項「%s」。" word;
+                                   es=sprintf "Opción desconocida: %s." word;
+                                   fr=sprintf "Option inconnue : %s." word;
+                                   de=sprintf "Unbekannte Option %s." word;
+                                   pt=sprintf "Opção desconhecida: %s." word;
+                                   it=sprintf "Opzione sconosciuta: %s." word;
+                                   ru=sprintf "Неизвестный параметр %s." word;
+                                   hi=sprintf "अज्ञात विकल्प %s।" word;
+                                   id=sprintf "Opsi tidak dikenal: %s." word;
+                                   vi=sprintf "Tùy chọn không xác định: %s." word;
+                                   tr=sprintf "Bilinmeyen seçenek: %s." word;
+                                   pl=sprintf "Nieznana opcja %s." word;
+                                   nl=sprintf "Onbekende optie %s." word;
+                                   th=sprintf "ตัวเลือกที่ไม่รู้จัก %s" word;
+                                   uk=sprintf "Невідомий параметр %s." word;
+                                   ja=sprintf "「%s」は不明なオプションです。" word; ar=sprintf "الخيار «%s» غير معروف." word; ko=sprintf "‘%s’ 옵션을 인식할 수 없습니다." word } |> inlineLoc
+        let didYouMean option = { en=sprintf "Did you mean %s?" option; zh=sprintf "你想输入的是 %s 吗？" option; zhHant=sprintf "您要輸入的是 %s 嗎？" option;
+                                  es=sprintf "¿Quisiste decir %s?" option;
+                                  fr=sprintf "Vouliez-vous dire %s ?" option;
+                                  de=sprintf "Meinten Sie %s?" option;
+                                  pt=sprintf "Você quis dizer %s?" option;
+                                  it=sprintf "Intendevi %s?" option;
+                                  ru=sprintf "Вы имели в виду %s?" option;
+                                  hi=sprintf "क्या आपका मतलब %s था?" option;
+                                  id=sprintf "Apakah maksud Anda %s?" option;
+                                  vi=sprintf "Ý bạn là %s?" option;
+                                  tr=sprintf "%s mi demek istediniz?" option;
+                                  pl=sprintf "Czy chodziło o %s?" option;
+                                  nl=sprintf "Bedoelde u %s?" option;
+                                  th=sprintf "คุณหมายถึง %s หรือไม่?" option;
+                                  uk=sprintf "Ви мали на увазі %s?" option;
+                                  ja=sprintf "「%s」のことですか？" option; ar=sprintf "هل تقصد %s؟" option; ko=sprintf "‘%s’ 옵션을 입력하려고 하셨나요?" option } |> inlineLoc
+        let noValue option = { en=sprintf "Option %s takes no arguments." option;
+                               zh=sprintf "选项 %s 后不能添加参数。" option;
+                               zhHant=sprintf "選項 %s 後面不能加上引數。" option;
+                               es=sprintf "La opción %s no admite argumentos." option;
+                               fr=sprintf "L’option %s n’accepte aucun argument." option;
+                               de=sprintf "Die Option %s akzeptiert keine Argumente." option;
+                               pt=sprintf "A opção %s não aceita argumentos." option;
+                               it=sprintf "L’opzione %s non accetta argomenti." option;
+                               ru=sprintf "Параметр %s не принимает аргументов." option;
+                               hi=sprintf "विकल्प %s के साथ कोई आर्ग्युमेंट न दें।" option;
+                               id=sprintf "Opsi %s tidak menerima argumen." option;
+                               vi=sprintf "Tùy chọn %s không nhận đối số." option;
+                               tr=sprintf "%s seçeneği bağımsız değişken almaz." option;
+                               pl=sprintf "Opcja %s nie przyjmuje argumentów." option;
+                               nl=sprintf "De optie %s accepteert geen argumenten." option;
+                               th=sprintf "ตัวเลือก %s ไม่รับอาร์กิวเมนต์" option;
+                               uk=sprintf "Параметр %s не приймає аргументів." option;
+                               ja=sprintf "オプション %s に引数は指定できません。" option;
+                               ko=sprintf "%s 옵션에는 인수를 지정할 수 없습니다." option;
+                               ar=sprintf "لا يقبل الخيار %s أي وسائط." option } |> inlineLoc
+        let needsValue option = { en=sprintf "Option %s requires a value." option; zh=sprintf "请为选项 %s 指定一个值。" option; zhHant=sprintf "請為選項 %s 指定一個值。" option;
+                                  es=sprintf "La opción %s requiere un valor." option;
+                                  fr=sprintf "L’option %s nécessite une valeur." option;
+                                  de=sprintf "Die Option %s erfordert einen Wert." option;
+                                  pt=sprintf "A opção %s requer um valor." option;
+                                  it=sprintf "L’opzione %s richiede un valore." option;
+                                  ru=sprintf "Укажите значение для параметра %s." option;
+                                  hi=sprintf "विकल्प %s के लिए एक मान दें।" option;
+                                  id=sprintf "Opsi %s memerlukan nilai." option;
+                                  vi=sprintf "Cần chỉ định giá trị cho tùy chọn %s." option;
+                                  tr=sprintf "%s seçeneği bir değer gerektirir." option;
+                                  pl=sprintf "Opcja %s wymaga wartości." option;
+                                  nl=sprintf "Voor de optie %s is een waarde vereist." option;
+                                  th=sprintf "โปรดระบุค่าสำหรับตัวเลือก %s" option;
+                                  uk=sprintf "Укажіть значення параметра %s." option;
+                                  ja=sprintf "オプション %s に値を指定してください。" option; ar=sprintf "يتطلّب الخيار %s قيمة." option; ko=sprintf "%s 옵션에 값을 지정하세요." option } |> inlineLoc
+        let seeHelp = loc "CommandLine.seeHelp"
         let noSuchChoice wanted (choices:string list) =
             let listed = System.String.Join(", ",choices)
-            { en=sprintf "No choice is called %s. The choices are: %s" wanted listed; zh=sprintf "没有名为 %s 的选项。可选：%s" wanted listed; zhHant=sprintf "沒有名為 %s 的選項。可選：%s" wanted listed; ja=sprintf "%s という選択肢はありません。選択肢: %s" wanted listed; ar=sprintf "لا يوجد خيار باسم %s. الخيارات: %s" wanted listed }
-        let noSuchWorkspace name = { en=sprintf "No workspace is called %s." name; zh=sprintf "没有名为 %s 的工作区。" name; zhHant=sprintf "沒有名為 %s 的工作區。" name; ja=sprintf "%s というワークスペースはありません。" name; ar=sprintf "لا توجد مساحة عمل باسم %s." name }
-        let notListening = { en="WindowTabs is running but does not take command lines; start it again first."; zh="WindowTabs 正在运行，但不接收命令行；请先重新启动它。"; zhHant="WindowTabs 正在執行，但不接收命令列；請先重新啟動它。"; ja="WindowTabs は実行中ですが、コマンド ラインを受け付けません。先に起動し直してください。"; ar="WindowTabs يعمل لكنه لا يقبل سطور الأوامر؛ أعد تشغيله أولًا." }
+            { en=sprintf "“%s” is not one of the available choices (%s)." wanted listed; zh=sprintf "没有“%s”这一项。请选择以下选项之一：%s" wanted listed; zhHant=sprintf "找不到「%s」。請從下列選項中選擇：%s" wanted listed;
+              es=sprintf "No existe ninguna opción llamada %s. Las opciones son: %s" wanted listed;
+              fr=sprintf "« %s » ne figure pas parmi les choix disponibles (%s)." wanted listed;
+              de=sprintf "„%s“ ist keine gültige Auswahl. Verfügbar sind %s." wanted listed;
+              pt=sprintf "Não existe nenhuma opção chamada %s. As opções são: %s" wanted listed;
+              it=sprintf "«%s» non è tra le opzioni disponibili (%s)." wanted listed;
+              ru=sprintf "Вариант %s не найден. Доступные варианты: %s" wanted listed;
+              hi=sprintf "%s नाम का कोई विकल्प नहीं है। उपलब्ध विकल्प: %s" wanted listed;
+              id=sprintf "Tidak ada pilihan bernama %s. Pilihan yang tersedia: %s" wanted listed;
+              vi=sprintf "Không có lựa chọn nào tên là %s. Các lựa chọn gồm: %s" wanted listed;
+              tr=sprintf "%s adında bir seçenek yok. Seçenekler: %s" wanted listed;
+              pl=sprintf "Nie ma opcji o nazwie %s. Dostępne opcje: %s" wanted listed;
+              nl=sprintf "Er is geen keuze met de naam %s. De keuzes zijn: %s" wanted listed;
+              th=sprintf "ไม่มีตัวเลือกชื่อ %s ตัวเลือกที่ใช้ได้: %s" wanted listed;
+              uk=sprintf "Варіант %s не знайдено. Доступні варіанти: %s" wanted listed;
+              ja=sprintf "「%s」は選べません。次のいずれかを指定してください：%s" wanted listed; ar=sprintf "لا يوجد خيار باسم %s. الخيارات: %s" wanted listed; ko=sprintf "‘%s’ 항목을 찾을 수 없습니다. 다음 중에서 선택하세요. %s" wanted listed } |> inlineLoc
+        let noSuchWorkspace name = { en=sprintf "Workspace “%s” was not found." name; zh=sprintf "找不到工作区“%s”。" name; zhHant=sprintf "找不到工作區「%s」。" name;
+                                     es=sprintf "No existe ningún espacio de trabajo llamado %s." name;
+                                     fr=sprintf "Espace de travail « %s » introuvable." name;
+                                     de=sprintf "Es gibt keinen Arbeitsbereich namens %s." name;
+                                     pt=sprintf "Não existe nenhum espaço de trabalho chamado %s." name;
+                                     it=sprintf "Area di lavoro «%s» non trovata." name;
+                                     ru=sprintf "Рабочее пространство %s не найдено." name;
+                                     hi=sprintf "%s नाम का कोई कार्यस्थान नहीं है।" name;
+                                     id=sprintf "Tidak ada ruang kerja bernama %s." name;
+                                     vi=sprintf "Không có không gian làm việc nào tên là %s." name;
+                                     tr=sprintf "%s adında bir çalışma alanı yok." name;
+                                     pl=sprintf "Nie ma obszaru roboczego o nazwie %s." name;
+                                     nl=sprintf "Er bestaat geen werkruimte met de naam %s." name;
+                                     th=sprintf "ไม่มีพื้นที่ทำงานชื่อ %s" name;
+                                     uk=sprintf "Робочий простір %s не знайдено." name;
+                                     ja=sprintf "%s というワークスペースはありません。" name; ar=sprintf "لا توجد مساحة عمل باسم %s." name; ko=sprintf "‘%s’ 작업 공간을 찾을 수 없습니다." name } |> inlineLoc
+        let notListening = loc "CommandLine.notListening"
 
     /// The tab search box.
     module TabSearch =
-        let prompt = { en="Type a title or app name to switch windows"; zh="输入标题或应用名，切换窗口"; zhHant="輸入標題或應用程式名稱，切換視窗"; ja="タイトルやアプリ名を入力してウィンドウを切り替え"; ar="اكتب عنوانًا أو اسم تطبيق للتبديل بين النوافذ" }
-        let noMatches = { en="No matching windows."; zh="没有匹配的窗口。"; zhHant="沒有符合的視窗。"; ja="一致するウィンドウはありません。"; ar="لا توجد نوافذ مطابقة." }
+        let prompt = loc "TabSearch.prompt"
+        let noMatches = loc "TabSearch.noMatches"
         /// Beside a window on another virtual desktop that has no name of its own.
-        let desktop number = { en=sprintf "Desktop %d" number; zh=sprintf "桌面 %d" number; zhHant=sprintf "桌面 %d" number; ja=sprintf "デスクトップ %d" number; ar=sprintf "سطح المكتب %d" number }
-        let otherDesktop = { en="Another desktop"; zh="其他桌面"; zhHant="其他桌面"; ja="別のデスクトップ"; ar="سطح مكتب آخر" }
-        let groupTabs count = { en=sprintf "This group · %d" count; zh=sprintf "当前分组 · %d" count; zhHant=sprintf "目前群組 · %d" count; ja=sprintf "このグループ · %d" count; ar=sprintf "هذه المجموعة · %d" count }
-        let allTabs count = { en=sprintf "All windows · %d" count; zh=sprintf "全局窗口 · %d" count; zhHant=sprintf "全域視窗 · %d" count; ja=sprintf "すべてのウィンドウ · %d" count; ar=sprintf "كل النوافذ · %d" count }
+        let desktop number = { en=sprintf "Desktop %d" number; zh=sprintf "桌面 %d" number; zhHant=sprintf "桌面 %d" number;
+                               es=sprintf "Escritorio %d" number;
+                               fr=sprintf "Bureau %d" number;
+                               de=sprintf "Desktop %d" number;
+                               pt=sprintf "Área de trabalho %d" number;
+                               it=sprintf "Desktop %d" number;
+                               ru=sprintf "Рабочий стол %d" number;
+                               hi=sprintf "डेस्कटॉप %d" number;
+                               id=sprintf "Desktop %d" number;
+                               vi=sprintf "Màn hình nền %d" number;
+                               tr=sprintf "Masaüstü %d" number;
+                               pl=sprintf "Pulpit %d" number;
+                               nl=sprintf "Bureaublad %d" number;
+                               th=sprintf "เดสก์ท็อป %d" number;
+                               uk=sprintf "Робочий стіл %d" number;
+                               ja=sprintf "デスクトップ %d" number; ar=sprintf "سطح المكتب %d" number; ko=sprintf "데스크톱 %d" number } |> inlineLoc
+        let otherDesktop = loc "TabSearch.otherDesktop"
+        let groupTabs count = { en=sprintf "This group · %d" count; zh=sprintf "当前分组 · %d" count; zhHant=sprintf "目前群組 · %d" count;
+                                es=sprintf "Este grupo · %d" count;
+                                fr=sprintf "Ce groupe · %d" count;
+                                de=sprintf "Diese Gruppe · %d" count;
+                                pt=sprintf "Este grupo · %d" count;
+                                it=sprintf "Questo gruppo · %d" count;
+                                ru=sprintf "Эта группа · %d" count;
+                                hi=sprintf "यह समूह · %d" count;
+                                id=sprintf "Grup ini · %d" count;
+                                vi=sprintf "Nhóm này · %d" count;
+                                tr=sprintf "Bu grup · %d" count;
+                                pl=sprintf "Ta grupa · %d" count;
+                                nl=sprintf "Deze groep · %d" count;
+                                th=sprintf "กลุ่มนี้ · %d" count;
+                                uk=sprintf "Ця група · %d" count;
+                                ja=sprintf "このグループ · %d" count; ar=sprintf "هذه المجموعة · %d" count; ko=sprintf "이 그룹 · %d" count } |> inlineLoc
+        let allTabs count = { en=sprintf "All windows · %d" count; zh=sprintf "全部窗口 · %d" count; zhHant=sprintf "所有視窗 · %d" count;
+                              es=sprintf "Todas las ventanas · %d" count;
+                              fr=sprintf "Toutes les fenêtres · %d" count;
+                              de=sprintf "Alle Fenster · %d" count;
+                              pt=sprintf "Todas as janelas · %d" count;
+                              it=sprintf "Tutte le finestre · %d" count;
+                              ru=sprintf "Все окна · %d" count;
+                              hi=sprintf "सभी विंडो · %d" count;
+                              id=sprintf "Semua jendela · %d" count;
+                              vi=sprintf "Tất cả cửa sổ · %d" count;
+                              tr=sprintf "Tüm pencereler · %d" count;
+                              pl=sprintf "Wszystkie okna · %d" count;
+                              nl=sprintf "Alle vensters · %d" count;
+                              th=sprintf "หน้าต่างทั้งหมด · %d" count;
+                              uk=sprintf "Усі вікна · %d" count;
+                              ja=sprintf "すべてのウィンドウ · %d" count; ar=sprintf "كل النوافذ · %d" count; ko=sprintf "모든 창 · %d" count } |> inlineLoc
         /// The palette's other pages, beside the windows.
-        let actions = { en="Actions"; zh="操作"; zhHant="操作"; ja="アクション"; ar="الإجراءات" }
-        let actionPrompt = { en="Type a command or setting"; zh="输入命令或设置名"; zhHant="輸入命令或設定名稱"; ja="コマンドや設定名を入力"; ar="اكتب أمرًا أو إعدادًا" }
-        let choicePrompt = { en="Choose, or type to filter"; zh="选择一项，或输入以筛选"; zhHant="選取一項，或輸入以篩選"; ja="選択するか、入力して絞り込み"; ar="اختر، أو اكتب للتصفية" }
-        let noActions = { en="No matching commands or settings."; zh="没有匹配的命令或设置。"; zhHant="沒有符合的命令或設定。"; ja="一致するコマンドや設定はありません。"; ar="لا توجد أوامر أو إعدادات مطابقة." }
-        let noChoices = { en="No matching choices."; zh="没有匹配的选项。"; zhHant="沒有符合的選項。"; ja="一致する項目はありません。"; ar="لا توجد خيارات مطابقة." }
+        let actions = loc "TabSearch.actions"
+        let groups = loc "TabSearch.groups"
+        let actionPrompt = loc "TabSearch.actionPrompt"
+        let groupPrompt = loc "TabSearch.groupPrompt"
+        let choicePrompt = loc "TabSearch.choicePrompt"
+        let noActions = loc "TabSearch.noActions"
+        let noGroups = loc "TabSearch.noGroups"
+        let noOpenGroups = loc "TabSearch.noOpenGroups"
+        let noChoices = loc "TabSearch.noChoices"
         /// Asking for a size: the hint in the box, the line under it, and why a value is refused.
-        let numberPrompt low high = { en=sprintf "A number from %d to %d" low high; zh=sprintf "输入 %d 到 %d 之间的数字" low high; zhHant=sprintf "輸入 %d 到 %d 之間的數字" low high; ja=sprintf "%d～%d の数値" low high; ar=sprintf "رقم من %d إلى %d" low high }
-        let colorRefused = { en="Type a colour as #RRGGBB."; zh="请输入 #RRGGBB 格式的颜色。"; zhHant="請輸入 #RRGGBB 格式的顏色。"; ja="色を #RRGGBB の形式で入力してください。"; ar="اكتب اللون بالصيغة ‎#RRGGBB." }
-        let numberRefused low high ={ en=sprintf "Type a whole number from %d to %d." low high; zh=sprintf "请输入 %d 到 %d 之间的整数。" low high; zhHant=sprintf "請輸入 %d 到 %d 之間的整數。" low high; ja=sprintf "%d～%d の整数を入力してください。" low high; ar=sprintf "اكتب عددًا صحيحًا من %d إلى %d." low high }
+        let numberPrompt low high = { en=sprintf "A number from %d to %d" low high; zh=sprintf "输入 %d 到 %d 之间的数字" low high; zhHant=sprintf "介於 %d 和 %d 之間的數字" low high;
+                                      es=sprintf "Un número entre %d y %d" low high;
+                                      fr=sprintf "Un nombre entre %d et %d" low high;
+                                      de=sprintf "Eine Zahl zwischen %d und %d" low high;
+                                      pt=sprintf "Um número de %d a %d" low high;
+                                      it=sprintf "Un numero tra %d e %d" low high;
+                                      ru=sprintf "Число от %d до %d" low high;
+                                      hi=sprintf "%d से %d के बीच कोई संख्या" low high;
+                                      id=sprintf "Angka dari %d hingga %d" low high;
+                                      vi=sprintf "Một số từ %d đến %d" low high;
+                                      tr=sprintf "%d ile %d arasında bir sayı" low high;
+                                      pl=sprintf "Liczba od %d do %d" low high;
+                                      nl=sprintf "Een getal van %d tot %d" low high;
+                                      th=sprintf "ตัวเลขตั้งแต่ %d ถึง %d" low high;
+                                      uk=sprintf "Число від %d до %d" low high;
+                                      ja=sprintf "%d～%d の数値" low high; ar=sprintf "عدد من %d إلى %d" low high; ko=sprintf "%d~%d 사이의 숫자" low high } |> inlineLoc
+        let colorRefused = loc "TabSearch.colorRefused"
+        let numberRefused low high ={ en=sprintf "Type a whole number from %d to %d." low high; zh=sprintf "请输入 %d 到 %d 之间的整数。" low high; zhHant=sprintf "請輸入 %d 到 %d 之間的整數。" low high;
+                                      es=sprintf "Escribe un número entero entre %d y %d." low high;
+                                      fr=sprintf "Saisissez un entier compris entre %d et %d." low high;
+                                      de=sprintf "Eine ganze Zahl zwischen %d und %d eingeben." low high;
+                                      pt=sprintf "Digite um número inteiro de %d a %d." low high;
+                                      it=sprintf "Inserisci un numero intero tra %d e %d." low high;
+                                      ru=sprintf "Введите целое число от %d до %d." low high;
+                                      hi=sprintf "%d से %d के बीच कोई पूर्णांक लिखें।" low high;
+                                      id=sprintf "Masukkan bilangan bulat dari %d hingga %d." low high;
+                                      vi=sprintf "Nhập số nguyên từ %d đến %d." low high;
+                                      tr=sprintf "%d ile %d arasında bir tam sayı yazın." low high;
+                                      pl=sprintf "Wpisz liczbę całkowitą od %d do %d." low high;
+                                      nl=sprintf "Typ een geheel getal van %d tot %d." low high;
+                                      th=sprintf "ป้อนจำนวนเต็มตั้งแต่ %d ถึง %d" low high;
+                                      uk=sprintf "Введіть ціле число від %d до %d." low high;
+                                      ja=sprintf "%d～%d の整数を入力してください。" low high; ar=sprintf "اكتب عددًا صحيحًا من %d إلى %d." low high; ko=sprintf "%d~%d 사이의 정수를 입력하세요." low high } |> inlineLoc
         /// Beside the Alt+Enter key cap on the commands page.
-        let setShortcut = { en="Set shortcut"; zh="设置快捷键"; zhHant="設定快速鍵"; ja="ショートカットを設定"; ar="تعيين اختصار" }
-        /// Beside a workspace: how many windows it holds.
-        let windows count = { en=sprintf "%d windows" count; zh=sprintf "%d 个窗口" count; zhHant=sprintf "%d 個視窗" count; ja=sprintf "%d 個のウィンドウ" count; ar=sprintf "%d نوافذ" count }
+        let setShortcut = loc "TabSearch.setShortcut"
+        /// Beside a workspace or a group: how many windows it holds.
+        let windows count = GroupEditor.windows count
         /// Beside a setting that is on or off.
-        let on = { en="On"; zh="开"; zhHant="開"; ja="オン"; ar="مفعّل" }
-        let off = { en="Off"; zh="关"; zhHant="關"; ja="オフ"; ar="معطّل" }
+        let on = loc "TabSearch.on"
+        let off = loc "TabSearch.off"
+
+    /// Assignable keyboard shortcuts from Microsoft's Windows 10 and 11 reference.
+    module WindowsShortcuts =
+        open System.Windows.Forms
+
+        let common = loc "WindowsShortcuts.common"
+        let screenOcr = loc "WindowsShortcuts.screenOcr"
+        let find = loc "WindowsShortcuts.find"
+        let private key chord text = false,chord,text
+        let private win chord text = true,chord,text
+
+        let maximizeWindow = loc "WindowsShortcuts.maximizeWindow"
+        let restoreOrMinimize = loc "WindowsShortcuts.restoreOrMinimize"
+        let moveMonitorRight = loc "WindowsShortcuts.moveMonitorRight"
+        let moveMonitorLeft = loc "WindowsShortcuts.moveMonitorLeft"
+        let groups =
+            [|
+                loc "WindowsShortcuts.groups.0", [|
+                    key Keys.LWin (loc "WindowsShortcuts.groups.1")
+                    key (Keys.Control ||| Keys.Escape)
+                        (loc "WindowsShortcuts.groups.2")
+                    key (Keys.Alt ||| Keys.Escape)
+                        (loc "WindowsShortcuts.groups.3")
+                    key (Keys.Alt ||| Keys.F4)
+                        (loc "WindowsShortcuts.groups.4")
+                    key (Keys.Alt ||| Keys.Space)
+                        (loc "WindowsShortcuts.groups.5")
+                    key (Keys.Control ||| Keys.Alt ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.6")
+                    key (Keys.Alt ||| Keys.Left)
+                        (loc "WindowsShortcuts.groups.7")
+                    key (Keys.Alt ||| Keys.Right)
+                        (loc "WindowsShortcuts.groups.8")
+                    key (Keys.Alt ||| Keys.PageUp)
+                        (loc "WindowsShortcuts.groups.9")
+                    key (Keys.Alt ||| Keys.PageDown)
+                        (loc "WindowsShortcuts.groups.10")
+                    key (Keys.Alt ||| Keys.PrintScreen)
+                        (loc "WindowsShortcuts.groups.11")
+                    key Keys.PrintScreen
+                        (loc "WindowsShortcuts.groups.12")
+                    key (Keys.Alt ||| Keys.A)
+                        (loc "WindowsShortcuts.groups.13")
+                    key (Keys.Control ||| Keys.Alt ||| Keys.Insert)
+                        (loc "WindowsShortcuts.groups.14")
+                    key (Keys.Control ||| Keys.F4)
+                        (loc "WindowsShortcuts.groups.15")
+                    key (Keys.Control ||| Keys.F5)
+                        (loc "WindowsShortcuts.groups.16")
+                    key (Keys.Control ||| Keys.R)
+                        (loc "WindowsShortcuts.groups.17")
+                    key Keys.F5 (loc "WindowsShortcuts.groups.18")
+                    key Keys.Escape (loc "WindowsShortcuts.groups.19")
+                    key Keys.F6 (loc "WindowsShortcuts.groups.20")
+                    key Keys.F10 (loc "WindowsShortcuts.groups.21")
+                    key (Keys.Control ||| Keys.ShiftKey)
+                        (loc "WindowsShortcuts.groups.22")
+                    key (Keys.Control ||| Keys.Space)
+                        (loc "WindowsShortcuts.groups.23")
+                    win Keys.A (loc "WindowsShortcuts.groups.24")
+                    win (Keys.Shift ||| Keys.A)
+                        (loc "WindowsShortcuts.groups.25")
+                    win (Keys.Alt ||| Keys.B)
+                        (loc "WindowsShortcuts.groups.26")
+                    win Keys.C (loc "WindowsShortcuts.groups.27")
+                    win (Keys.Alt ||| Keys.D)
+                        (loc "WindowsShortcuts.groups.28")
+                    win (Keys.Alt ||| Keys.Down)
+                        (loc "WindowsShortcuts.groups.29")
+                    win (Keys.Alt ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.30")
+                    win (Keys.Alt ||| Keys.H)
+                        (loc "WindowsShortcuts.groups.31")
+                    win (Keys.Alt ||| Keys.K)
+                        (loc "WindowsShortcuts.groups.32")
+                    win Keys.Oemcomma
+                        (loc "WindowsShortcuts.groups.33")
+                    win (Keys.Control ||| Keys.C)
+                        (loc "WindowsShortcuts.groups.34")
+                    win (Keys.Control ||| Keys.Enter)
+                        (loc "WindowsShortcuts.groups.35")
+                    win (Keys.Control ||| Keys.F)
+                        (loc "WindowsShortcuts.groups.36")
+                    win (Keys.Control ||| Keys.Q)
+                        (loc "WindowsShortcuts.groups.37")
+                    win (Keys.Control ||| Keys.Shift ||| Keys.B)
+                        (loc "WindowsShortcuts.groups.38")
+                    win (Keys.Control ||| Keys.Space)
+                        (loc "WindowsShortcuts.groups.39")
+                    win (Keys.Control ||| Keys.V)
+                        (loc "WindowsShortcuts.groups.40")
+                    true,Keys.Down,restoreOrMinimize
+                    win Keys.Escape (loc "WindowsShortcuts.groups.41")
+                    win Keys.F (loc "WindowsShortcuts.groups.42")
+                    win Keys.OemQuestion
+                        (loc "WindowsShortcuts.groups.43")
+                    win Keys.G (loc "WindowsShortcuts.groups.44")
+                    win Keys.H (loc "WindowsShortcuts.groups.45")
+                    win Keys.Home (loc "WindowsShortcuts.groups.46")
+                    win Keys.J (loc "WindowsShortcuts.groups.47")
+                    win Keys.K (loc "WindowsShortcuts.groups.48")
+                    win Keys.L (loc "WindowsShortcuts.groups.49")
+                    win Keys.M (loc "WindowsShortcuts.groups.50")
+                    win Keys.OemMinus
+                        (loc "WindowsShortcuts.groups.51")
+                    win Keys.N (loc "WindowsShortcuts.groups.52")
+                    win Keys.O (loc "WindowsShortcuts.groups.53")
+                    win Keys.P (loc "WindowsShortcuts.groups.54")
+                    win Keys.Pause (loc "WindowsShortcuts.groups.55")
+                    win Keys.OemPeriod
+                        (loc "WindowsShortcuts.groups.56")
+                    win Keys.OemSemicolon
+                        (loc "WindowsShortcuts.groups.57")
+                    win Keys.Oemplus
+                        (loc "WindowsShortcuts.groups.58")
+                    win Keys.PrintScreen
+                        (loc "WindowsShortcuts.groups.59")
+                    win Keys.Q (loc "WindowsShortcuts.groups.60")
+                    win (Keys.Shift ||| Keys.Down)
+                        (loc "WindowsShortcuts.groups.61")
+                    win (Keys.Shift ||| Keys.Enter)
+                        (loc "WindowsShortcuts.groups.62")
+                    true,(Keys.Shift ||| Keys.Left),moveMonitorLeft
+                    true,(Keys.Shift ||| Keys.Right),moveMonitorRight
+                    win (Keys.Shift ||| Keys.M)
+                        (loc "WindowsShortcuts.groups.63")
+                    win (Keys.Shift ||| Keys.R)
+                        (loc "WindowsShortcuts.groups.64")
+                    win (Keys.Shift ||| Keys.T)
+                        (loc "WindowsShortcuts.groups.65")
+                    win (Keys.Shift ||| Keys.Space)
+                        (loc "WindowsShortcuts.groups.66")
+                    win (Keys.Shift ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.67")
+                    win (Keys.Shift ||| Keys.V)
+                        (loc "WindowsShortcuts.groups.68")
+                    win Keys.Space (loc "WindowsShortcuts.groups.69")
+                    win Keys.U (loc "WindowsShortcuts.groups.70")
+                    true,Keys.Up,maximizeWindow
+                    win Keys.W (loc "WindowsShortcuts.groups.71")
+                    win Keys.X (loc "WindowsShortcuts.groups.72")
+                    win Keys.Y (loc "WindowsShortcuts.groups.73")
+                    win Keys.Z (loc "WindowsShortcuts.groups.74")
+                |]
+                loc "WindowsShortcuts.groups.75", [|
+                    key Keys.Back (loc "WindowsShortcuts.groups.76")
+                    key Keys.Delete (loc "WindowsShortcuts.groups.77")
+                    key (Keys.Control ||| Keys.A)
+                        (loc "WindowsShortcuts.groups.78")
+                    key (Keys.Control ||| Keys.B)
+                        (loc "WindowsShortcuts.groups.79")
+                    key (Keys.Control ||| Keys.I)
+                        (loc "WindowsShortcuts.groups.80")
+                    key (Keys.Control ||| Keys.U)
+                        (loc "WindowsShortcuts.groups.81")
+                    key (Keys.Control ||| Keys.Back)
+                        (loc "WindowsShortcuts.groups.82")
+                    key (Keys.Control ||| Keys.Delete)
+                        (loc "WindowsShortcuts.groups.83")
+                    key (Keys.Control ||| Keys.Left)
+                        (loc "WindowsShortcuts.groups.84")
+                    key (Keys.Control ||| Keys.Right)
+                        (loc "WindowsShortcuts.groups.85")
+                    key (Keys.Control ||| Keys.Down)
+                        (loc "WindowsShortcuts.groups.86")
+                    key (Keys.Control ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.87")
+                    key (Keys.Control ||| Keys.Home)
+                        (loc "WindowsShortcuts.groups.88")
+                    key (Keys.Control ||| Keys.End)
+                        (loc "WindowsShortcuts.groups.89")
+                    key (Keys.Control ||| Keys.F)
+                        (loc "WindowsShortcuts.groups.90")
+                    key (Keys.Control ||| Keys.H)
+                        (loc "WindowsShortcuts.groups.91")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.V)
+                        (loc "WindowsShortcuts.groups.92")
+                    key (Keys.Control ||| Keys.Insert)
+                        (loc "WindowsShortcuts.groups.93")
+                    key (Keys.Shift ||| Keys.Insert)
+                        (loc "WindowsShortcuts.groups.94")
+                    key (Keys.Control ||| Keys.X)
+                        (loc "WindowsShortcuts.groups.95")
+                    key (Keys.Control ||| Keys.Y)
+                        (loc "WindowsShortcuts.groups.96")
+                    key Keys.Down (loc "WindowsShortcuts.groups.97")
+                    key Keys.Up (loc "WindowsShortcuts.groups.98")
+                    key Keys.Left (loc "WindowsShortcuts.groups.99")
+                    key Keys.Right (loc "WindowsShortcuts.groups.100")
+                    key Keys.Home (loc "WindowsShortcuts.groups.101")
+                    key Keys.End (loc "WindowsShortcuts.groups.102")
+                    key Keys.PageDown
+                        (loc "WindowsShortcuts.groups.103")
+                    key Keys.PageUp (loc "WindowsShortcuts.groups.104")
+                    key Keys.Tab (loc "WindowsShortcuts.groups.105")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Down)
+                        (loc "WindowsShortcuts.groups.106")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.107")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.End)
+                        (loc "WindowsShortcuts.groups.108")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Home)
+                        (loc "WindowsShortcuts.groups.109")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Left)
+                        (loc "WindowsShortcuts.groups.110")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Right)
+                        (loc "WindowsShortcuts.groups.111")
+                    key (Keys.Shift ||| Keys.Down)
+                        (loc "WindowsShortcuts.groups.112")
+                    key (Keys.Shift ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.113")
+                    key (Keys.Shift ||| Keys.End)
+                        (loc "WindowsShortcuts.groups.114")
+                    key (Keys.Shift ||| Keys.Home)
+                        (loc "WindowsShortcuts.groups.115")
+                    key (Keys.Shift ||| Keys.Left)
+                        (loc "WindowsShortcuts.groups.116")
+                    key (Keys.Shift ||| Keys.Right)
+                        (loc "WindowsShortcuts.groups.117")
+                    key (Keys.Shift ||| Keys.PageDown)
+                        (loc "WindowsShortcuts.groups.118")
+                    key (Keys.Shift ||| Keys.PageUp)
+                        (loc "WindowsShortcuts.groups.119")
+                |]
+                loc "WindowsShortcuts.groups.120", [|
+                    key (Keys.Alt ||| Keys.D)
+                        (loc "WindowsShortcuts.groups.121")
+                    key (Keys.Control ||| Keys.L)
+                        (loc "WindowsShortcuts.groups.122")
+                    key (Keys.Alt ||| Keys.Enter)
+                        (loc "WindowsShortcuts.groups.123")
+                    key (Keys.Alt ||| Keys.Left)
+                        (loc "WindowsShortcuts.groups.124")
+                    key Keys.Back (loc "WindowsShortcuts.groups.125")
+                    key (Keys.Alt ||| Keys.Right)
+                        (loc "WindowsShortcuts.groups.126")
+                    key (Keys.Alt ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.127")
+                    key (Keys.Alt ||| Keys.P)
+                        (loc "WindowsShortcuts.groups.128")
+                    key (Keys.Alt ||| Keys.Shift ||| Keys.P)
+                        (loc "WindowsShortcuts.groups.129")
+                    key (Keys.Control ||| Keys.D)
+                        (loc "WindowsShortcuts.groups.130")
+                    key Keys.Delete (loc "WindowsShortcuts.groups.131")
+                    key (Keys.Shift ||| Keys.Delete)
+                        (loc "WindowsShortcuts.groups.132")
+                    key (Keys.Control ||| Keys.E)
+                        (loc "WindowsShortcuts.groups.133")
+                    key (Keys.Control ||| Keys.F)
+                        (loc "WindowsShortcuts.groups.134")
+                    key Keys.F3 (loc "WindowsShortcuts.groups.135")
+                    key (Keys.Control ||| Keys.N)
+                        (loc "WindowsShortcuts.groups.136")
+                    key (Keys.Control ||| Keys.Add)
+                        (loc "WindowsShortcuts.groups.137")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.E)
+                        (loc "WindowsShortcuts.groups.138")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.N)
+                        (loc "WindowsShortcuts.groups.139")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.140")
+                    key (Keys.Control ||| Keys.T)
+                        (loc "WindowsShortcuts.groups.141")
+                    key (Keys.Control ||| Keys.W)
+                        (loc "WindowsShortcuts.groups.142")
+                    key (Keys.Control ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.143")
+                    key Keys.End (loc "WindowsShortcuts.groups.144")
+                    key Keys.Home (loc "WindowsShortcuts.groups.145")
+                    key Keys.F2 (loc "WindowsShortcuts.groups.146")
+                    key Keys.F4 (loc "WindowsShortcuts.groups.147")
+                    key Keys.F5 (loc "WindowsShortcuts.groups.148")
+                    key Keys.F6 (loc "WindowsShortcuts.groups.149")
+                    key Keys.F11 (loc "WindowsShortcuts.groups.150")
+                    key Keys.Left (loc "WindowsShortcuts.groups.151")
+                    key Keys.Right (loc "WindowsShortcuts.groups.152")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key (Keys.Shift ||| direction)
+                            (loc "WindowsShortcuts.groups.153")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key (Keys.Control ||| direction)
+                            (loc "WindowsShortcuts.groups.154")
+                    key (Keys.Shift ||| Keys.F10)
+                        (loc "WindowsShortcuts.groups.155")
+                    key Keys.Multiply
+                        (loc "WindowsShortcuts.groups.156")
+                    key Keys.Add (loc "WindowsShortcuts.groups.157")
+                    key Keys.Subtract
+                        (loc "WindowsShortcuts.groups.158")
+                    for number in 1..9 do
+                        key (Keys.Control ||| enum<Keys>(int Keys.D0 + number))
+                            ({ en= $"Switch to tab {number}"; zh= $"切换到第 {number} 个标签页"; zhHant= $"切換到第 {number} 個分頁"; es= $"Ir a la pestaña {number}";
+                               fr= $"Passer à l’onglet {number}"; de= $"Zu Tab {number} wechseln"; pt= $"Ir para a aba {number}";
+                               it= $"Passa alla scheda {number}"; ru= $"Перейти на вкладку {number}"; hi= $"टैब {number} पर जाएँ";
+                               id= $"Beralih ke tab {number}"; vi= $"Chuyển đến thẻ {number}"; tr= $"{number}. sekmeye geç";
+                               pl= $"Przejdź do karty {number}"; nl= $"Naar tabblad {number}"; th= $"ไปที่แท็บ {number}";
+                               uk= $"Перейти до вкладки {number}"; ja= $"{number} 番目のタブに切り替える"; ko= $"{number}번째 탭으로 전환";
+                               ar= $"التبديل إلى علامة التبويب {number}" } |> inlineLoc)
+                    for number in 1..9 do
+                        key (Keys.Control ||| Keys.Shift ||| enum<Keys>(int Keys.D0 + number))
+                            ({ en= $"Use folder view {number}"; zh= $"使用文件夹视图 {number}"; zhHant= $"使用資料夾檢視 {number}";
+                               es= $"Usar la vista de carpeta {number}"; fr= $"Utiliser l’affichage de dossier {number}";
+                               de= $"Ordneransicht {number} verwenden"; pt= $"Usar o modo de exibição de pasta {number}";
+                               it= $"Usa la visualizzazione cartella {number}"; ru= $"Выбрать вид папки {number}";
+                               hi= $"फ़ोल्डर दृश्य {number} चुनें"; id= $"Gunakan tampilan folder {number}"; vi= $"Dùng chế độ xem thư mục {number}";
+                               tr= $"{number}. klasör görünümünü kullan"; pl= $"Użyj widoku folderu {number}"; nl= $"Mapweergave {number} gebruiken";
+                               th= $"ใช้มุมมองโฟลเดอร์แบบที่ {number}"; uk= $"Вибрати подання папки {number}"; ja= $"フォルダーの表示形式を {number} 番に切り替える";
+                               ko= $"폴더 보기 방식 {number}번 사용"; ar= $"استخدام طريقة عرض المجلد {number}" } |> inlineLoc)
+                |]
+                loc "WindowsShortcuts.groups.159", [|
+                    win (Keys.Control ||| Keys.D)
+                        (loc "WindowsShortcuts.groups.160")
+                    win (Keys.Control ||| Keys.Right)
+                        (loc "WindowsShortcuts.groups.161")
+                    win (Keys.Control ||| Keys.Left)
+                        (loc "WindowsShortcuts.groups.162")
+                    win (Keys.Control ||| Keys.F4)
+                        (loc "WindowsShortcuts.groups.163")
+                |]
+                loc "WindowsShortcuts.groups.164", [|
+                    win Keys.B (loc "WindowsShortcuts.groups.165")
+                    win Keys.T (loc "WindowsShortcuts.groups.166")
+                    win (Keys.Shift ||| Keys.T)
+                        (loc "WindowsShortcuts.groups.167")
+                    win (Keys.Alt ||| Keys.Enter)
+                        (loc "WindowsShortcuts.groups.168")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key (Keys.Alt ||| Keys.Shift ||| direction)
+                            (loc "WindowsShortcuts.groups.169")
+                    for number in 1..10 do
+                        win (enum<Keys>(int Keys.D0 + number % 10))
+                            ({ en= $"Open or switch to taskbar app {number}"; zh= $"打开或切换到任务栏第 {number} 个应用"; zhHant= $"開啟工作列上的第 {number} 個應用程式或切換至該程式";
+                               es= $"Abrir la aplicación {number} de la barra de tareas o cambiar a ella";
+                               fr= $"Ouvrir l’application n° {number} de la barre des tâches ou y accéder";
+                               de= $"App an Position {number} der Taskleiste öffnen oder zu ihr wechseln";
+                               pt= $"Abrir o aplicativo na posição {number} da barra de tarefas ou alternar para ele";
+                               it= $"Apri l’app in posizione {number} sulla barra delle applicazioni o passa a essa";
+                               ru= $"Открыть приложение № {number} на панели задач или переключиться на него";
+                               hi= $"टास्कबार पर स्थान {number} का ऐप खोलें या उस पर स्विच करें"; id= $"Buka atau beralih ke aplikasi nomor {number} di taskbar";
+                               vi= $"Mở hoặc chuyển đến ứng dụng thứ {number} trên thanh tác vụ"; tr= $"Görev çubuğundaki {number}. uygulamayı aç veya bu uygulamaya geç";
+                               pl= $"Otwórz aplikację na pozycji {number} na pasku zadań lub przełącz się do niej";
+                               nl= $"App {number} op de taakbalk openen of ernaar overschakelen"; th= $"เปิดหรือสลับไปยังแอปลำดับที่ {number} บนแถบงาน";
+                               uk= $"Відкрити програму № {number} на панелі завдань або перемкнутися на неї"; ja= $"タスクバーの {number} 番目のアプリを開くか、そのアプリに切り替える";
+                               ko= $"작업 표시줄의 {number}번째 앱 열기 또는 해당 앱으로 전환"; ar= $"فتح التطبيق رقم {number} على شريط المهام أو التبديل إليه" } |> inlineLoc)
+                    for number in 1..10 do
+                        win (Keys.Shift ||| enum<Keys>(int Keys.D0 + number % 10))
+                            ({ en= $"Start another instance of taskbar app {number}"; zh= $"为任务栏第 {number} 个应用启动新实例"; zhHant= $"為工作列上的第 {number} 個應用程式啟動新執行個體";
+                               es= $"Iniciar otra instancia de la aplicación {number} de la barra de tareas";
+                               fr= $"Lancer une autre instance de l’application n° {number} de la barre des tâches";
+                               de= $"Weitere Instanz der App an Position {number} der Taskleiste starten";
+                               pt= $"Iniciar outra instância do aplicativo na posição {number} da barra de tarefas";
+                               it= $"Avvia un’altra istanza dell’app in posizione {number} sulla barra delle applicazioni";
+                               ru= $"Запустить ещё один экземпляр приложения № {number} на панели задач"; hi= $"टास्कबार पर स्थान {number} वाले ऐप की एक और प्रति चलाएँ";
+                               id= $"Jalankan instans lain dari aplikasi nomor {number} di taskbar"; vi= $"Mở thêm một phiên của ứng dụng thứ {number} trên thanh tác vụ";
+                               tr= $"Görev çubuğundaki {number}. uygulamanın yeni bir örneğini başlat";
+                               pl= $"Uruchom kolejne wystąpienie aplikacji na pozycji {number} na pasku zadań";
+                               nl= $"Een extra exemplaar van app {number} op de taakbalk starten"; th= $"เปิดแอปลำดับที่ {number} บนแถบงานอีกหนึ่งอินสแตนซ์";
+                               uk= $"Запустити ще один екземпляр програми № {number} на панелі завдань"; ja= $"タスクバーの {number} 番目のアプリをもう1つ起動";
+                               ko= $"작업 표시줄의 {number}번째 앱을 새 인스턴스로 실행"; ar= $"تشغيل مثيل آخر للتطبيق رقم {number} على شريط المهام" } |> inlineLoc)
+                    for number in 1..10 do
+                        win (Keys.Control ||| enum<Keys>(int Keys.D0 + number % 10))
+                            ({ en= $"Last active window of taskbar app {number}"; zh= $"切换到任务栏第 {number} 个应用上次使用的窗口";
+                               zhHant= $"切換至工作列上第 {number} 個應用程式上次使用的視窗"; es= $"Ir a la última ventana activa de la aplicación {number} de la barra de tareas";
+                               fr= $"Revenir à la dernière fenêtre active de l’application n° {number} de la barre des tâches";
+                               de= $"Zum zuletzt aktiven Fenster der App an Position {number} der Taskleiste wechseln";
+                               pt= $"Ir para a última janela ativa do aplicativo na posição {number} da barra de tarefas";
+                               it= $"Passa all’ultima finestra attiva dell’app in posizione {number} sulla barra delle applicazioni";
+                               ru= $"Перейти к последнему активному окну приложения № {number} на панели задач"; hi= $"टास्कबार पर स्थान {number} वाले ऐप की पिछली सक्रिय विंडो पर जाएँ";
+                               id= $"Beralih ke jendela yang terakhir aktif dari aplikasi nomor {number} di taskbar";
+                               vi= $"Chuyển đến cửa sổ hoạt động gần nhất của ứng dụng thứ {number} trên thanh tác vụ";
+                               tr= $"Görev çubuğundaki {number}. uygulamanın son etkin penceresine geç"; pl= $"Przejdź do ostatnio aktywnego okna aplikacji na pozycji {number} na pasku zadań";
+                               nl= $"Naar het laatst actieve venster van app {number} op de taakbalk gaan";
+                               th= $"สลับไปยังหน้าต่างที่ใช้งานล่าสุดของแอปลำดับที่ {number} บนแถบงาน";
+                               uk= $"Перейти до останнього активного вікна програми № {number} на панелі завдань"; ja= $"タスクバーの {number} 番目のアプリで最後に使ったウィンドウに切り替える";
+                               ko= $"작업 표시줄의 {number}번째 앱에서 마지막으로 사용한 창으로 전환"; ar= $"التبديل إلى آخر نافذة نشطة للتطبيق رقم {number} على شريط المهام" } |> inlineLoc)
+                    for number in 1..10 do
+                        win (Keys.Alt ||| enum<Keys>(int Keys.D0 + number % 10))
+                            ({ en= $"Jump list for taskbar app {number}"; zh= $"打开任务栏第 {number} 个应用的跳转列表"; zhHant= $"開啟工作列上第 {number} 個應用程式的捷徑清單";
+                               es= $"Abrir la lista de accesos directos de la aplicación {number} de la barra de tareas";
+                               fr= $"Ouvrir la liste de raccourcis de l’application n° {number} de la barre des tâches";
+                               de= $"Sprungliste der App an Position {number} der Taskleiste öffnen"; pt= $"Abrir a lista de atalhos do aplicativo na posição {number} da barra de tarefas";
+                               it= $"Apri la Jump List dell’app in posizione {number} sulla barra delle applicazioni";
+                               ru= $"Открыть список переходов приложения № {number} на панели задач"; hi= $"टास्कबार पर स्थान {number} वाले ऐप की जंप सूची खोलें";
+                               id= $"Buka daftar lompat aplikasi nomor {number} di taskbar"; vi= $"Mở danh sách nhảy của ứng dụng thứ {number} trên thanh tác vụ";
+                               tr= $"Görev çubuğundaki {number}. uygulamanın atlama listesini aç"; pl= $"Otwórz listę szybkiego dostępu aplikacji na pozycji {number} na pasku zadań";
+                               nl= $"Jumplist van app {number} op de taakbalk openen"; th= $"เปิดรายการทางลัดของแอปลำดับที่ {number} บนแถบงาน";
+                               uk= $"Відкрити список переходів програми № {number} на панелі завдань"; ja= $"タスクバーの {number} 番目のアプリのジャンプ リストを開く";
+                               ko= $"작업 표시줄의 {number}번째 앱 점프 목록 열기"; ar= $"فتح قائمة الانتقال للتطبيق رقم {number} على شريط المهام" } |> inlineLoc)
+                    for number in 1..10 do
+                        win (Keys.Control ||| Keys.Shift ||| enum<Keys>(int Keys.D0 + number % 10))
+                            ({ en= $"Start a new elevated instance of taskbar app {number}"; zh= $"以管理员身份启动任务栏第 {number} 个应用的新实例";
+                               zhHant= $"以系統管理員身分啟動工作列上第 {number} 個應用程式的新執行個體"; es= $"Iniciar como administrador una nueva instancia de la aplicación {number} de la barra de tareas";
+                               fr= $"Lancer une nouvelle instance de l’application n° {number} de la barre des tâches en tant qu’administrateur";
+                               de= $"Neue Instanz der App an Position {number} der Taskleiste als Administrator starten";
+                               pt= $"Iniciar como administrador uma nova instância do aplicativo na posição {number} da barra de tarefas";
+                               it= $"Avvia come amministratore una nuova istanza dell’app in posizione {number} sulla barra delle applicazioni";
+                               ru= $"Запустить новый экземпляр приложения № {number} на панели задач от имени администратора";
+                               hi= $"टास्कबार पर स्थान {number} वाले ऐप की नई प्रति व्यवस्थापक के रूप में चलाएँ"; id= $"Jalankan instans baru aplikasi nomor {number} di taskbar sebagai administrator";
+                               vi= $"Mở phiên mới của ứng dụng thứ {number} trên thanh tác vụ với quyền quản trị viên";
+                               tr= $"Görev çubuğundaki {number}. uygulamanın yeni bir örneğini yönetici olarak başlat";
+                               pl= $"Uruchom jako administrator nowe wystąpienie aplikacji na pozycji {number} na pasku zadań"; nl= $"Nieuw exemplaar van app {number} op de taakbalk als administrator starten";
+                               th= $"เปิดแอปลำดับที่ {number} บนแถบงานในอินสแตนซ์ใหม่ในฐานะผู้ดูแลระบบ"; uk= $"Запустити новий екземпляр програми № {number} на панелі завдань від імені адміністратора";
+                               ja= $"タスクバーの {number} 番目のアプリを管理者として新たに起動"; ko= $"작업 표시줄의 {number}번째 앱을 관리자 권한으로 새 인스턴스에서 실행"; ar= $"تشغيل مثيل جديد للتطبيق رقم {number} على شريط المهام كمسؤول" } |> inlineLoc)
+                |]
+                loc "WindowsShortcuts.groups.170", [|
+                    key (Keys.Control ||| Keys.C)
+                        (loc "WindowsShortcuts.groups.171")
+                    key (Keys.Control ||| Keys.Insert)
+                        (loc "WindowsShortcuts.groups.172")
+                    key (Keys.Control ||| Keys.V)
+                        (loc "WindowsShortcuts.groups.173")
+                    key (Keys.Shift ||| Keys.Insert)
+                        (loc "WindowsShortcuts.groups.174")
+                    key (Keys.Control ||| Keys.M)
+                        (loc "WindowsShortcuts.groups.175")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key (Keys.Alt ||| direction)
+                            (loc "WindowsShortcuts.groups.176")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key direction
+                            (loc "WindowsShortcuts.groups.177")
+                    key Keys.PageUp (loc "WindowsShortcuts.groups.178")
+                    key Keys.PageDown
+                        (loc "WindowsShortcuts.groups.179")
+                    key (Keys.Control ||| Keys.Home)
+                        (loc "WindowsShortcuts.groups.180")
+                    key (Keys.Control ||| Keys.End)
+                        (loc "WindowsShortcuts.groups.181")
+                    key (Keys.Control ||| Keys.Home)
+                        (loc "WindowsShortcuts.groups.182")
+                    key (Keys.Control ||| Keys.End)
+                        (loc "WindowsShortcuts.groups.183")
+                    key (Keys.Control ||| Keys.Up)
+                        (loc "WindowsShortcuts.groups.184")
+                    key (Keys.Control ||| Keys.Down)
+                        (loc "WindowsShortcuts.groups.185")
+                    win Keys.OemMinus
+                        (loc "WindowsShortcuts.groups.186")
+                    win (Keys.Shift ||| Keys.OemMinus)
+                        (loc "WindowsShortcuts.groups.187")
+                |]
+                loc "WindowsShortcuts.groups.188", [|
+                    key Keys.Left (loc "WindowsShortcuts.groups.189")
+                    key Keys.Right (loc "WindowsShortcuts.groups.190")
+                |]
+                loc "WindowsShortcuts.groups.191", [|
+                    key Keys.F4 (loc "WindowsShortcuts.groups.192")
+                    key (Keys.Control ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.193")
+                    key (Keys.Control ||| Keys.Shift ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.194")
+                    for number in 1..9 do
+                        key (Keys.Control ||| enum<Keys>(int Keys.D0 + number))
+                            ({ en= $"Open dialog tab {number}"; zh= $"打开对话框中的第 {number} 个标签页"; zhHant= $"開啟對話方塊中的第 {number} 個分頁";
+                               es= $"Abrir la pestaña {number} del cuadro de diálogo"; fr= $"Ouvrir l’onglet n° {number} de la boîte de dialogue";
+                               de= $"Registerkarte {number} im Dialogfeld öffnen"; pt= $"Abrir a guia {number} da caixa de diálogo"; it= $"Apri la scheda {number} della finestra di dialogo";
+                               ru= $"Открыть вкладку № {number} диалогового окна"; hi= $"संवाद बॉक्स में टैब {number} खोलें"; id= $"Buka tab {number} di kotak dialog";
+                               vi= $"Mở thẻ thứ {number} trong hộp thoại"; tr= $"İletişim kutusundaki {number}. sekmeyi aç"; pl= $"Otwórz kartę nr {number} w oknie dialogowym";
+                               nl= $"Tabblad {number} in het dialoogvenster openen"; th= $"เปิดแท็บที่ {number} ในกล่องโต้ตอบ"; uk= $"Відкрити вкладку № {number} у діалоговому вікні";
+                               ja= $"ダイアログの {number} 番目のタブを開く"; ko= $"대화 상자의 {number}번째 탭 열기"; ar= $"فتح علامة التبويب رقم {number} في مربع الحوار" } |> inlineLoc)
+                    key Keys.Tab (loc "WindowsShortcuts.groups.195")
+                    key (Keys.Shift ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.196")
+                    key Keys.Space (loc "WindowsShortcuts.groups.197")
+                    key Keys.Back (loc "WindowsShortcuts.groups.198")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key direction
+                            (loc "WindowsShortcuts.groups.199")
+                    for letter in 'A'..'Z' do
+                        key (Keys.Alt ||| enum<Keys>(int letter))
+                            ({ en= $"Activate underlined access key {letter}"; zh= $"激活带下划线的访问键 {letter}"; zhHant= $"啟用加底線的便捷鍵 {letter}";
+                               es= $"Activar la tecla de acceso subrayada {letter}"; fr= $"Activer la touche d’accès soulignée {letter}";
+                               de= $"Unterstrichene Zugriffstaste {letter} aktivieren"; pt= $"Ativar a tecla de acesso sublinhada {letter}";
+                               it= $"Attiva il tasto di scelta sottolineato {letter}"; ru= $"Использовать клавишу доступа с подчёркнутой буквой {letter}";
+                               hi= $"रेखांकित ऐक्सेस कुंजी {letter} सक्रिय करें"; id= $"Aktifkan tombol akses bergaris bawah {letter}"; vi= $"Kích hoạt phím truy nhập được gạch chân {letter}";
+                               tr= $"Altı çizili erişim tuşunu etkinleştir ({letter})"; pl= $"Użyj podkreślonego klawisza dostępu {letter}";
+                               nl= $"Onderstreepte toegangstoets {letter} activeren"; th= $"เปิดใช้งานแป้นการเข้าถึงที่ขีดเส้นใต้ {letter}";
+                               uk= $"Скористатися клавішею доступу з підкресленою літерою {letter}"; ja= $"下線付きのアクセスキー {letter} を実行"; ko= $"밑줄이 표시된 선택키 {letter} 사용";
+                               ar= $"تفعيل مفتاح الوصول المسطّر {letter}" } |> inlineLoc)
+                |]
+                loc "WindowsShortcuts.groups.200", [|
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key direction
+                            (loc "WindowsShortcuts.groups.201")
+                    key Keys.Back (loc "WindowsShortcuts.groups.202")
+                    key Keys.Enter (loc "WindowsShortcuts.groups.203")
+                    key Keys.Space (loc "WindowsShortcuts.groups.204")
+                    key (Keys.Shift ||| Keys.Tab)
+                        (loc "WindowsShortcuts.groups.205")
+                    key Keys.Tab (loc "WindowsShortcuts.groups.206")
+                |]
+                loc "WindowsShortcuts.groups.207", [|
+                    win Keys.C (loc "WindowsShortcuts.groups.208")
+                    win (Keys.Shift ||| Keys.C)
+                        (loc "WindowsShortcuts.groups.209")
+                    win (Keys.Control ||| Keys.V)
+                        (loc "WindowsShortcuts.groups.210")
+                    win Keys.Z (loc "WindowsShortcuts.groups.211")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key (Keys.Alt ||| Keys.Shift ||| direction)
+                            (loc "WindowsShortcuts.groups.212")
+                    for direction in [Keys.Left; Keys.Right; Keys.Up; Keys.Down] do
+                        key (Keys.Control ||| Keys.Shift ||| direction)
+                            (loc "WindowsShortcuts.groups.213")
+                |]
+            |]
+
+    module WindowsCommands =
+        let quickAdd = loc "WindowsCommands.quickAdd"
+        let find = loc "WindowsCommands.find"
+        let private entry target args text = target,args,text
+        let groups =
+            [| loc "WindowsCommands.groups.0", [|
+                   entry "calc.exe" ""
+                       (loc "WindowsCommands.groups.1")
+                   entry "notepad.exe" ""
+                       (loc "WindowsCommands.groups.2")
+                   entry "SnippingTool.exe" ""
+                       (loc "WindowsCommands.groups.3")
+                   entry "mspaint.exe" ""
+                       (loc "WindowsCommands.groups.4")
+                   entry "charmap.exe" ""
+                       (loc "WindowsCommands.groups.5")
+                   entry "explorer.exe" ""
+                       (loc "WindowsCommands.groups.6")
+                   entry "explorer.exe" "shell:Downloads"
+                       (loc "WindowsCommands.groups.7")
+                   entry "explorer.exe" "shell:RecycleBinFolder"
+                       (loc "WindowsCommands.groups.8") |]
+               loc "WindowsCommands.groups.9", [|
+                   entry "taskmgr.exe" ""
+                       (loc "WindowsCommands.groups.10")
+                   entry "mstsc.exe" ""
+                       (loc "WindowsCommands.groups.11")
+                   entry "control.exe" ""
+                       (loc "WindowsCommands.groups.12")
+                   entry "eventvwr.exe" ""
+                       (loc "WindowsCommands.groups.13")
+                   entry "sndvol.exe" ""
+                       (loc "WindowsCommands.groups.14")
+                   entry "resmon.exe" ""
+                       (loc "WindowsCommands.groups.15")
+                   entry "msinfo32.exe" ""
+                       (loc "WindowsCommands.groups.16")
+                   entry "magnify.exe" ""
+                       (loc "WindowsCommands.groups.17")
+                   entry "osk.exe" ""
+                       (loc "WindowsCommands.groups.18") |]
+               loc "WindowsCommands.groups.19", [|
+                   entry "ms-settings:display" ""
+                       (loc "WindowsCommands.groups.20")
+                   entry "ms-settings:sound" ""
+                       (loc "WindowsCommands.groups.21")
+                   entry "ms-settings:bluetooth" ""
+                       (loc "WindowsCommands.groups.22")
+                   entry "ms-settings:network-status" ""
+                       (loc "WindowsCommands.groups.23")
+                   entry "ms-settings:startupapps" ""
+                       (loc "WindowsCommands.groups.24")
+                   entry "ms-settings:appsfeatures" ""
+                       (loc "WindowsCommands.groups.25")
+                   entry "ms-settings:windowsupdate" ""
+                       (loc "WindowsCommands.groups.26") |]
+               loc "WindowsCommands.groups.27", [|
+                   entry "shutdown.exe" "/r /t 0"
+                       (loc "WindowsCommands.groups.28")
+                   entry "shutdown.exe" "/r /t 60"
+                       (loc "WindowsCommands.groups.29")
+                   entry "shutdown.exe" "/s /t 0"
+                       (loc "WindowsCommands.groups.30")
+                   entry "shutdown.exe" "/s /t 60"
+                       (loc "WindowsCommands.groups.31")
+                   entry "shutdown.exe" "/l"
+                       (loc "WindowsCommands.groups.32")
+                   entry "shutdown.exe" "/h"
+                       (loc "WindowsCommands.groups.33")
+                   entry "shutdown.exe" "/a"
+                       (loc "WindowsCommands.groups.34") |] |]
 
     /// The Gestures page, its add-gesture dialog and the note by the pointer.
     module MouseGestures =
-        let scopes = { en="Applies to"; zh="作用于"; zhHant="作用於"; ja="適用先"; ar="ينطبق على" }
-        let everywhere = { en="Everywhere"; zh="全局"; zhHant="全域"; ja="全体"; ar="في كل مكان" }
-        let allApps = { en="All apps"; zh="所有程序"; zhHant="所有程式"; ja="すべてのアプリ"; ar="كل التطبيقات" }
-        let addApp = { en="Add app"; zh="添加程序"; zhHant="新增程式"; ja="アプリを追加"; ar="إضافة تطبيق" }
-        let addGesture = { en="Add gesture"; zh="添加手势"; zhHant="新增手勢"; ja="ジェスチャーを追加"; ar="إضافة إيماءة" }
-        /// The link under the tiles that puts out the box to draw a gesture in, and away again.
-        let drawInstead = { en="Draw it with the mouse"; zh="用鼠标画出手势"; zhHant="用滑鼠畫出手勢"; ja="マウスで描く"; ar="ارسمها بالفأرة" }
-        let hideDrawing = { en="Hide the drawing box"; zh="收起手绘区域"; zhHant="收合手繪區域"; ja="描画エリアを閉じる"; ar="إخفاء مربع الرسم" }
+        let quickAddShortcut = loc "MouseGestures.quickAddShortcut"
+        let clipboardHistory = loc "MouseGestures.clipboardHistory"
+        let windowsSettings = loc "MouseGestures.windowsSettings"
+        let runDialog = loc "MouseGestures.runDialog"
+        let snapLeft = loc "MouseGestures.snapLeft"
+        let snapRight = loc "MouseGestures.snapRight"
+        let paste = loc "MouseGestures.paste"
+        let undo = loc "MouseGestures.undo"
+        let showDesktop = loc "MouseGestures.showDesktop"
+        let taskManager = loc "MouseGestures.taskManager"
+        let taskView = loc "MouseGestures.taskView"
+        let edgeOrCorner = loc "MouseGestures.edgeOrCorner"
+        let middleClick = loc "MouseGestures.middleClick"
+        let cornerDwell = loc "MouseGestures.cornerDwell"
+        let pickScreenPosition = loc "MouseGestures.pickScreenPosition"
+        let keyPress = loc "MouseGestures.keyPress"
+        let triggerKey = loc "MouseGestures.triggerKey"
+        let needTriggerKey = loc "MouseGestures.needTriggerKey"
+        let directions = loc "MouseGestures.directions"
+        let freehand = loc "MouseGestures.freehand"
+        let samplesLabel = loc "MouseGestures.samplesLabel"
+        let testGesture = loc "MouseGestures.testGesture"
+        let testGestureHeading = LocalizedText.dynamic (fun code -> if code="zh" then "测试手势" else testGesture.forLanguage code)
+        let testHint = loc "MouseGestures.testHint"
+        let drawSample = loc "MouseGestures.drawSample"
+        let sampleSimilarity percent =
+            { en=sprintf "%d%% similarity to saved drawings" percent; zh=sprintf "与已保存样本的相似度为 %d%%" percent;
+              zhHant=sprintf "與已儲存樣本的相似度為 %d%%" percent; es=sprintf "Similitud con los trazos guardados: %d%%" percent;
+              fr=sprintf "Similitude avec les tracés enregistrés: %d%%" percent;
+              de=sprintf "Ähnlichkeit mit gespeicherten Zeichnungen: %d%%" percent;
+              pt=sprintf "Semelhança com os desenhos salvos: %d%%" percent; it=sprintf "Somiglianza con i disegni salvati: %d%%" percent;
+              ru=sprintf "Сходство с сохранёнными рисунками: %d%%" percent; hi=sprintf "सहेजे गए चित्रों से समानता: %d%%" percent;
+              id=sprintf "Kemiripan dengan gambar tersimpan: %d%%" percent; vi=sprintf "Độ tương đồng với hình vẽ đã lưu: %d%%" percent;
+              tr=sprintf "Kayıtlı çizimlerle benzerlik: %d%%" percent; pl=sprintf "Podobieństwo do zapisanych rysunków: %d%%" percent;
+              nl=sprintf "Overeenkomst met opgeslagen tekeningen: %d%%" percent;
+              th=sprintf "ความคล้ายกับรูปวาดที่บันทึกไว้: %d%%" percent; uk=sprintf "Схожість зі збереженими малюнками: %d%%" percent;
+              ja=sprintf "保存した軌跡との類似度: %d%%" percent; ko=sprintf "저장된 그림과의 유사도: %d%%" percent;
+              ar=sprintf "نسبة التشابه مع الرسوم المحفوظة: %d%%" percent } |> inlineLoc
+        let currentGesture = loc "MouseGestures.currentGesture"
+        let trialMatch = loc "MouseGestures.trialMatch"
+        let trialOther = loc "MouseGestures.trialOther"
+        let candidateRanking = loc "MouseGestures.candidateRanking"
+        let lowMatch minimum = { en=sprintf "No match · need at least %d%%" minimum; zh=sprintf "未匹配 · 相似度需达 %d%%" minimum;
+                                 zhHant=sprintf "未找到相符的手勢 · 相似度至少需達 %d%%" minimum; es=sprintf "Sin coincidencia · mínimo: %d%%" minimum;
+                                 fr=sprintf "Aucune correspondance · minimum: %d%%" minimum; de=sprintf "Kein Treffer · mindestens: %d%%" minimum;
+                                 pt=sprintf "Sem correspondência · mínimo: %d%%" minimum; it=sprintf "Nessuna corrispondenza · minimo: %d%%" minimum;
+                                 ru=sprintf "Нет совпадений · минимум: %d%%" minimum; hi=sprintf "मेल नहीं मिला · न्यूनतम: %d%%" minimum;
+                                 id=sprintf "Tidak cocok · minimal: %d%%" minimum; vi=sprintf "Không khớp · tối thiểu: %d%%" minimum;
+                                 tr=sprintf "Eşleşme yok · en az: %d%%" minimum; pl=sprintf "Brak dopasowania · minimum: %d%%" minimum;
+                                 nl=sprintf "Geen overeenkomst · minimaal: %d%%" minimum; th=sprintf "ไม่ตรงกัน · ขั้นต่ำ: %d%%" minimum;
+                                 uk=sprintf "Немає збігів · мінімум: %d%%" minimum; ja=sprintf "一致なし · 必要な類似度: %d%%" minimum;
+                                 ko=sprintf "일치 없음 · 최소 유사도: %d%%" minimum; ar=sprintf "لا تطابق · الحد الأدنى: %d%%" minimum } |> inlineLoc
+        let ambiguousMatch = loc "MouseGestures.ambiguousMatch"
+        let trialMiss = loc "MouseGestures.trialMiss"
+        let saveAsSample = loc "MouseGestures.saveAsSample"
+        let addSample = loc "MouseGestures.addSample"
+        let removeSample = loc "MouseGestures.removeSample"
+        let similarShape = loc "MouseGestures.similarShape"
+        let recordedSamples count =
+            if count=1 then loc "MouseGestures.recordedSamples"
+            else { en=sprintf "Saved samples (%d)" count; zh=sprintf "已录入的样本（%d）" count; zhHant=sprintf "已記錄的樣本（%d）" count;
+                   es=sprintf "Muestras guardadas (%d)" count; fr=sprintf "Exemples enregistrés (%d)" count;
+                   de=sprintf "Gespeicherte Muster (%d)" count; pt=sprintf "Amostras salvas (%d)" count;
+                   it=sprintf "Esempi salvati (%d)" count; ru=sprintf "Сохранённые образцы (%d)" count; hi=sprintf "सहेजे गए नमूने (%d)" count;
+                   id=sprintf "Contoh tersimpan (%d)" count; vi=sprintf "Mẫu đã lưu (%d)" count; tr=sprintf "Kayıtlı örnekler (%d)" count;
+                   pl=sprintf "Zapisane wzory (%d)" count; nl=sprintf "Opgeslagen voorbeelden (%d)" count;
+                   th=sprintf "ตัวอย่างที่บันทึกไว้ (%d)" count; uk=sprintf "Збережені зразки (%d)" count; ja=sprintf "保存したサンプル (%d)" count;
+                   ko=sprintf "저장된 샘플 (%d)" count; ar=sprintf "النماذج المحفوظة (%d)" count } |> inlineLoc
+        let validSample = loc "MouseGestures.validSample"
+        let scopes = loc "MouseGestures.scopes"
+        let everywhere = loc "MouseGestures.everywhere"
+        let allApps = loc "MouseGestures.allApps"
+        let addApp = loc "MouseGestures.addApp"
+        let addAction = loc "MouseGestures.addAction"
         /// The dialog's title when a gesture of the list is opened in it, filled in.
-        let editGesture = { en="Edit gesture"; zh="编辑手势"; zhHant="編輯手勢"; ja="ジェスチャーを編集"; ar="تعديل الإيماءة" }
-        let gesture = { en="Gesture"; zh="手势"; zhHant="手勢"; ja="ジェスチャー"; ar="الإيماءة" }
-        let action = { en="Action"; zh="动作"; zhHant="動作"; ja="動作"; ar="الإجراء" }
-        let does = { en="Does"; zh="执行"; zhHant="執行"; ja="実行内容"; ar="ينفّذ" }
-        let commandKind = { en="Command"; zh="命令"; zhHant="命令"; ja="コマンド"; ar="أمر" }
-        let keysKind = { en="Shortcut"; zh="快捷键"; zhHant="快速鍵"; ja="ショートカット"; ar="اختصار" }
+        let editAction = loc "MouseGestures.editAction"
+        let gesture = loc "MouseGestures.gesture"
+        let action = loc "MouseGestures.action"
+        let does = loc "MouseGestures.does"
+        let commandKind = loc "MouseGestures.commandKind"
+        let shortcutSequence =
+            loc "MouseGestures.shortcutSequence"
+        let keysKind = loc "MouseGestures.keysKind"
+        let runKind = loc "MouseGestures.runKind"
         let overridesEverywhere arrows (action:string) =
-            { en=sprintf "Overrides %s for all apps: %s" arrows action; zh=sprintf "覆盖了全局的 %s：%s" arrows action
-              zhHant=sprintf "覆寫了全域的 %s：%s" arrows action
-              ja=sprintf "全体の %s を上書きします: %s" arrows action; ar=sprintf "يتجاوز %s لكل التطبيقات: %s" arrows action }
-        let removeApp (app:string) = { en=sprintf "Remove %s and its gestures" app; zh=sprintf "移除 %s 及其手势" app; zhHant=sprintf "移除 %s 及其手勢" app; ja=sprintf "%s とそのジェスチャーを削除" app; ar=sprintf "إزالة %s وإيماءاته" app }
-        let useIn (app:string) = { en=sprintf "Use gestures in %s" app; zh=sprintf "在 %s 中使用手势" app; zhHant=sprintf "在 %s 中使用手勢" app; ja=sprintf "%s でジェスチャーを使う" app; ar=sprintf "استخدام الإيماءات في %s" app }
-        let resetEverywhere = { en="Restore the default gestures for all apps"; zh="恢复默认的全局手势"; zhHant="還原預設的全域手勢"; ja="全体のジェスチャーを既定に戻す"; ar="استعادة الإيماءات الافتراضية لكل التطبيقات" }
-        let resetApp = { en="Restore this app's default gestures"; zh="恢复这个程序的默认手势"; zhHant="還原這個程式的預設手勢"; ja="このアプリのジェスチャーを既定に戻す"; ar="استعادة الإيماءات الافتراضية لهذا التطبيق" }
-        let legend = { en="Press the right button at the circle, release at the arrow"; zh="圆圈处按下右键，到箭头处松开"; zhHant="在圓圈處按下右鍵，到箭頭處放開"; ja="円で右ボタンを押し、矢印で離します"; ar="اضغط الزر الأيمن عند الدائرة وحرّره عند السهم" }
-        let holdToDrag = { en="Hold still a moment, or hold Shift, Ctrl or Alt, for the app's own right button"; zh="按住不动片刻，或按住 Shift、Ctrl、Alt，右键就交给应用"; zhHant="按住不動片刻，或按住 Shift、Ctrl、Alt，右鍵就交給應用程式"; ja="少し止めるか Shift・Ctrl・Alt を押すと、右ボタンはアプリのものになります"; ar="اثبت لحظة أو اضغط Shift أو Ctrl أو Alt ليصبح الزر الأيمن للتطبيق" }
+            { en=sprintf "In this app, %s overrides the global action “%s”." arrows action; zh=sprintf "在此应用中，%s 执行的是此处指定的动作，取代了全局动作“%s”。" arrows action
+              zhHant=sprintf "在此應用程式中，%s 會執行這裡指定的動作，取代全域動作「%s」。" arrows action;
+              es=sprintf "En esta aplicación, %s ejecuta otra acción en lugar de la acción global «%s»." arrows action;
+              fr=sprintf "Dans cette application, %s déclenche une autre action à la place de l’action globale « %s »." arrows action;
+              de=sprintf "In dieser App führt %s eine andere Aktion anstelle der globalen Aktion „%s“ aus." arrows action;
+              pt=sprintf "Neste aplicativo, %s executa outra ação no lugar da ação global “%s”." arrows action;
+              it=sprintf "In questa app, %s esegue un’altra azione al posto dell’azione globale «%s»." arrows action;
+              ru=sprintf "Только в этом приложении для %s назначено другое действие вместо глобального «%s»." arrows action;
+              hi=sprintf "सिर्फ़ इस ऐप में %s के लिए ग्लोबल कार्रवाई “%s” की जगह दूसरी कार्रवाई तय है।" arrows action;
+              id=sprintf "Di aplikasi ini, %s menjalankan tindakan lain sebagai pengganti tindakan global “%s”." arrows action;
+              vi=sprintf "Trong ứng dụng này, %s thực hiện một thao tác khác thay cho thao tác chung “%s”." arrows action;
+              tr=sprintf "Yalnızca bu uygulamada %s için “%s” genel eylemi yerine farklı bir eylem kullanılır." arrows action;
+              pl=sprintf "W tej aplikacji do %s przypisano inną akcję zamiast akcji globalnej „%s”." arrows action;
+              nl=sprintf "In deze app voert %s een andere actie uit in plaats van de algemene actie ‘%s’." arrows action;
+              th=sprintf "เฉพาะในแอปนี้ %s จะใช้การดำเนินการอื่นแทนการดำเนินการส่วนกลาง “%s”" arrows action;
+              uk=sprintf "Лише в цій програмі для %s призначено іншу дію замість глобальної «%s»." arrows action;
+              ja=sprintf "このアプリでのみ、%s には共通のアクション「%s」に代わる操作が割り当てられています。" arrows action; ar=sprintf "في هذا التطبيق فقط، حُدّد لـ %s إجراء آخر بدلًا من الإجراء العام «%s»." arrows action; ko=sprintf "이 앱에서만 %s에 공통 동작 ‘%s’ 대신 다른 동작이 지정되어 있습니다." arrows action } |> inlineLoc
+        let removeApp (app:string) = { en=sprintf "Remove %s from the list and delete its gestures" app; zh=sprintf "从列表中移除 %s 并删除为它设置的手势" app; zhHant=sprintf "從清單移除 %s 並刪除為它設定的手勢" app;
+                                       es=sprintf "Quitar %s de la lista y eliminar sus gestos" app;
+                                       fr=sprintf "Retirer %s de la liste et supprimer ses gestes" app;
+                                       de=sprintf "%s aus der Liste entfernen und zugehörige Gesten löschen" app;
+                                       pt=sprintf "Remover %s da lista e excluir seus gestos" app;
+                                       it=sprintf "Rimuovi %s dall’elenco ed elimina i suoi gesti" app;
+                                       ru=sprintf "Убрать %s из списка и удалить жесты этого приложения" app;
+                                       hi=sprintf "%s को सूची से हटाएँ और उसके जेस्चर मिटाएँ" app;
+                                       id=sprintf "Keluarkan %s dari daftar dan hapus gesturnya" app;
+                                       vi=sprintf "Xóa %s khỏi danh sách và xóa các cử chỉ riêng của ứng dụng" app;
+                                       tr=sprintf "%s uygulamasını listeden kaldır ve hareketlerini sil" app;
+                                       pl=sprintf "Usuń %s z listy i usuń gesty tej aplikacji" app;
+                                       nl=sprintf "%s uit de lijst verwijderen en de bijbehorende gebaren wissen" app;
+                                       th=sprintf "นำ %s ออกจากรายการและลบท่าทางของแอปนี้" app;
+                                       uk=sprintf "Вилучити %s зі списку й видалити жести цієї програми" app;
+                                       ja=sprintf "一覧から %s を外し、このアプリ用のジェスチャーを削除" app; ar=sprintf "إزالة %s من القائمة وحذف إيماءاته" app; ko=sprintf "목록에서 %s 앱을 제거하고 해당 앱의 제스처 삭제" app } |> inlineLoc
+        let useIn (app:string) = { en=sprintf "Use gestures in %s" app; zh=sprintf "在 %s 中使用手势" app; zhHant=sprintf "在 %s 中使用手勢" app;
+                                   es=sprintf "Usar gestos en %s" app;
+                                   fr=sprintf "Utiliser les gestes dans %s" app;
+                                   de=sprintf "Gesten in %s verwenden" app;
+                                   pt=sprintf "Usar gestos em %s" app;
+                                   it=sprintf "Usa i gesti in %s" app;
+                                   ru=sprintf "Использовать жесты в %s" app;
+                                   hi=sprintf "%s में जेस्चर इस्तेमाल करें" app;
+                                   id=sprintf "Gunakan gestur di %s" app;
+                                   vi=sprintf "Sử dụng cử chỉ trong %s" app;
+                                   tr=sprintf "%s içinde hareketleri kullan" app;
+                                   pl=sprintf "Używaj gestów w %s" app;
+                                   nl=sprintf "Gebaren gebruiken in %s" app;
+                                   th=sprintf "ใช้ท่าทางใน %s" app;
+                                   uk=sprintf "Використовувати жести в %s" app;
+                                   ja=sprintf "%s でジェスチャーを使う" app; ar=sprintf "استخدام الإيماءات في %s" app; ko=sprintf "%s에서 제스처 사용" app } |> inlineLoc
+        let resetEverywhere = loc "MouseGestures.resetEverywhere"
+        let resetApp = loc "MouseGestures.resetApp"
+        let legend = loc "MouseGestures.legend"
+        let targetWindow = loc "MouseGestures.targetWindow"
+        let holdToDrag = loc "MouseGestures.holdToDrag"
         /// By the pointer once a right press held still is given back to the app: dragging is then
         /// the app's right-drag, and letting go its menu.
-        let passedToApp = { en="Right button to the app"; zh="右键已交给应用"; zhHant="右鍵已交給應用程式"; ja="右ボタンをアプリへ"; ar="الزر الأيمن للتطبيق" }
-        let browserPreset = { en="browser preset"; zh="浏览器预设"; zhHant="瀏覽器預設集"; ja="ブラウザーのプリセット"; ar="الإعداد المسبق للمتصفح" }
-        let explorerPreset = { en="File Explorer preset"; zh="资源管理器预设"; zhHant="檔案總管預設集"; ja="エクスプローラーのプリセット"; ar="الإعداد المسبق لمستكشف الملفات" }
+        let passedToApp = loc "MouseGestures.passedToApp"
+        let browserPreset = loc "MouseGestures.browserPreset"
+        let explorerPreset = loc "MouseGestures.explorerPreset"
         let presetFilled (preset:LocalizedText) =
-            { en=sprintf "Filled in the %s." preset.en; zh=sprintf "已填入%s。" preset.zh; zhHant=sprintf "已填入%s。" preset.zhHant; ja=sprintf "%sを入れました。" preset.ja; ar=sprintf "تمت تعبئة %s." preset.ar }
-        let startEmpty = { en="Start empty"; zh="改为空白"; zhHant="改為空白"; ja="空にする"; ar="البدء فارغًا" }
-        let noOwnGestures = { en="This app has no gestures of its own; the ones for all apps work here."; zh="这个程序还没有单独的手势，全局手势照常生效。"; zhHant="這個程式還沒有專屬手勢，全域手勢仍照常生效。"; ja="このアプリ独自のジェスチャーはありません。全体のジェスチャーが使えます。"; ar="ليس لهذا التطبيق إيماءات خاصة به؛ تعمل هنا إيماءات كل التطبيقات." }
+            { en=sprintf "Applied the %s." preset.en; zh=sprintf "已应用%s。" preset.zh; zhHant=sprintf "已套用%s。" preset.zhHant;
+              es=sprintf "Se aplicó el %s." preset.es;
+              fr=sprintf "Le %s a été appliqué." preset.fr;
+              de=sprintf "Die %s wurde übernommen." preset.de;
+              pt=sprintf "A %s foi aplicada." preset.pt;
+              it=sprintf "Applicata la %s." preset.it;
+              ru=sprintf "Применён %s." preset.ru;
+              hi=sprintf "%s लागू किया गया।" preset.hi;
+              id=sprintf "%s telah diterapkan." preset.id;
+              vi=sprintf "Đã áp dụng %s." preset.vi;
+              tr=sprintf "%s uygulandı." preset.tr;
+              pl=sprintf "Zastosowano %s." preset.pl;
+              nl=sprintf "De %s is toegepast." preset.nl;
+              th=sprintf "ใช้%sแล้ว" preset.th;
+              uk=sprintf "Застосовано %s." preset.uk;
+              ja=sprintf "%sを適用しました。" preset.ja; ar=sprintf "طُبّق %s." preset.ar; ko=sprintf "%s 적용 완료" preset.ko } |> inlineLoc
+        let startEmpty = loc "MouseGestures.startEmpty"
+        let noGesturesAdded = loc "MouseGestures.noGesturesAdded"
+        let appGesturesOff = loc "MouseGestures.appGesturesOff"
+        let noOwnGestures = loc "MouseGestures.noOwnGestures"
         let offIn (app:string) =
-            { en=sprintf "Gestures are off in %s, those for all apps included. Turn its switch on to use them again." app
-              zh=sprintf "已在 %s 中关闭手势，包括全局手势。打开左边的开关即可恢复。" app
-              zhHant=sprintf "已在 %s 中關閉手勢，包含全域手勢。開啟左側的開關即可恢復。" app
-              ja=sprintf "%s ではジェスチャーがオフです (全体のものも含む)。左のスイッチをオンにすると戻ります。" app
-              ar=sprintf "الإيماءات متوقفة في %s، بما فيها إيماءات كل التطبيقات. شغّل مفتاحه لاستخدامها مجددًا." app }
-        let everywhereOff = { en="The gestures for all apps are off; apps on the list use only their own. Turn its switch on to use them again."
-                              zh="全局手势已关闭，列表中的程序只用自己的手势。打开左边的开关即可恢复。"
-                              zhHant="全域手勢已關閉，清單中的程式只使用自己的手勢。開啟左側的開關即可恢復。"
-                              ja="全体のジェスチャーはオフです。一覧のアプリは自分のジェスチャーだけを使います。左のスイッチをオンにすると戻ります。"
-                              ar="إيماءات كل التطبيقات متوقفة، وتستخدم التطبيقات في القائمة إيماءاتها فقط. شغّل مفتاحها لاستخدامها مجددًا." }
-        let useEverywhere = { en="Use the gestures for all apps"; zh="使用全局手势"; zhHant="使用全域手勢"; ja="全体のジェスチャーを使う"; ar="استخدام إيماءات كل التطبيقات" }
+            { en=sprintf "All gestures are off in %s. Use the switch next to the app to turn them back on." app
+              zh=sprintf "%s 中的所有手势均已停用。打开应用名称旁的开关即可重新启用。" app
+              zhHant=sprintf "%s 中的所有手勢都已停用。開啟應用程式名稱旁的開關即可重新啟用。" app;
+              es=sprintf "Todos los gestos están desactivados en %s. Para volver a activarlos, usa el interruptor junto al nombre de la aplicación." app;
+              fr=sprintf "Tous les gestes sont désactivés dans %s. Pour les réactiver, utilisez le bouton à côté du nom de l’application." app;
+              de=sprintf "In %s sind alle Gesten deaktiviert. Mit dem Schalter neben dem App-Namen können Sie sie wieder aktivieren." app;
+              pt=sprintf "Todos os gestos estão desativados em %s. Use o botão ao lado do nome do aplicativo para reativá-los." app;
+              it=sprintf "Tutti i gesti sono disattivati in %s. Per riattivarli, usa l’interruttore accanto al nome dell’app." app;
+              ru=sprintf "В приложении %s отключены все жесты. Чтобы снова включить их, используйте переключатель рядом с названием приложения." app;
+              hi=sprintf "%s में सभी जेस्चर बंद हैं। इन्हें फिर से चालू करने के लिए ऐप के नाम के पास वाला स्विच चालू करें।" app;
+              id=sprintf "Semua gestur di %s dinonaktifkan. Gunakan sakelar di samping nama aplikasi untuk mengaktifkannya kembali." app;
+              vi=sprintf "Đã tắt tất cả cử chỉ trong %s. Để bật lại, hãy dùng công tắc bên cạnh tên ứng dụng." app;
+              tr=sprintf "%s için tüm hareketler kapalı. Yeniden açmak için uygulama adının yanındaki anahtarı kullanın." app;
+              pl=sprintf "W aplikacji %s wszystkie gesty są wyłączone. Aby je ponownie włączyć, użyj przełącznika obok nazwy aplikacji." app;
+              nl=sprintf "Alle gebaren zijn uitgeschakeld in %s. Zet ze weer aan met de schakelaar naast de naam van de app." app;
+              th=sprintf "ปิดท่าทางทั้งหมดใน %s แล้ว หากต้องการเปิดอีกครั้ง ให้เปิดสวิตช์ข้างชื่อแอป" app;
+              uk=sprintf "У програмі %s вимкнено всі жести. Щоб знову ввімкнути їх, скористайтеся перемикачем біля назви програми." app;
+              ja=sprintf "%s ではすべてのジェスチャーが無効です。再度有効にするには、アプリ名の横のスイッチをオンにしてください。" app
+              ar=sprintf "جميع الإيماءات معطّلة في %s. لإعادة تفعيلها، استخدم المفتاح بجانب اسم التطبيق." app
+              ko=sprintf "%s에서 모든 제스처가 꺼져 있습니다. 다시 사용하려면 앱 이름 옆의 스위치를 켜세요." app } |> inlineLoc
+        let everywhereOff = loc "MouseGestures.everywhereOff"
+        let useEverywhere = loc "MouseGestures.useEverywhere"
         /// A gesture's strokes in words, as a screen reader says it and the dialog names it.
         let drawn (gesture:string) =
-            let word index (en:string[]) (zh:string[]) (ja:string[]) (ar:string[]) =
-                let i = match gesture.[index] with 'U' -> 0 | 'D' -> 1 | 'L' -> 2 | _ -> 3
-                en.[i],zh.[i],ja.[i],ar.[i]
-            let words index = word index [|"up";"down";"left";"right"|] [|"向上";"向下";"向左";"向右"|] [|"上";"下";"左";"右"|] [|"لأعلى";"لأسفل";"لليسار";"لليمين"|]
-            let capital (text:string) = string (System.Char.ToUpperInvariant text.[0])+text.Substring(1)
-            let en1,zh1,ja1,ar1 = words 0
-            if gesture.Length=1 then { en=capital en1; zh=zh1; zhHant=zh1; ja=ja1; ar=ar1 }
-            else
-                let en2,zh2,ja2,ar2 = words 1
-                { en=capital en1+", then "+en2; zh=zh1+"再"+zh2; zhHant=zh1+"再"+zh2; ja=ja1+"、次に"+ja2; ar=ar1+"، ثم "+ar2 }
+            let strokes up down left right separator =
+                let word index =
+                    match gesture.[index] with 'U' -> up | 'D' -> down | 'L' -> left | _ -> right
+                let first:string = word 0
+                let name = string (System.Char.ToUpperInvariant first.[0])+first.Substring(1)
+                if gesture.Length=1 then name else name+separator+word 1
+            { en=strokes "up" "down" "left" "right" ", then "
+              zh=strokes "向上" "向下" "向左" "向右" "再"
+              zhHant=strokes "向上" "向下" "向左" "向右" "再"
+              ja=strokes "上" "下" "左" "右" "、次に"
+              ar=strokes "لأعلى" "لأسفل" "لليسار" "لليمين" "، ثم "
+              ko=strokes "위" "아래" "왼쪽" "오른쪽" ", 이어서 "
+              es=strokes "arriba" "abajo" "izquierda" "derecha" ", luego "
+              fr=strokes "haut" "bas" "gauche" "droite" ", puis "
+              de=strokes "oben" "unten" "links" "rechts" ", dann "
+              pt=strokes "cima" "baixo" "esquerda" "direita" ", depois "
+              it=strokes "su" "giù" "sinistra" "destra" ", poi "
+              ru=strokes "вверх" "вниз" "влево" "вправо" ", затем "
+              hi=strokes "ऊपर" "नीचे" "बाएँ" "दाएँ" ", फिर "
+              id=strokes "atas" "bawah" "kiri" "kanan" ", lalu "
+              vi=strokes "lên" "xuống" "trái" "phải" ", rồi "
+              tr=strokes "yukarı" "aşağı" "sol" "sağ" ", sonra "
+              pl=strokes "w górę" "w dół" "w lewo" "w prawo" ", następnie "
+              nl=strokes "omhoog" "omlaag" "links" "rechts" ", dan "
+              th=strokes "ขึ้น" "ลง" "ซ้าย" "ขวา" " แล้ว"
+              uk=strokes "вгору" "вниз" "ліворуч" "праворуч" ", потім " } |> inlineLoc
         /// What a key sent by a preset is called, where it has no name of the user's.
-        let back = { en="Back"; zh="后退"; zhHant="上一頁"; ja="戻る"; ar="رجوع" }
-        let forward = { en="Forward"; zh="前进"; zhHant="下一頁"; ja="進む"; ar="تقدّم" }
-        let closeWebTab = { en="Close web tab"; zh="关闭网页标签"; zhHant="關閉網頁分頁"; ja="Web タブを閉じる"; ar="إغلاق علامة تبويب الويب" }
-        let upOneFolder = { en="Up one folder"; zh="上一级"; zhHant="上一層"; ja="1 つ上のフォルダー"; ar="المجلد الأعلى" }
+        let back = loc "MouseGestures.back"
+        let forward = loc "MouseGestures.forward"
+        let closeWebTab = loc "MouseGestures.closeWebTab"
+        let upOneFolder = loc "MouseGestures.upOneFolder"
         // The add-gesture dialog.
-        let appliesTo (scope:string) = { en="For "+scope; zh="作用于 "+scope; zhHant="作用於 "+scope; ja=scope+" に適用"; ar="لـ "+scope }
-        let pickOne = { en="Gesture · pick one"; zh="手势 · 选一个"; zhHant="手勢 · 選一個"; ja="ジェスチャー · 1 つ選ぶ"; ar="الإيماءة · اختر واحدة" }
-        let orDraw = { en="Pick one above, or draw it here with the mouse"; zh="在上面选一个，或在这里按住鼠标划出来"; zhHant="從上面選一個，或在這裡按住滑鼠畫出來"; ja="上で選ぶか、ここにマウスで描きます"; ar="اختر واحدة أعلاه، أو ارسمها هنا بالماوس" }
-        let thisApp = { en="This app"; zh="本程序"; zhHant="本程式"; ja="このアプリ"; ar="هذا التطبيق" }
-        let findCommand = { en="Search commands"; zh="搜索命令"; zhHant="搜尋命令"; ja="コマンドを検索"; ar="ابحث في الأوامر" }
-        let keepGoing = { en="Keep going…"; zh="继续划…"; zhHant="繼續劃…"; ja="続けて描いて…"; ar="تابع الرسم…" }
-        let tooShort = { en="Too short, try again"; zh="划得太短了，再试一次"; zhHant="劃得太短，請再試一次"; ja="短すぎます。もう一度描いてください"; ar="قصيرة جدًا، حاول مرة أخرى" }
-        let tooMany = { en="More than two strokes"; zh="超过两段了"; zhHant="超過兩段了"; ja="2 画を超えています"; ar="أكثر من خطين" }
-        let notRecognized = { en="Not recognized: two strokes at most, up, down, left or right"; zh="认不出：最多两段，只认上下左右"; zhHant="無法辨識：最多兩段，僅辨識上下左右"; ja="認識できません: 上下左右に 2 画までです"; ar="غير معروفة: خطان على الأكثر، لأعلى أو لأسفل أو لليسار أو لليمين" }
-        let usedEverywhere = { en="Used for all apps"; zh="全局已用"; zhHant="全域已使用"; ja="全体で使用中"; ar="مستخدمة لكل التطبيقات" }
-        let used = { en="Used"; zh="已用"; zhHant="已使用"; ja="使用中"; ar="مستخدمة" }
+        let appliesTo (scope:string) = { en=sprintf "Scope · %s" scope; zh=sprintf "适用范围 · %s" scope; zhHant=sprintf "適用範圍 · %s" scope;
+                                         es=sprintf "Ámbito · %s" scope;
+                                         fr=sprintf "Portée · %s" scope;
+                                         de=sprintf "Geltungsbereich · %s" scope;
+                                         pt=sprintf "Escopo · %s" scope;
+                                         it=sprintf "Ambito · %s" scope;
+                                         ru=sprintf "Область действия · %s" scope;
+                                         hi=sprintf "दायरा · %s" scope;
+                                         id=sprintf "Cakupan · %s" scope;
+                                         vi=sprintf "Phạm vi · %s" scope;
+                                         tr=sprintf "Kapsam · %s" scope;
+                                         pl=sprintf "Zakres · %s" scope;
+                                         nl=sprintf "Bereik · %s" scope;
+                                         th=sprintf "ขอบเขต · %s" scope;
+                                         uk=sprintf "Область дії · %s" scope;
+                                         ja=sprintf "適用範囲 · %s" scope; ar=sprintf "نطاق التطبيق · %s" scope; ko=sprintf "적용 범위 · %s" scope } |> inlineLoc
+        let pickOne = loc "MouseGestures.pickOne"
+        let thisApp = loc "MouseGestures.thisApp"
+        let findCommand = loc "MouseGestures.findCommand"
+        let usedEverywhere = loc "MouseGestures.usedEverywhere"
+        let used = loc "MouseGestures.used"
+        let replaceAction = loc "MouseGestures.replaceAction"
+        let confirmReplacement oldAction newAction =
+            { en=sprintf "Replace “%s” with “%s” at this position?" oldAction newAction;
+              zh=sprintf "要将这个位置的“%s”替换为“%s”吗？" oldAction newAction; zhHant=sprintf "要將這個位置的「%s」替換為「%s」嗎？" oldAction newAction;
+              es=sprintf "¿Sustituir «%s» por «%s» en esta posición?" oldAction newAction;
+              fr=sprintf "Remplacer « %s » par « %s » à cet emplacement ?" oldAction newAction;
+              de=sprintf "„%s“ an dieser Position durch „%s“ ersetzen?" oldAction newAction;
+              pt=sprintf "Substituir “%s” por “%s” nesta posição?" oldAction newAction;
+              it=sprintf "Sostituire «%s» con «%s» in questa posizione?" oldAction newAction;
+              ru=sprintf "Заменить «%s» на «%s» в этой позиции?" oldAction newAction;
+              hi=sprintf "इस स्थान पर “%s” की जगह “%s” रखें?" oldAction newAction;
+              id=sprintf "Ganti “%s” dengan “%s” di posisi ini?" oldAction newAction;
+              vi=sprintf "Thay “%s” bằng “%s” tại vị trí này?" oldAction newAction;
+              tr=sprintf "Bu konumda “%s” yerine “%s” kullanılsın mı?" oldAction newAction;
+              pl=sprintf "Czy zastąpić „%s” akcją „%s” w tym miejscu?" oldAction newAction;
+              nl=sprintf "‘%s’ op deze positie vervangen door ‘%s’?" oldAction newAction;
+              th=sprintf "แทนที่ “%s” ด้วย “%s” ที่ตำแหน่งนี้หรือไม่" oldAction newAction;
+              uk=sprintf "Замінити «%s» на «%s» у цій позиції?" oldAction newAction;
+              ja=sprintf "この位置の「%s」を「%s」に置き換えますか？" oldAction newAction; ko=sprintf "이 위치의 ‘%s’을(를) ‘%s’(으)로 바꾸시겠어요?" oldAction newAction;
+              ar=sprintf "هل تريد تغيير «%s» إلى «%s» في هذا الموضع؟" oldAction newAction } |> inlineLoc
         let replaces (action:string) =
-            { en=sprintf "replaces “%s”" action; zh=sprintf "将替换“%s”" action
-              zhHant=sprintf "將取代「%s」" action
-              ja=sprintf "「%s」を置き換えます" action; ar=sprintf "تستبدل «%s»" action }
-        let runCommand = { en="Run a WindowTabs command"; zh="执行 WindowTabs 命令"; zhHant="執行 WindowTabs 命令"; ja="WindowTabs のコマンドを実行する"; ar="تشغيل أمر WindowTabs" }
-        let sendKeys = { en="Send a shortcut"; zh="发送快捷键"; zhHant="傳送快速鍵"; ja="ショートカットを送る"; ar="إرسال اختصار" }
-        let chooseCommand = { en="Choose a command…"; zh="选择命令…"; zhHant="選擇命令…"; ja="コマンドを選択…"; ar="اختر أمرًا…" }
-        let name = { en="Name (optional)"; zh="名称（可选）"; zhHant="名稱（選填）"; ja="名前 (省略可)"; ar="الاسم (اختياري)" }
-        let add = { en="Add"; zh="添加"; zhHant="新增"; ja="追加"; ar="إضافة" }
-        let needGesture = { en="Pick a gesture above, or draw one in the box."; zh="先在上面选一个手势，或者在框里划一个。"; zhHant="請先從上面選一個手勢，或在框內劃一個。"; ja="上でジェスチャーを選ぶか、枠内に描いてください。"; ar="اختر إيماءة أعلاه، أو ارسم واحدة داخل المربع." }
-        let needCommand = { en="Choose the command to run."; zh="选择要执行的命令。"; zhHant="選擇要執行的命令。"; ja="実行するコマンドを選んでください。"; ar="اختر الأمر المطلوب تشغيله." }
-        let needKeys = { en="Click the shortcut box and press the keys to send."; zh="点快捷键框，按下要发送的快捷键。"; zhHant="按一下快速鍵方塊，按下要傳送的快速鍵。"; ja="ショートカット欄をクリックして、送るキーを押してください。"; ar="انقر مربع الاختصار واضغط المفاتيح المطلوب إرسالها." }
+            { en=sprintf "Replaces “%s”" action; zh=sprintf "将替换“%s”" action
+              zhHant=sprintf "將替換「%s」" action;
+              es=sprintf "reemplaza a «%s»" action;
+              fr=sprintf "Remplace « %s »" action;
+              de=sprintf "ersetzt „%s“" action;
+              pt=sprintf "substitui “%s”" action;
+              it=sprintf "sostituisce «%s»" action;
+              ru=sprintf "заменяет «%s»" action;
+              hi=sprintf "“%s” की जगह लेगा" action;
+              id=sprintf "menggantikan “%s”" action;
+              vi=sprintf "thay thế “%s”" action;
+              tr=sprintf "“%s” yerine geçer" action;
+              pl=sprintf "zastępuje „%s”" action;
+              nl=sprintf "vervangt ‘%s’" action;
+              th=sprintf "แทนที่ “%s”" action;
+              uk=sprintf "замінює «%s»" action;
+              ja=sprintf "「%s」を置き換えます" action; ar=sprintf "تستبدل «%s»" action; ko=sprintf "‘%s’ 대신 실행" action } |> inlineLoc
+        let runCommand = loc "MouseGestures.runCommand"
+        let sendKeys = loc "MouseGestures.sendKeys"
+        let runProgram = loc "MouseGestures.runProgram"
+        let chooseCommand = loc "MouseGestures.chooseCommand"
+        let programTarget = loc "MouseGestures.programTarget"
+        let programArgs = loc "MouseGestures.programArgs"
+        let runHidden = loc "MouseGestures.runHidden"
+        let runHiddenHelp = loc "MouseGestures.runHiddenHelp"
+        let chooseApp = loc "MouseGestures.chooseApp"
+        let browseFile = loc "MouseGestures.browseFile"
+        let noInstalledApps = loc "MouseGestures.noInstalledApps"
+        let chooseProgram = loc "MouseGestures.chooseProgram"
+        let executableFiles = loc "MouseGestures.executableFiles"
+        let name = loc "MouseGestures.name"
+        let add = loc "MouseGestures.add"
+        let needGesture = loc "MouseGestures.needGesture"
+        let needCommand = loc "MouseGestures.needCommand"
+        let needKeys = loc "MouseGestures.needKeys"
+        let needTarget = loc "MouseGestures.needTarget"
+        // Edge scroll & screen corners.
+        let edgeTop = loc "MouseGestures.edgeTop"
+        let edgeBottom = loc "MouseGestures.edgeBottom"
+        let edgeLeft = loc "MouseGestures.edgeLeft"
+        let edgeRight = loc "MouseGestures.edgeRight"
+        let scrollUp = loc "MouseGestures.scrollUp"
+        let scrollDown = loc "MouseGestures.scrollDown"
+        let cornerTopLeft = loc "MouseGestures.cornerTopLeft"
+        let cornerTopRight = loc "MouseGestures.cornerTopRight"
+        let cornerBottomLeft = loc "MouseGestures.cornerBottomLeft"
+        let cornerBottomRight = loc "MouseGestures.cornerBottomRight"
+        let chooseAction = loc "MouseGestures.chooseAction"
+        let noAction = loc "MouseGestures.noAction"
+        let deleteBinding = loc "MouseGestures.deleteBinding"
+        let removeAction = loc "MouseGestures.removeAction"
+        let customCommandsHeading = loc "MouseGestures.customCommandsHeading"
+        let customCommandsNote = loc "MouseGestures.customCommandsNote"
+        let addCustomCommand = loc "MouseGestures.addCustomCommand"
+        let editCustomCommand = loc "MouseGestures.editCustomCommand"
+        let customCommandsEmpty = loc "MouseGestures.customCommandsEmpty"
 
     module AppRules =
-        let addApplication ={ en="Add application"; zh="添加应用"; zhHant="新增應用程式"; ja="アプリを追加"; ar="إضافة تطبيق" }
-        let deleteRule = { en="Delete"; zh="删除"; zhHant="刪除"; ja="削除"; ar="حذف" }
-        let applicationRuleExists = { en="This application already has a grouping rule."; zh="这个应用已有分组规则，请编辑已有行。"; zhHant="這個應用程式已有群組規則，請編輯既有的列。"; ja="このアプリには既にグループ化ルールがあります。既存の行を編集してください。"; ar="لدى هذا التطبيق قاعدة تجميع بالفعل." }
+        let differentPermissions =
+            loc "AppRules.differentPermissions"
+        let permissionGuide =
+            loc "AppRules.permissionGuide"
+        let permissionHint =
+            loc "AppRules.permissionHint"
+        let deleteRule = loc "AppRules.deleteRule"
         /// Several apps sharing one named group, as opposed to each app's windows grouping by themselves.
-        let groupingRules = { en="Groups across apps"; zh="跨应用分组"; zhHant="跨應用程式群組"; ja="アプリをまたぐグループ"; ar="مجموعات تضم تطبيقات مختلفة" }
-        let applications = { en="Applications"; zh="应用"; zhHant="應用程式"; ja="アプリ"; ar="التطبيقات" }
-        let addGroup = { en="Add group"; zh="添加组"; zhHant="新增群組"; ja="グループを追加"; ar="إضافة مجموعة" }
+        let groupingRules = loc "AppRules.groupingRules"
+        let applications = loc "AppRules.applications"
+        let addGroup = loc "AppRules.addGroup"
         /// Shown while Groups across apps is empty.
-        let noGroups = { en="Add a group to put several apps together, or drag tabs onto each other: the groups show here"
-                         zh="点“添加组”把多个应用放在一起，或拖拽标签合并窗口，分组会显示在这里"
-                         zhHant="按「新增群組」可把多個應用程式放在一起，或拖曳分頁合併視窗，群組會顯示在這裡"
-                         ja="「グループを追加」で複数のアプリをまとめるか、タブをドラッグして重ねると、ここに表示されます"
-                         ar="أضف مجموعة لضم عدة تطبيقات معًا، أو اسحب علامات التبويب فوق بعضها؛ ستظهر المجموعات هنا" }
+        let noGroups = loc "AppRules.noGroups"
         /// The name a new group starts with.
-        let newGroup number = { en=sprintf "Group %d" number; zh=sprintf "组 %d" number; zhHant=sprintf "群組 %d" number; ja=sprintf "グループ %d" number; ar=sprintf "المجموعة %d" number }
-        let selectRule = { en="Select a group or rule to edit here. Changes save automatically."; zh="选中组或规则即可在此编辑，修改会自动保存。"; zhHant="選取群組或規則即可在此編輯，修改會自動儲存。"; ja="グループかルールを選択して編集します。変更は自動保存されます。"; ar="حدد مجموعة أو قاعدة لتحريرها هنا. تُحفظ التغييرات تلقائيًا." }
-        let newRule = { en="New rule"; zh="新规则"; zhHant="新規則"; ja="新しいルール"; ar="قاعدة جديدة" }
-        let groupRulesHelp = { en="Put windows of different apps into one named group. Apps added here always have tabs, leave the list above and don't use Auto-group. Click an app to take only some of its windows, by title, window class or command line, or to remove it."
-                               zh="把不同应用的窗口放进同一个命名组。加入这里的应用会始终启用标签，不再出现在上面的列表里，也不再使用“自动分组”。点击应用可只收纳它的部分窗口（按标题、窗口类名或命令行），或将其移除。"
-                               zhHant="把不同應用程式的視窗放進同一個具名群組。加入這裡的應用程式一律使用分頁，會從上方的清單移出，也不再使用「自動建立群組」。按一下應用程式可只收納它的部分視窗（依標題、視窗類別或命令列），或將它移除。"
-                               ja="異なるアプリのウィンドウを名前付きの一つのグループにまとめます。ここに追加したアプリは常にタブを使い、上の一覧からは外れ、「自動グループ化」も使われません。アプリをクリックすると、タイトル・ウィンドウ クラス・コマンド ラインで一部のウィンドウだけを対象にしたり、外したりできます。"
-                               ar="ضع نوافذ تطبيقات مختلفة في مجموعة واحدة ذات اسم. التطبيقات المضافة هنا تستخدم علامات التبويب دائمًا، وتُزال من القائمة أعلاه ولا تستخدم التجميع التلقائي. انقر تطبيقًا لضم بعض نوافذه فقط حسب العنوان أو فئة النافذة أو سطر الأوامر، أو لإزالته." }
-        /// The heading of the panel of groups made by dragging, with how many there are, and
-        /// what the panel is for on hover.
-        let handMadeHeading count = { en=sprintf "Groups made by dragging (%d)" count; zh=sprintf "拖拽形成的分组（%d）" count; zhHant=sprintf "拖曳形成的群組（%d）" count; ja=sprintf "ドラッグで作ったグループ（%d）" count; ar=sprintf "مجموعات أنشئت بالسحب (%d)" count }
-        let handMadeHelp = { en="Windows you grouped by dragging tabs together, kept after a restart. Ungroup forgets the group and takes its open windows apart."
-                             zh="拖拽标签合并形成的分组，重启后仍会恢复。“解除分组”会忘记该组并拆开它打开的窗口。"
-                             zhHant="以拖曳分頁合併形成的群組，重新啟動後仍會還原。「解散群組」會忘記該群組並拆開它開啟的視窗。"
-                             ja="タブをドラッグしてまとめたグループで、再起動後も保持されます。「グループを解除」はグループを忘れ、開いているウィンドウを分けます。"
-                             ar="نوافذ جمعتها بسحب علامات التبويب معًا، وتبقى بعد إعادة التشغيل. «إلغاء التجميع» ينسى المجموعة ويفصل نوافذها المفتوحة." }
-        let application = { en="Application"; zh="应用"; zhHant="應用程式"; ja="アプリ"; ar="التطبيق" }
-        let chooseApplication = { en="Add an app"; zh="添加应用"; zhHant="新增應用程式"; ja="アプリを追加"; ar="إضافة تطبيق" }
+        let newGroup number = { en=sprintf "Group %d" number; zh=sprintf "分组 %d" number; zhHant=sprintf "群組 %d" number;
+                                es=sprintf "Grupo %d" number;
+                                fr=sprintf "Groupe %d" number;
+                                de=sprintf "Gruppe %d" number;
+                                pt=sprintf "Grupo %d" number;
+                                it=sprintf "Gruppo %d" number;
+                                ru=sprintf "Группа %d" number;
+                                hi=sprintf "समूह %d" number;
+                                id=sprintf "Grup %d" number;
+                                vi=sprintf "Nhóm %d" number;
+                                tr=sprintf "Grup %d" number;
+                                pl=sprintf "Grupa %d" number;
+                                nl=sprintf "Groep %d" number;
+                                th=sprintf "กลุ่ม %d" number;
+                                uk=sprintf "Група %d" number;
+                                ja=sprintf "グループ %d" number; ar=sprintf "المجموعة %d" number; ko=sprintf "그룹 %d" number } |> inlineLoc
+        let groupRulesHelp = loc "AppRules.groupRulesHelp"
+        /// Manual groups include both dragged tabs and groups created with the picker.
+        let handMadeHeading count = { en=sprintf "Groups created manually (%d)" count; zh=sprintf "手动分组（%d）" count; zhHant=sprintf "手動建立的群組（%d）" count;
+                                      es=sprintf "Grupos creados manualmente (%d)" count;
+                                      fr=sprintf "Groupes créés manuellement (%d)" count;
+                                      de=sprintf "Manuell erstellte Gruppen (%d)" count;
+                                      pt=sprintf "Grupos criados manualmente (%d)" count;
+                                      it=sprintf "Gruppi creati manualmente (%d)" count;
+                                      ru=sprintf "Группы, созданные вручную (%d)" count;
+                                      hi=sprintf "मैन्युअल रूप से बनाए गए समूह (%d)" count;
+                                      id=sprintf "Grup yang dibuat secara manual (%d)" count;
+                                      vi=sprintf "Nhóm được tạo thủ công (%d)" count;
+                                      tr=sprintf "Elle oluşturulan gruplar (%d)" count;
+                                      pl=sprintf "Grupy utworzone ręcznie (%d)" count;
+                                      nl=sprintf "Handmatig gemaakte groepen (%d)" count;
+                                      th=sprintf "กลุ่มที่สร้างด้วยตนเอง (%d)" count;
+                                      uk=sprintf "Групи, створені вручну (%d)" count;
+                                      ja=sprintf "手動グループ（%d）" count; ar=sprintf "مجموعات يدوية (%d)" count; ko=sprintf "수동 그룹(%d)" count } |> inlineLoc
+        let handMadeHelp = loc "AppRules.handMadeHelp"
+        let application = loc "AppRules.application"
+        let chooseApplication = loc "AppRules.chooseApplication"
         /// Hover tips on a group's buttons.
-        let ungroup = { en="Ungroup"; zh="解除分组"; zhHant="解散群組"; ja="グループを解除"; ar="إلغاء التجميع" }
-        let removeFromGroup = { en="Remove from group"; zh="从分组中移除"; zhHant="從群組中移除"; ja="グループから外す"; ar="إزالة من المجموعة" }
-        let browseApplication = { en="Browse…"; zh="浏览…"; zhHant="瀏覽…"; ja="参照…"; ar="استعراض…" }
-        let findApplication = { en="Find an app"; zh="查找程序"; zhHant="尋找程式"; ja="アプリを検索"; ar="ابحث عن تطبيق" }
-        let applicationFiles = { en="Applications (*.exe)|*.exe"; zh="应用程序 (*.exe)|*.exe"; zhHant="應用程式 (*.exe)|*.exe"; ja="アプリ (*.exe)|*.exe"; ar="التطبيقات (*.exe)|*.exe" }
-        let allWindows = { en="All windows"; zh="全部窗口"; zhHant="全部視窗"; ja="すべてのウィンドウ"; ar="كل النوافذ" }
-        let targetGroup = { en="Target group"; zh="目标组"; zhHant="目標群組"; ja="宛先グループ"; ar="المجموعة المستهدفة" }
-        let chooseGroup = { en="Existing group"; zh="选择已有组"; zhHant="選擇現有群組"; ja="既存のグループ"; ar="مجموعة موجودة" }
-        let enabled = { en="Enabled"; zh="启用"; zhHant="啟用"; ja="有効"; ar="ممكّن" }
-        let addRule = { en="Add rule"; zh="添加规则"; zhHant="新增規則"; ja="ルールを追加"; ar="إضافة قاعدة" }
-        let invalidRule = { en="Invalid grouping rule"; zh="分组规则无效"; zhHant="群組規則無效"; ja="無効なグループ化ルール"; ar="قاعدة التجميع غير صالحة" }
-        let requiredFields = { en="Choose an application and enter a target group."; zh="请选择应用并填写目标组。"; zhHant="請選擇應用程式並填寫目標群組。"; ja="アプリを選択して宛先グループを入力してください。"; ar="اختر تطبيقًا وأدخل المجموعة المستهدفة." }
-        let requiredTitle = { en="Enter what to match."; zh="请填写匹配内容。"; zhHant="請填寫要比對的內容。"; ja="一致させる内容を入力してください。"; ar="أدخل ما تريد مطابقته." }
-        let invalidPattern details = { en="The pattern cannot be used: " + details; zh="无法使用这个模式：" + details; zhHant="無法使用這個模式：" + details; ja="このパターンは使えません: " + details; ar="تعذر استخدام هذا النمط: " + details }
+        let ungroup = loc "AppRules.ungroup"
+        let removeFromGroup = loc "AppRules.removeFromGroup"
+        let multiPickHint = loc "AppRules.multiPickHint"
+        let browseApplication = loc "AppRules.browseApplication"
+        let findApplication = loc "AppRules.findApplication"
+        let applicationFiles = loc "AppRules.applicationFiles"
+        let allWindows = loc "AppRules.allWindows"
+        let targetGroup = loc "AppRules.targetGroup"
+        let enabled = loc "AppRules.enabled"
+        let requiredFields = loc "AppRules.requiredFields"
+        let requiredTitle = loc "AppRules.requiredTitle"
+        let invalidPattern details = { en="The pattern cannot be used: " + details; zh="无法使用这个模式：" + details; zhHant="無法使用這個模式：" + details;
+                                       es="No se puede usar el patrón: " + details;
+                                       fr="Le motif ne peut pas être utilisé : " + details;
+                                       de="Das Muster kann nicht verwendet werden: " + details;
+                                       pt="O padrão não pode ser usado: " + details;
+                                       it="Impossibile usare il pattern: " + details;
+                                       ru="Невозможно использовать шаблон: " + details;
+                                       hi="पैटर्न का उपयोग नहीं किया जा सकता है: " + details;
+                                       id="Pola tidak dapat digunakan: " + details;
+                                       vi="Không thể sử dụng mẫu: " + details;
+                                       tr="Desen kullanılamıyor: " + details;
+                                       pl="Nie można użyć wzorca: " + details;
+                                       nl="Het patroon kan niet worden gebruikt: " + details;
+                                       th="ไม่สามารถใช้รูปแบบนี้ได้: " + details;
+                                       uk="Неможливо використати шаблон: " + details;
+                                       ja="このパターンは使えません: " + details; ar="تعذر استخدام هذا النمط: " + details; ko="이 패턴은 사용할 수 없습니다: " + details } |> inlineLoc
         /// What a rule can look at beside the app, as the condition's first choice.
-        let windowTitle = { en="Window title"; zh="窗口标题"; zhHant="視窗標題"; ja="ウィンドウのタイトル"; ar="عنوان النافذة" }
-        let windowClass = { en="Window class"; zh="窗口类名"; zhHant="視窗類別"; ja="ウィンドウ クラス"; ar="فئة النافذة" }
-        let commandLine = { en="Command line"; zh="命令行"; zhHant="命令列"; ja="コマンド ライン"; ar="سطر الأوامر" }
+        let windowTitle = loc "AppRules.windowTitle"
+        let windowClass = loc "AppRules.windowClass"
+        let commandLine = loc "AppRules.commandLine"
         /// What each field is and when to match on it, under the condition dialog's heading.
-        let windowTitleHint = { en="The text in the title bar; it changes with what the window shows."
-                                zh="标题栏里的文字，会随窗口内容变化。"
-                                zhHant="標題列裡的文字，會隨視窗內容變化。"
-                                ja="タイトル バーの文字。表示内容によって変わります。"
-                                ar="النص في شريط العنوان؛ يتغير مع ما تعرضه النافذة." }
-        let windowClassHint = { en="The window's internal type name; it stays the same across restarts, so it suits windows whose titles change."
-                                zh="窗口的内部类型名，重启后也不变；标题经常变化时用它。"
-                                zhHant="視窗的內部類型名稱，重新啟動後也不會改變；標題經常變動時可改用這個。"
-                                ja="ウィンドウ内部の種類名。再起動しても変わらないので、タイトルがよく変わるウィンドウに向きます。"
-                                ar="اسم النوع الداخلي للنافذة؛ يبقى كما هو بعد إعادة التشغيل، فيناسب النوافذ التي يتغير عنوانها." }
-        let commandLineHint = { en="The arguments the window's program was started with; they tell apart apps that share one program, such as pythonw or java."
-                                zh="窗口程序启动时带的参数；用来区分共用同一个程序的应用，如 pythonw、java。"
-                                zhHant="視窗程式啟動時帶的參數；用來區分共用同一個程式的應用程式，例如 pythonw、java。"
-                                ja="ウィンドウのプログラムに起動時に渡された引数。pythonw や java など同じプログラムを共有するアプリを見分けます。"
-                                ar="الوسائط التي بدأ بها برنامج النافذة؛ تميز التطبيقات التي تشترك في برنامج واحد مثل pythonw أو java." }
+        let tabTitle = loc "AppRules.tabTitle"
+        let tabTitleHint = loc "AppRules.tabTitleHint"
+        let windowTitleHint = loc "AppRules.windowTitleHint"
+        let windowClassHint = loc "AppRules.windowClassHint"
+        let commandLineHint = loc "AppRules.commandLineHint"
         /// Over the chip's menu: what its choices decide.
-        let menuHeading = { en="Which windows join"; zh="收纳哪些窗口"; zhHant="收納哪些視窗"; ja="含めるウィンドウ"; ar="أي النوافذ تنضم" }
+        let menuHeading = loc "AppRules.menuHeading"
         /// Over an empty list of command lines: the app's windows are open, with nothing after the program.
-        let noArguments = { en="Its windows open now were started with no arguments."; zh="它当前打开的窗口启动时都没有带参数。"; zhHant="它目前開啟的視窗啟動時都沒有帶參數。"; ja="今開いているウィンドウは引数なしで起動されています。"; ar="نوافذه المفتوحة الآن بدأت بلا وسائط." }
-        /// Over the values of the app's open windows, which a click puts in the pattern.
-        let openWindowsNow = { en="From the app's windows open now, to click:"; zh="该应用当前打开的窗口，点击填入："; zhHant="該應用程式目前開啟的視窗，按一下可填入："; ja="このアプリで今開いているウィンドウ（クリックで入力）："; ar="من نوافذ التطبيق المفتوحة الآن، انقر للإدخال:" }
-        let noOpenWindows = { en="The app has no window open now."; zh="该应用现在没有打开的窗口。"; zhHant="該應用程式目前沒有開啟的視窗。"; ja="このアプリのウィンドウは今開いていません。"; ar="لا توجد نافذة مفتوحة لهذا التطبيق الآن." }
-        /// What an app's chip menu is, for assistive technology; nothing is said on hover.
-        let chipTip = { en="Which of the app's windows join: all, or those whose title, window class or command line matches; or remove the app"
-                        zh="该应用的哪些窗口加入：全部，或标题、窗口类名或命令行匹配的窗口；或移除该应用"
-                        zhHant="該應用程式的哪些視窗加入：全部，或標題、視窗類別或命令列符合的視窗；或移除該應用程式"
-                        ja="このアプリのどのウィンドウを含めるか：すべて、またはタイトル・ウィンドウ クラス・コマンド ラインが一致するもの。またはアプリを外す"
-                        ar="أي نوافذ التطبيق تنضم: كلها، أو التي يطابق عنوانها أو فئتها أو سطر أوامرها؛ أو إزالة التطبيق" }
+        let noArguments = loc "AppRules.noArguments"
+        let openWindowsNow = loc "AppRules.openWindowsNow"
+        let noOpenWindows = loc "AppRules.noOpenWindows"
         /// The chip's menu: a field to match on, which asks for the condition in a dialog.
-        let conditionChoice field = { en=field+"…"; zh=field+"…"; zhHant=field+"…"; ja=field+"…"; ar=field+"…" }
+        let conditionChoice field = { en=field+"…"; zh=field+"…"; zhHant=field+"…";
+                                      es=field+"…";
+                                      fr=field+"…";
+                                      de=field+"…";
+                                      pt=field+"…";
+                                      it=field+"…";
+                                      ru=field+"…";
+                                      hi=field+"…";
+                                      id=field+"…";
+                                      vi=field+"…";
+                                      tr=field+"…";
+                                      pl=field+"…";
+                                      nl=field+"…";
+                                      th=field+"…";
+                                      uk=field+"…";
+                                      ja=field+"…"; ar=field+"…"; ko=field+"…" } |> inlineLoc
         /// The condition dialog's title: the app whose chip opened it and the field it matches on.
-        let conditionFor app field = { en=sprintf "%s – %s" app field; zh=sprintf "%s · %s" app field; zhHant=sprintf "%s · %s" app field; ja=sprintf "%s – %s" app field; ar=sprintf "%s – %s" app field }
+        let conditionFor app field = { en=sprintf "%s – %s" app field; zh=sprintf "%s · %s" app field; zhHant=sprintf "%s · %s" app field;
+                                       es=sprintf "%s – %s" app field;
+                                       fr=sprintf "%s – %s" app field;
+                                       de=sprintf "%s – %s" app field;
+                                       pt=sprintf "%s – %s" app field;
+                                       it=sprintf "%s – %s" app field;
+                                       ru=sprintf "%s – %s" app field;
+                                       hi=sprintf "%s – %s" app field;
+                                       id=sprintf "%s – %s" app field;
+                                       vi=sprintf "%s – %s" app field;
+                                       tr=sprintf "%s – %s" app field;
+                                       pl=sprintf "%s – %s" app field;
+                                       nl=sprintf "%s – %s" app field;
+                                       th=sprintf "%s – %s" app field;
+                                       uk=sprintf "%s – %s" app field;
+                                       ja=sprintf "%s – %s" app field; ar=sprintf "%s – %s" app field; ko=sprintf "%s – %s" app field } |> inlineLoc
         /// Said on hover over a chip that takes only some of its app's windows.
         let conditionNote field (method:string) pattern =
-            { en=sprintf "%s %s “%s”" field (method.ToLowerInvariant()) pattern; zh=sprintf "%s %s “%s”" field method pattern
-              zhHant=sprintf "%s %s 「%s」" field method pattern
-              ja=sprintf "%s %s「%s」" field method pattern; ar=sprintf "%s %s «%s»" field method pattern }
-        let description = { en="Choose which apps get tabs. Auto-group puts the windows of an app into one group. Expand an app to see its windows."
-                            zh="选择哪些应用使用标签。勾选“自动分组”后，同一应用的窗口会合在一个组里。展开应用可查看它的窗口。"
-                            zhHant="選擇哪些應用程式使用分頁。勾選「自動建立群組」後，同一應用程式的視窗會合在同一個群組裡。展開應用程式可查看它的視窗。"
-                            ja="タブを使うアプリを選びます。「自動グループ化」をオンにすると、同じアプリのウィンドウが一つのグループに入ります。展開するとウィンドウを表示します。"
-                            ar="اختر التطبيقات التي تستخدم علامات التبويب. يجمع التجميع التلقائي نوافذ التطبيق الواحد في مجموعة واحدة. وسّع التطبيق لرؤية نوافذه." }
-        let tabs = { en="Tabs"; zh="标签"; zhHant="分頁"; ja="タブ"; ar="علامات التبويب" }
+            { en=sprintf "%s · %s · “%s”" field method pattern; zh=sprintf "%s · %s · “%s”" field method pattern
+              zhHant=sprintf "%s · %s · 「%s」" field method pattern;
+              es=sprintf "%s · %s · «%s»" field method pattern;
+              fr=sprintf "%s · %s · « %s »" field method pattern;
+              de=sprintf "%s · %s · „%s“" field method pattern;
+              pt=sprintf "%s · %s · “%s”" field method pattern;
+              it=sprintf "%s · %s · «%s»" field method pattern;
+              ru=sprintf "%s · %s · «%s»" field method pattern;
+              hi=sprintf "%s · %s · “%s”" field method pattern;
+              id=sprintf "%s · %s · “%s”" field method pattern;
+              vi=sprintf "%s · %s · “%s”" field method pattern;
+              tr=sprintf "%s · %s · “%s”" field method pattern;
+              pl=sprintf "%s · %s · „%s”" field method pattern;
+              nl=sprintf "%s · %s · ‘%s’" field method pattern;
+              th=sprintf "%s · %s · “%s”" field method pattern;
+              uk=sprintf "%s · %s · «%s»" field method pattern;
+              ja=sprintf "%s · %s · 「%s」" field method pattern; ar=sprintf "%s · %s · «%s»" field method pattern; ko=sprintf "%s · %s · ‘%s’" field method pattern } |> inlineLoc
+        let description = loc "AppRules.description"
+        let tabs = loc "AppRules.tabs"
         /// Each app's windows join one group of their own; named as in the tab menu.
-        let autoGroup = { en="Auto-group"; zh="自动分组"; zhHant="自動建立群組"; ja="自動グループ化"; ar="التجميع التلقائي" }
+        let autoGroup = loc "AppRules.autoGroup"
         /// ApplicationFrameHost.exe, which hosts every Store (UWP) app: Settings, Calculator, Photos.
-        let windowsApps = { en="Windows apps"; zh="Windows 应用"; zhHant="Windows 應用程式"; ja="Windows アプリ"; ar="تطبيقات Windows" }
-        /// Said on hover over the icon of a group made by dragging tabs together, shown read-only
-        /// after the named groups.
-        /// An open window of a group made by hand that will not be put back in it after a restart.
-        let notKept = { en="Won't come back to this group after a restart: another window has had the same title"
-                        zh="重启后不会回到这个分组：有其他窗口用过同样的标题"
-                        zhHant="重新啟動後不會回到這個群組：有其他視窗用過相同的標題"
-                        ja="再起動後はこのグループに戻りません：同じタイトルのウィンドウが他にもありました"
-                        ar="لن تعود إلى هذه المجموعة بعد إعادة التشغيل: نافذة أخرى حملت العنوان نفسه" }
-        let handMadeGroups = { en="Windows grouped by dragging"; zh="拖拽形成的窗口分组"; zhHant="拖曳形成的視窗群組"; ja="ドラッグでまとめたウィンドウのグループ"; ar="النوافذ المجمّعة بالسحب" }
-        let scanning = { en="Scanning…"; zh="正在扫描…"; zhHant="正在掃描…"; ja="スキャン中…"; ar="جارٍ الفحص…" }
-        let scanFailed details = { en="Scan failed: " + details; zh="扫描失败：" + details; zhHant="掃描失敗：" + details; ja="スキャンに失敗しました: " + details; ar="فشل الفحص: " + details }
+        let windowsApps = loc "AppRules.windowsApps"
+        /// Explain why an open window cannot rejoin its manual group after a restart.
+        let temporaryGroup = loc "AppRules.temporaryGroup"
+        let unidentifiedWindow = loc "AppRules.unidentifiedWindow"
+        let notKept = loc "AppRules.notKept"
+        /// Shown over the icon of a group made by dragging tabs together.
+        let handMadeGroups = loc "AppRules.handMadeGroups"
+        let scanning = loc "AppRules.scanning"
+        let scanFailed details = { en="Scan failed: " + details; zh="扫描失败：" + details; zhHant="掃描失敗：" + details;
+                                   es="Error al escanear: " + details;
+                                   fr="Échec de l’analyse : " + details;
+                                   de="Scannen fehlgeschlagen: " + details;
+                                   pt="Falha ao escanear: " + details;
+                                   it="Scansione non riuscita: " + details;
+                                   ru="Ошибка сканирования: " + details;
+                                   hi="स्कैन विफल रहा: " + details;
+                                   id="Pemindaian gagal: " + details;
+                                   vi="Quét không thành công: " + details;
+                                   tr="Tarama başarısız oldu: " + details;
+                                   pl="Skanowanie nie powiodło się: " + details;
+                                   nl="Scannen mislukt: " + details;
+                                   th="การสแกนล้มเหลว: " + details;
+                                   uk="Сканування не вдалося: " + details;
+                                   ja="スキャンに失敗しました: " + details; ar="فشل الفحص: " + details; ko="스캔 실패: " + details } |> inlineLoc
 
     module Workspaces =
+        let workspace = loc "Workspaces.workspace"
+        let group = loc "Workspaces.group"
+        let expectedNumber = loc "Workspaces.expectedNumber"
+        let expectedText = loc "Workspaces.expectedText"
+        let invalidDimensions = loc "Workspaces.invalidDimensions"
+        let attachmentFailed = loc "Workspaces.attachmentFailed"
+        let independentWindows = loc "Workspaces.independentWindows"
+        let launchMissing = loc "Workspaces.launchMissing"
+        let launchMissingDescription = loc "Workspaces.launchMissingDescription"
+        let includeIndependent = loc "Workspaces.includeIndependent"
+        let independentDescription = loc "Workspaces.independentDescription"
         /// The page's two parts: the groups as they are, to rearrange, over the saved workspaces.
-        let groupsNow = { en="Groups now"; zh="当前分组"; zhHant="目前群組"; ja="今のグループ"; ar="المجموعات الآن" }
-        let groupsNowDescription = { en="Rearrange this desktop's tabs and panes."
-                                     zh="重新安排当前桌面的标签和窗格。"
-                                     zhHant="重新安排目前桌面的分頁和窗格。"
-                                     ja="このデスクトップのタブとペインを並べ替えます。"
-                                     ar="أعد ترتيب علامات سطح المكتب هذا وأجزائه." }
-        let savedWorkspaces = { en="Saved workspaces"; zh="已保存的工作区"; zhHant="已儲存的工作區"; ja="保存したワークスペース"; ar="مساحات العمل المحفوظة" }
-        let savedDescription = { en="Save groups and positions to restore later."; zh="保存分组和位置，以后恢复。"; zhHant="儲存群組和位置，日後還原。"; ja="グループと位置を保存し、あとで復元します。"; ar="احفظ المجموعات ومواضعها لاستعادتها لاحقًا." }
-        let help = { en="How to use\n1  Group and position your windows, then click Save layout.\n2  Select a workspace and click Restore selected.\n3  To change an item's name or window title matching, double-click it, or point at it and click its edit button.\nA window whose title has changed since it was saved is still matched by its app.\nRestore uses open windows. If an app is not running, the result offers to launch it."
-                     zh="使用说明\n1  将窗口分组并调整位置，然后点击“保存布局”。\n2  选中工作区，点击“恢复所选”。\n3  双击任意项，或将鼠标移到该项上点击编辑按钮，可修改名称或窗口标题的匹配方式。\n保存后标题发生变化的窗口，仍会按其所属应用匹配。\n恢复使用已打开的窗口；应用未运行时，可在结果中启动它。"
-                     zhHant="使用說明\n1  將視窗分組並調整位置，然後按一下「儲存版面配置」。\n2  選取工作區，按一下「還原所選」。\n3  在任一項目上按兩下，或將滑鼠移到該項目上按一下編輯按鈕，可修改名稱或視窗標題的比對方式。\n儲存後標題有變動的視窗，仍會依其所屬應用程式比對。\n還原時使用已開啟的視窗；應用程式未執行時，可在結果中啟動它。"
-                     ja="使い方\n1  ウィンドウをグループ化して配置し、「配置を保存」をクリックします。\n2  ワークスペースを選び、「選択したものを復元」をクリックします。\n3  項目をダブルクリックするか、項目にポインターを合わせて編集ボタンをクリックすると、名前やタイトルの一致方法を変更できます。\n保存後にタイトルが変わったウィンドウも、アプリで照合されます。\n復元は開いているウィンドウを使います。アプリが起動していない場合は、結果から起動できます。"
-                     ar="طريقة الاستخدام\n١  جمّع النوافذ واضبط مواضعها، ثم انقر «حفظ التخطيط».\n٢  حدد مساحة عمل وانقر «استعادة المحدد».\n٣  لتغيير اسم عنصر أو طريقة مطابقة عنوان نافذة، انقر عليه مرتين أو أشر إليه ثم انقر زر التحرير.\nتظل النافذة التي تغير عنوانها منذ الحفظ مطابقةً باستخدام التطبيق الخاص بها.\nتستخدم الاستعادة النوافذ المفتوحة. إذا لم يكن التطبيق قيد التشغيل، فستتيح لك النتيجة تشغيله." }
+        let groupsNow = loc "Workspaces.groupsNow"
+        let groupsNowDescription = loc "Workspaces.groupsNowDescription"
+        let savedWorkspaces = loc "Workspaces.savedWorkspaces"
+        let savedDescription = loc "Workspaces.savedDescription"
+        let help = loc "Workspaces.help"
         /// Saving makes a new workspace of the windows as they are; restoring acts on the selected one.
-        let saveCurrent = { en="Save workspace"; zh="保存工作区"; zhHant="儲存工作區"; ja="ワークスペースを保存"; ar="حفظ مساحة العمل" }
-        let restoreSelected = { en="Restore selected"; zh="恢复所选"; zhHant="還原所選"; ja="選択したものを復元"; ar="استعادة المحدد" }
-        let editTitle name = { en=sprintf "Edit %s" name; zh=sprintf "编辑 %s" name; zhHant=sprintf "編輯 %s" name; ja=sprintf "%s を編集" name; ar=sprintf "تحرير %s" name }
-        let matchMethod = { en="Match method"; zh="匹配方式"; zhHant="比對方式"; ja="一致方法"; ar="طريقة المطابقة" }
-        let exactMatch = { en="Exact match"; zh="完全匹配"; zhHant="完全相符"; ja="完全一致"; ar="مطابقة تامة" }
-        let startsWith = { en="Starts with"; zh="开头匹配"; zhHant="開頭為"; ja="前方一致"; ar="يبدأ بـ" }
-        let endsWith = { en="Ends with"; zh="结尾匹配"; zhHant="結尾為"; ja="後方一致"; ar="ينتهي بـ" }
-        let contains = { en="Contains"; zh="包含"; zhHant="包含"; ja="部分一致"; ar="يحتوي على" }
-        let regularExpression = { en="Regular expression"; zh="正则表达式"; zhHant="規則運算式"; ja="正規表現"; ar="تعبير نمطي" }
-        let restoreTitle = { en="Workspace restore"; zh="恢复工作区"; zhHant="還原工作區"; ja="ワークスペースの復元"; ar="استعادة مساحة العمل" }
+        let saveCurrent = loc "Workspaces.saveCurrent"
+        let restoreSelected = loc "Workspaces.restoreSelected"
+        let editTitle name = { en=sprintf "Edit %s" name; zh=sprintf "编辑 %s" name; zhHant=sprintf "編輯「%s」" name;
+                               es=sprintf "Editar %s" name;
+                               fr=sprintf "Modifier %s" name;
+                               de=sprintf "%s bearbeiten" name;
+                               pt=sprintf "Editar %s" name;
+                               it=sprintf "Modifica %s" name;
+                               ru=sprintf "Изменить «%s»" name;
+                               hi=sprintf "%s संपादित करें" name;
+                               id=sprintf "Edit %s" name;
+                               vi=sprintf "Chỉnh sửa %s" name;
+                               tr=sprintf "%s öğesini düzenle" name;
+                               pl=sprintf "Edytuj %s" name;
+                               nl=sprintf "%s bewerken" name;
+                               th=sprintf "แก้ไข %s" name;
+                               uk=sprintf "Редагувати «%s»" name;
+                               ja=sprintf "%s を編集" name; ar=sprintf "تحرير %s" name; ko=sprintf "%s 편집" name } |> inlineLoc
+        let matchMethod = loc "Workspaces.matchMethod"
+        let exactMatch = loc "Workspaces.exactMatch"
+        let startsWith = loc "Workspaces.startsWith"
+        let endsWith = loc "Workspaces.endsWith"
+        let contains = loc "Workspaces.contains"
+        let regularExpression = loc "Workspaces.regularExpression"
+        let restoreTitle = loc "Workspaces.restoreTitle"
         /// The result counts windows in three states, each with its mark.
-        let restoredState = { en="Restored"; zh="已恢复"; zhHant="已還原"; ja="復元済み"; ar="تمت الاستعادة" }
-        let notFoundState = { en="Not found"; zh="未找到"; zhHant="找不到"; ja="見つからない"; ar="غير موجود" }
-        let failedState = { en="Failed"; zh="失败"; zhHant="失敗"; ja="失敗"; ar="فشل" }
+        let restoredState = loc "Workspaces.restoredState"
+        let notFoundState = loc "Workspaces.notFoundState"
+        let failedState = loc "Workspaces.failedState"
         /// Windows are matched by app when their title changed, so one not found is closed.
-        let notFoundHint = { en="These windows are closed, or their app is not running."; zh="这些窗口已关闭，或其应用未运行。"; zhHant="這些視窗已關閉，或其應用程式未執行。"; ja="これらのウィンドウは閉じられているか、アプリが起動していません。"; ar="هذه النوافذ مغلقة أو أن التطبيق الخاص بها لا يعمل." }
+        let notFoundHint = loc "Workspaces.notFoundHint"
         let launchApps count =
             { en=(if count=1 then "Launch the app and retry" else sprintf "Launch %d apps and retry" count)
               zh=sprintf "启动 %d 个应用并重试" count
-              zhHant=sprintf "啟動 %d 個應用程式並重試" count
+              zhHant=sprintf "啟動 %d 個應用程式並重試" count;
+              es=(if count=1 then "Iniciar la aplicación y reintentar" else sprintf "Iniciar %d aplicaciones y reintentar" count);
+              fr=(if count=1 then "Lancer l’application et réessayer" else sprintf "Lancer %d applications et réessayer" count);
+              de=(if count=1 then "App starten und erneut versuchen" else sprintf "%d Apps starten und erneut versuchen" count);
+              pt=(if count=1 then "Iniciar o aplicativo e tentar novamente" else sprintf "Iniciar %d aplicativos e tentar novamente" count);
+              it=(if count=1 then "Avvia l’app e riprova" else sprintf "Avvia %d app e riprova" count);
+              ru=(if count=1 then "Запустить приложение и повторить попытку" else sprintf "Запустить приложения (%d) и повторить попытку" count);
+              hi=(if count=1 then "ऐप शुरू करें और फिर कोशिश करें" else sprintf "%d ऐप शुरू करें और फिर कोशिश करें" count);
+              id=(if count=1 then "Jalankan aplikasi dan coba lagi" else sprintf "Jalankan %d aplikasi dan coba lagi" count);
+              vi=(if count=1 then "Mở ứng dụng và thử lại" else sprintf "Mở %d ứng dụng và thử lại" count);
+              tr=(if count=1 then "Uygulamayı başlat ve yeniden dene" else sprintf "%d uygulamayı başlat ve yeniden dene" count);
+              pl=(if count=1 then "Uruchom aplikację i spróbuj ponownie" else sprintf "Uruchom aplikacje (%d) i spróbuj ponownie" count);
+              nl=(if count=1 then "App starten en opnieuw proberen" else sprintf "%d apps starten en opnieuw proberen" count);
+              th=(if count=1 then "เปิดแอปแล้วลองอีกครั้ง" else sprintf "เปิดแอป %d แอปแล้วลองอีกครั้ง" count);
+              uk=(if count=1 then "Запустити програму й повторити спробу" else sprintf "Запустити програми (%d) й повторити спробу" count);
               ja=sprintf "%d 個のアプリを起動して再試行" count
-              ar=(if count=1 then "تشغيل التطبيق وإعادة المحاولة" else sprintf "تشغيل التطبيقات (%d) وإعادة المحاولة" count) }
+              ar=(if count=1 then "تشغيل التطبيق وإعادة المحاولة" else sprintf "تشغيل التطبيقات (%d) وإعادة المحاولة" count)
+              ko=(if count=1 then "앱을 실행하고 다시 시도" else sprintf "앱 %d개를 실행하고 다시 시도" count) } |> inlineLoc
         let launchingApps count =
             { en=(if count=1 then "Launching the app…" else sprintf "Launching %d apps…" count)
               zh=sprintf "正在启动 %d 个应用…" count
-              zhHant=sprintf "正在啟動 %d 個應用程式…" count
+              zhHant=sprintf "正在啟動 %d 個應用程式…" count;
+              es=(if count=1 then "Iniciando la aplicación…" else sprintf "Iniciando %d aplicaciones…" count);
+              fr=(if count=1 then "Lancement de l’application…" else sprintf "Lancement de %d applications…" count);
+              de=(if count=1 then "App wird gestartet…" else sprintf "%d Apps werden gestartet…" count);
+              pt=(if count=1 then "Iniciando o aplicativo…" else sprintf "Iniciando %d aplicativos…" count);
+              it=(if count=1 then "Avvio dell’app…" else sprintf "Avvio di %d app…" count);
+              ru=(if count=1 then "Запуск приложения…" else sprintf "Запуск приложений (%d)…" count);
+              hi=(if count=1 then "ऐप शुरू हो रहा है…" else sprintf "%d ऐप शुरू हो रहे हैं…" count);
+              id=(if count=1 then "Menjalankan aplikasi…" else sprintf "Menjalankan %d aplikasi…" count);
+              vi=(if count=1 then "Đang mở ứng dụng…" else sprintf "Đang mở %d ứng dụng…" count);
+              tr=(if count=1 then "Uygulama başlatılıyor…" else sprintf "%d uygulama başlatılıyor…" count);
+              pl=(if count=1 then "Uruchamianie aplikacji…" else sprintf "Uruchamianie aplikacji (%d)…" count);
+              nl=(if count=1 then "App wordt gestart…" else sprintf "%d apps worden gestart…" count);
+              th=(if count=1 then "กำลังเปิดแอป…" else sprintf "กำลังเปิดแอป %d แอป…" count);
+              uk=(if count=1 then "Запуск програми…" else sprintf "Запуск програм (%d)…" count);
               ja=sprintf "%d 個のアプリを起動中…" count
-              ar=(if count=1 then "جارٍ تشغيل التطبيق…" else sprintf "جارٍ تشغيل التطبيقات (%d)…" count) }
-        let noneSaved = { en="No workspace saved yet"; zh="尚未保存任何工作区"; zhHant="尚未儲存任何工作區"; ja="保存されたワークスペースはまだありません"; ar="لم يتم حفظ أي مساحة عمل بعد" }
-        let invalidSetting = { en="Invalid workspace setting"; zh="工作区设置无效"; zhHant="工作區設定無效"; ja="ワークスペースの設定が無効です"; ar="إعداد مساحة العمل غير صالح" }
-        let dataWarnings = { en="Workspace data"; zh="工作区数据"; zhHant="工作區資料"; ja="ワークスペースのデータ"; ar="بيانات مساحة العمل" }
-        let titleInvalid = { en="Window title is missing or exceeds 4,096 characters."; zh="窗口标题缺失或超过 4,096 个字符。"; zhHant="視窗標題缺少或超過 4,096 個字元。"; ja="ウィンドウのタイトルがないか、4,096 文字を超えています。"; ar="عنوان النافذة مفقود أو يتجاوز 4096 حرفًا." }
-        let unknownMatchMethod = { en="Unknown title match method."; zh="未知的标题匹配方式。"; zhHant="不明的標題比對方式。"; ja="タイトルの一致方法が不明です。"; ar="طريقة مطابقة العنوان غير معروفة." }
-        let expectedObject = { en="Expected an object."; zh="应为对象。"; zhHant="應為物件。"; ja="オブジェクトが必要です。"; ar="كان متوقعًا وجود كائن." }
-        let expectedList = { en=": expected a list."; zh="：应为列表。"; zhHant="：應為清單。"; ja="：リストが必要です。"; ar=": كان متوقعًا وجود قائمة." }
-        let missingPlacement = { en="Missing placement."; zh="缺少窗口位置。"; zhHant="缺少視窗位置。"; ja="ウィンドウの配置がありません。"; ar="موضع النافذة مفقود." }
-        let invalidTabLayout = { en="Invalid saved tab layout; the group will use current defaults."; zh="保存的标签布局无效；该分组将使用当前默认设置。"; zhHant="儲存的分頁版面配置無效；該群組將使用目前的預設設定。"; ja="保存されたタブ配置が無効です。グループには現在の既定値を使用します。"; ar="تخطيط علامات التبويب المحفوظ غير صالح؛ ستستخدم المجموعة الإعدادات الافتراضية الحالية." }
-        let invalidSplit = { en="Invalid saved split view; the group will restore without it."; zh="保存的分屏无效；该分组恢复时不带分屏。"; zhHant="儲存的分割畫面無效；該群組還原時不會帶入分割畫面。"; ja="保存された分割表示が無効です。グループは分割なしで復元されます。"; ar="العرض المقسّم المحفوظ غير صالح؛ ستتم استعادة المجموعة بدونه." }
-        let noValidWindows = { en="No valid windows in this group."; zh="此分组中没有有效窗口。"; zhHant="此群組中沒有有效的視窗。"; ja="このグループに有効なウィンドウがありません。"; ar="لا توجد نوافذ صالحة في هذه المجموعة." }
-        let unsupportedVersion = { en="Unsupported workspace version; saved workspaces will not be modified."
-                                   zh="不支持此工作区版本；已保存的工作区不会被修改。"
-                                   zhHant="不支援此工作區版本；已儲存的工作區不會被修改。"
-                                   ja="このワークスペースのバージョンには対応していません。保存済みのワークスペースは変更されません。"
-                                   ar="إصدار مساحة العمل غير مدعوم؛ لن يتم تعديل مساحات العمل المحفوظة." }
+              ar=(if count=1 then "جارٍ تشغيل التطبيق…" else sprintf "جارٍ تشغيل التطبيقات (%d)…" count)
+              ko=(if count=1 then "앱 실행 중…" else sprintf "앱 %d개 실행 중…" count) } |> inlineLoc
+        let noneSaved = loc "Workspaces.noneSaved"
+        let invalidSetting = loc "Workspaces.invalidSetting"
+        let dataWarnings = loc "Workspaces.dataWarnings"
+        let titleInvalid = loc "Workspaces.titleInvalid"
+        let unknownMatchMethod = loc "Workspaces.unknownMatchMethod"
+        let expectedObject = loc "Workspaces.expectedObject"
+        let expectedList = loc "Workspaces.expectedList"
+        let missingPlacement = loc "Workspaces.missingPlacement"
+        let invalidTabLayout = loc "Workspaces.invalidTabLayout"
+        let invalidSplit = loc "Workspaces.invalidSplit"
+        let noValidWindows = loc "Workspaces.noValidWindows"
+        let unsupportedVersion = loc "Workspaces.unsupportedVersion"
 
     module Diagnostics =
-        let description = { en="Safe to share: no window titles, file paths or other personal information."
-                            zh="可放心分享：不含窗口标题、文件路径等任何个人信息。"
-                            zhHant="可安心分享：不含視窗標題、檔案路徑等任何個人資訊。"
-                            ja="安心して共有できます：ウィンドウのタイトルやファイルのパスなどの個人情報は含まれません。"
-                            ar="آمن للمشاركة: لا يحتوي على عناوين النوافذ أو مسارات الملفات أو معلومات شخصية أخرى." }
-        let copyReport = { en="Copy the report, to paste into an issue"; zh="复制报告，以便粘贴到问题报告中"; zhHant="複製報告，以便貼到問題回報中"; ja="レポートをコピー（問題の報告に貼り付け）"; ar="نسخ التقرير للصقه في بلاغ مشكلة" }
-        let includeWindowsHelp = { en="Include window details: each window's program, class and whether it gets tabs. Never titles."
-                                   zh="包含窗口详情：每个窗口的程序、窗口类，以及是否会加上标签。不含标题。"
-                                   zhHant="包含視窗詳細資料：每個視窗的程式、視窗類別，以及是否會加上分頁。不含標題。"
-                                   ja="ウィンドウの詳細を含める：各ウィンドウのプログラム、クラス、タブが付くかどうか。タイトルは含みません。"
-                                   ar="تضمين تفاصيل النوافذ: برنامج كل نافذة وفئتها وما إذا كانت تستخدم علامات تبويب. لا يتضمن العناوين أبدًا." }
-        let refreshReport = { en="Refresh the report"; zh="刷新报告"; zhHant="重新整理報告"; ja="レポートを更新"; ar="تحديث التقرير" }
-        let reportCopied = { en="Report copied."; zh="报告已复制。"; zhHant="報告已複製。"; ja="レポートをコピーしました。"; ar="تم نسخ التقرير." }
-        let reportRefreshed = { en="Report refreshed."; zh="报告已刷新。"; zhHant="報告已重新整理。"; ja="レポートを更新しました。"; ar="تم تحديث التقرير." }
-        let reportTitle = { en="Troubleshooting report"; zh="故障排查报告"; zhHant="疑難排解報告"; ja="トラブルシューティング レポート"; ar="تقرير استكشاف الأخطاء وإصلاحها" }
-        let projectPage = { en="Project page"; zh="项目主页"; zhHant="專案頁面"; ja="プロジェクトページ"; ar="صفحة المشروع" }
-        let reportIssue = { en="Report an issue"; zh="报告问题"; zhHant="回報問題"; ja="問題を報告"; ar="الإبلاغ عن مشكلة" }
-        let releases = { en="Check Releases"; zh="查看发布版本"; zhHant="查看發行版本"; ja="リリースを確認"; ar="التحقق من الإصدارات" }
-        let releasesHint = { en="Check Releases ↗"; zh="查看发布版本 ↗"; zhHant="查看發行版本 ↗"; ja="リリースを確認 ↗"; ar="التحقق من الإصدارات ↗" }
-        let openCrashLog = { en="Crash log"; zh="崩溃日志"; zhHant="當機記錄"; ja="クラッシュログ"; ar="سجل الأعطال" }
-        let resourcesTitle = { en="Resources"; zh="资源占用"; zhHant="資源使用量"; ja="リソース"; ar="الموارد" }
-        let resourcesHelp = { en="Read every 10 seconds and kept for 24 hours, in memory only."
-                              zh="每 10 秒读取一次，在内存中保留 24 小时。"
-                              zhHant="每 10 秒讀取一次，僅保留在記憶體中 24 小時。"
-                              ja="10 秒ごとに読み取り、メモリ内に 24 時間保持します。"
-                              ar="تُقرأ كل 10 ثوانٍ ويُحتفظ بها لمدة 24 ساعة في الذاكرة فقط." }
-        let charts = { en="Charts"; zh="详细图表"; zhHant="圖表"; ja="詳細グラフ"; ar="المخططات" }
+        let rawReport = loc "Diagnostics.rawReport"
+        let taskbarSummary = loc "Diagnostics.taskbarSummary"
+        let combinedCount a b = { en=sprintf "Groups with combined icons · %d/%d" a b; zh=sprintf "图标已合并的分组 · %d/%d" a b; zhHant=sprintf "已合併圖示的群組 · %d/%d" a b;
+                                  es=sprintf "Grupos con iconos combinados · %d/%d" a b;
+                                  fr=sprintf "Groupes dont les icônes sont combinées · %d/%d" a b;
+                                  de=sprintf "Gruppen mit kombinierten Symbolen · %d/%d" a b;
+                                  pt=sprintf "Grupos com ícones combinados · %d/%d" a b;
+                                  it=sprintf "Gruppi con icone combinate · %d/%d" a b;
+                                  ru=sprintf "Группы с объединёнными значками · %d/%d" a b;
+                                  hi=sprintf "जिन समूहों के आइकन एक साथ दिखते हैं · %d/%d" a b;
+                                  id=sprintf "Grup dengan ikon gabungan · %d/%d" a b;
+                                  vi=sprintf "Nhóm đã gộp biểu tượng · %d/%d" a b;
+                                  tr=sprintf "Simgeleri birleştirilen gruplar · %d/%d" a b;
+                                  pl=sprintf "Grupy z połączonymi ikonami · %d/%d" a b;
+                                  nl=sprintf "Groepen met gecombineerde pictogrammen · %d/%d" a b;
+                                  th=sprintf "กลุ่มที่รวมไอคอนแล้ว · %d/%d" a b;
+                                  uk=sprintf "Групи з об’єднаними піктограмами · %d/%d" a b;
+                                  ja=sprintf "アイコンを結合したグループ · %d/%d" a b; ar=sprintf "المجموعات ذات الأيقونات المدمجة · %d/%d" a b; ko=sprintf "아이콘을 합친 그룹 · %d/%d" a b } |> inlineLoc
+        let noGroups = loc "Diagnostics.noGroups"
+        let groupLine i n = { en=sprintf "Group %d (%d windows)" i n; zh=sprintf "分组 %d（%d 个窗口）" i n; zhHant=sprintf "群組 %d（%d 個視窗）" i n;
+                              es=sprintf "Grupo %d (ventanas: %d)" i n;
+                              fr=sprintf "Groupe %d (fenêtres : %d)" i n;
+                              de=sprintf "Gruppe %d (%d Fenster)" i n;
+                              pt=sprintf "Grupo %d (janelas: %d)" i n;
+                              it=sprintf "Gruppo %d (finestre: %d)" i n;
+                              ru=sprintf "Группа %d (окон: %d)" i n;
+                              hi=sprintf "समूह %d (%d विंडो)" i n;
+                              id=sprintf "Grup %d (%d jendela)" i n;
+                              vi=sprintf "Nhóm %d (%d cửa sổ)" i n;
+                              tr=sprintf "Grup %d (%d pencere)" i n;
+                              pl=sprintf "Grupa %d (liczba okien: %d)" i n;
+                              nl=sprintf "Groep %d (aantal vensters: %d)" i n;
+                              th=sprintf "กลุ่ม %d (%d หน้าต่าง)" i n;
+                              uk=sprintf "Група %d (вікон: %d)" i n;
+                              ja=sprintf "グループ %d（ウィンドウ %d 個）" i n; ar=sprintf "المجموعة %d (عدد النوافذ: %d)" i n; ko=sprintf "그룹 %d (창 %d개)" i n } |> inlineLoc
+        let combined = loc "Diagnostics.combined"
+        let singleWindow = loc "Diagnostics.singleWindow"
+        let displays = loc "Diagnostics.displays"
+        let display i = { en=sprintf "Display %d" i; zh=sprintf "显示器 %d" i; zhHant=sprintf "顯示器 %d" i;
+                          es=sprintf "Pantalla %d" i;
+                          fr=sprintf "Écran %d" i;
+                          de=sprintf "Bildschirm %d" i;
+                          pt=sprintf "Tela %d" i;
+                          it=sprintf "Schermo %d" i;
+                          ru=sprintf "Монитор %d" i;
+                          hi=sprintf "डिस्प्ले %d" i;
+                          id=sprintf "Layar %d" i;
+                          vi=sprintf "Màn hình %d" i;
+                          tr=sprintf "Ekran %d" i;
+                          pl=sprintf "Monitor %d" i;
+                          nl=sprintf "Beeldscherm %d" i;
+                          th=sprintf "จอแสดงผล %d" i;
+                          uk=sprintf "Монітор %d" i;
+                          ja=sprintf "ディスプレイ %d" i; ar=sprintf "الشاشة %d" i; ko=sprintf "디스플레이 %d" i } |> inlineLoc
+        let primary = loc "Diagnostics.primary"
+        let unknown = loc "Diagnostics.unknown"
+        let environmentTitle = loc "Diagnostics.environmentTitle"
+        let recentCrashes = loc "Diagnostics.recentCrashes"
+        let description = loc "Diagnostics.description"
+        let copyReport = loc "Diagnostics.copyReport"
+        let includeWindowsHelp = loc "Diagnostics.includeWindowsHelp"
+        let refreshReport = loc "Diagnostics.refreshReport"
+        let reportCopied = loc "Diagnostics.reportCopied"
+        let reportRefreshed = loc "Diagnostics.reportRefreshed"
+        let reportTitle = loc "Diagnostics.reportTitle"
+        let projectPage = loc "Diagnostics.projectPage"
+        let reportIssue = loc "Diagnostics.reportIssue"
+        let releases = loc "Diagnostics.releases"
+        let releasesHint = loc "Diagnostics.releasesHint"
+        let openCrashLog = loc "Diagnostics.openCrashLog"
+        let resourcesTitle = loc "Diagnostics.resourcesTitle"
+        let resourcesHelp = loc "Diagnostics.resourcesHelp"
+        let chartsHelp = loc "Diagnostics.chartsHelp"
+        /// When the charts start; they always run to now.
+        let chartsSince (time:string) = { en=sprintf "Since %s" time; zh=sprintf "自 %s 起" time; zhHant=sprintf "自 %s 起" time;
+                                          es=sprintf "Desde %s" time;
+                                          fr=sprintf "Depuis %s" time;
+                                          de=sprintf "Seit %s" time;
+                                          pt=sprintf "Desde %s" time;
+                                          it=sprintf "Da %s" time;
+                                          ru=sprintf "С %s" time;
+                                          hi=sprintf "%s से" time;
+                                          id=sprintf "Sejak %s" time;
+                                          vi=sprintf "Từ %s" time;
+                                          tr=sprintf "Başlangıç: %s" time;
+                                          pl=sprintf "Od %s" time;
+                                          nl=sprintf "Sinds %s" time;
+                                          th=sprintf "ตั้งแต่ %s" time;
+                                          uk=sprintf "З %s" time;
+                                          ja=sprintf "%s から" time; ar=sprintf "منذ %s" time; ko=sprintf "%s부터" time } |> inlineLoc
+        let charts = loc "Diagnostics.charts"
+        let chartsCpuMemory = loc "Diagnostics.chartsCpuMemory"
+        let chartsSystemObjects = loc "Diagnostics.chartsSystemObjects"
+        let chartsWindowEvents = loc "Diagnostics.chartsWindowEvents"
+        let chartsGroupsTabs = loc "Diagnostics.chartsGroupsTabs"
         /// What each figure is, shown while it is pointed at.
-        let pointForMeaning = { en="Point at an item to see what it is."; zh="指向一项可查看它的含义。"; zhHant="將指標移到項目上即可查看它的說明。"; ja="項目をポイントすると意味を表示します。"; ar="أشر إلى عنصر لمعرفة ما هو." }
-        let privateMemoryMeaning = { en="Memory WindowTabs alone uses, whether in RAM or paged out. A leak shows here."
-                                     zh="只属于 WindowTabs 的内存，无论在物理内存中还是被换出。内存泄漏会体现在这里。"
-                                     zhHant="只有 WindowTabs 使用的記憶體，無論在實體記憶體中或被分頁換出。記憶體流失會顯示在這裡。"
-                                     ja="WindowTabs だけが使うメモリ。物理メモリ上でもページアウト中でも含みます。リークはここに表れます。"
-                                     ar="الذاكرة التي يستخدمها WindowTabs وحده، سواء في الذاكرة الفعلية أو في ملف الترحيل. يظهر التسرب هنا." }
-        let dotNetObjectsMeaning = { en="Objects of WindowTabs' own code in use, freed by .NET's garbage collector."
-                                     zh="WindowTabs 自身代码正在使用的对象，由 .NET 垃圾回收释放。"
-                                     zhHant="WindowTabs 本身程式碼正在使用的物件，由 .NET 記憶體回收釋放。"
-                                     ja="WindowTabs 自身のコードが使用中のオブジェクト。.NET のガベージ コレクターが解放します。"
-                                     ar="كائنات شيفرة WindowTabs نفسها قيد الاستخدام، يحررها جامع البيانات المهملة في .NET." }
-        let heapFreeMeaning = { en="Room the .NET heap keeps for new objects, so it need not ask Windows each time."
-                                zh=".NET 堆为新对象预留的空间，这样不必每次都向 Windows 申请。"
-                                zhHant=".NET 堆積為新物件保留的空間，因此不必每次都向 Windows 要求。"
-                                ja=".NET ヒープが新しいオブジェクト用に確保している領域。毎回 Windows に要求せずに済みます。"
-                                ar="مساحة تحتفظ بها كومة .NET للكائنات الجديدة، كي لا تطلبها من Windows في كل مرة." }
-        let tabPicturesMeaning = { en="The last picture of each covered tab, for its previews; kept on the .NET heap."
-                                   zh="每个被遮住的标签页的最后一张截图，用于预览；存放在 .NET 堆中。"
-                                   zhHant="每個被遮住的分頁的最後一張擷取畫面，用於預覽；存放在 .NET 堆積中。"
-                                   ja="隠れている各タブの最後の画像。プレビューに使い、.NET ヒープに保持します。"
-                                   ar="آخر صورة لكل علامة تبويب مغطاة، لمعايناتها؛ محفوظة في كومة .NET." }
-        let compiledCodeMeaning = { en="WindowTabs' code as .NET compiled it for this processor while it ran."
-                                    zh=".NET 在运行时为这台处理器编译出的 WindowTabs 代码。"
-                                    zhHant=".NET 在執行時為這顆處理器編譯出的 WindowTabs 程式碼。"
-                                    ja=".NET が実行中にこのプロセッサ向けにコンパイルした WindowTabs のコード。"
-                                    ar="شيفرة WindowTabs كما ترجمها .NET لهذا المعالج أثناء التشغيل." }
-        let libraryDataMeaning = { en="Writable data of the Windows and .NET libraries WindowTabs loaded."
-                                   zh="WindowTabs 加载的 Windows 和 .NET 库的可写数据。"
-                                   zhHant="WindowTabs 載入的 Windows 與 .NET 程式庫的可寫入資料。"
-                                   ja="WindowTabs が読み込んだ Windows と .NET のライブラリの書き込み可能なデータ。"
-                                   ar="البيانات القابلة للكتابة لمكتبات Windows و.NET التي حمّلها WindowTabs." }
-        let threadStacksMeaning = { en="Each thread's working memory: a group's thread has one, as has each of the app's."
-                                    zh="每个线程的工作内存：每个组的线程一份，程序自己的线程也各一份。"
-                                    zhHant="每個執行緒的工作記憶體：每個群組的執行緒各一份，程式本身的執行緒也各有一份。"
-                                    ja="各スレッドの作業用メモリ。グループのスレッドにも、アプリ自体のスレッドにも 1 つずつあります。"
-                                    ar="ذاكرة عمل كل سلسلة تنفيذ: لكل سلسلة مجموعة واحدة، ولكل سلسلة من سلاسل التطبيق واحدة." }
-        let otherMemoryMeaning = { en=".NET's type data and the memory Windows libraries keep for themselves, such as drawing and shell components."
-                                   zh=".NET 的类型数据，以及 Windows 各个库自己保留的内存，例如绘图和外壳组件。"
-                                   zhHant=".NET 的類型資料，以及 Windows 各程式庫為自己保留的記憶體，例如繪圖與殼層元件。"
-                                   ja=".NET の型データと、描画やシェル コンポーネントなど Windows の各ライブラリが自分で確保するメモリ。"
-                                   ar="بيانات الأنواع في .NET والذاكرة التي تحتفظ بها مكتبات Windows لنفسها، مثل مكونات الرسم والواجهة." }
-        let cpuMeaning = { en="Share of all processors over the last 10 seconds, as Task Manager shows it."
-                           zh="最近 10 秒占全部处理器的比例，与任务管理器的算法相同。"
-                           zhHant="最近 10 秒占所有處理器的比例，與工作管理員的算法相同。"
-                           ja="直近 10 秒間の全プロセッサに対する割合。タスク マネージャーと同じ計算です。"
-                           ar="الحصة من جميع المعالجات خلال آخر 10 ثوانٍ، كما يعرضها مدير المهام." }
-        let workingSetMeaning = { en="Physical memory in use now, including system libraries shared with other apps, so it can exceed private memory."
-                                  zh="当前实际占用的物理内存，包括与其他程序共享的系统库，所以可能比专用内存大。"
-                                  zhHant="目前實際使用的實體記憶體，包含與其他程式共用的系統程式庫，因此可能大於專用記憶體。"
-                                  ja="現在使っている物理メモリ。ほかのアプリと共有するシステム ライブラリを含むため、プライベート メモリより大きくなることがあります。"
-                                  ar="الذاكرة الفعلية المستخدمة الآن، بما فيها مكتبات النظام المشتركة مع تطبيقات أخرى، لذا قد تتجاوز الذاكرة الخاصة." }
-        let threadsMeaning = { en="Each group runs on a thread of its own, and the app on a few more."
-                               zh="每个组在自己的线程上运行，程序本身另有几个线程。"
-                               zhHant="每個群組都在自己的執行緒上執行，程式本身另有幾個執行緒。"
-                               ja="各グループは専用のスレッドで動き、アプリ自体にもいくつかあります。"
-                               ar="تعمل كل مجموعة على سلسلة تنفيذ خاصة بها، وللتطبيق بضع سلاسل أخرى." }
-        let handlesMeaning = { en="Open system objects, such as events, files and processes."
-                               zh="打开的系统对象，例如事件、文件和进程。"
-                               zhHant="開啟的系統物件，例如事件、檔案與處理程序。"
-                               ja="開いているシステム オブジェクト（イベント、ファイル、プロセスなど）。"
-                               ar="كائنات النظام المفتوحة، مثل الأحداث والملفات والعمليات." }
-        let gdiObjectsMeaning = { en="Drawing resources such as bitmaps, fonts and brushes. Windows allows 10,000 per app."
-                                  zh="位图、字体、画刷等绘图资源。Windows 允许每个程序最多 10,000 个。"
-                                  zhHant="點陣圖、字型、筆刷等繪圖資源。Windows 允許每個程式最多 10,000 個。"
-                                  ja="ビットマップ、フォント、ブラシなどの描画リソース。Windows では 1 アプリあたり 10,000 個までです。"
-                                  ar="موارد الرسم مثل الصور النقطية والخطوط والفرش. يسمح Windows بـ 10,000 لكل تطبيق." }
-        let userObjectsMeaning = { en="Windows, menus and icons. Windows allows 10,000 per app."
-                                   zh="窗口、菜单和图标。Windows 允许每个程序最多 10,000 个。"
-                                   zhHant="視窗、功能表與圖示。Windows 允許每個程式最多 10,000 個。"
-                                   ja="ウィンドウ、メニュー、アイコン。Windows では 1 アプリあたり 10,000 個までです。"
-                                   ar="النوافذ والقوائم والأيقونات. يسمح Windows بـ 10,000 لكل تطبيق." }
-        let eventHooksMeaning = { en="What WindowTabs listens to in other apps' windows, about ten for each tab."
-                                  zh="WindowTabs 在其他程序窗口上监听的事件，每个标签页约 10 个。"
-                                  zhHant="WindowTabs 在其他程式視窗上攔截的事件，每個分頁約 10 個。"
-                                  ja="WindowTabs がほかのアプリのウィンドウで受け取るイベント。タブ 1 つにつき約 10 個です。"
-                                  ar="ما يستمع إليه WindowTabs في نوافذ التطبيقات الأخرى، نحو عشرة لكل علامة تبويب." }
-        let desktopHooksMeaning = { en="Those that hear every app, for rare events such as switching windows: three for each group."
-                                    zh="监听所有程序的那部分，用于切换窗口这类少见的事件：每个组 3 个。"
-                                    zhHant="攔截所有程式的那部分，用於切換視窗這類少見事件：每個群組 3 個。"
-                                    ja="すべてのアプリから受け取るもの。ウィンドウの切り替えなどまれなイベント用で、グループ 1 つにつき 3 個です。"
-                                    ar="تلك التي تستمع إلى كل التطبيقات، لأحداث نادرة مثل تبديل النوافذ: ثلاثة لكل مجموعة." }
-        let groupsMeaning = { en="Windows with a tab strip, each window alone in one counted too."
-                              zh="带标签栏的窗口组，单独一个窗口的组也算。"
-                              zhHant="有分頁列的視窗群組，只有單一視窗的群組也算。"
-                              ja="タブ バーの付いたグループ。ウィンドウ 1 つだけのグループも数えます。"
-                              ar="المجموعات ذات شريط علامات التبويب، وتُحسب النافذة المنفردة في مجموعة أيضًا." }
-        let tabsMeaning = { en="Windows in all the groups."; zh="所有组里的窗口数。"; zhHant="所有群組裡的視窗總數。"; ja="すべてのグループにあるウィンドウの数。"; ar="النوافذ في كل المجموعات." }
-        let dotNetObjects = { en=".NET objects"; zh=".NET 对象"; zhHant=".NET 物件"; ja=".NET オブジェクト"; ar="كائنات .NET" }
-        let heapFree = { en=".NET heap free space"; zh=".NET 堆空余"; zhHant=".NET 堆積可用空間"; ja=".NET ヒープの空き"; ar="المساحة الحرة في كومة .NET" }
-        let compiledCode = { en="Compiled code"; zh="编译后的代码"; zhHant="編譯後的程式碼"; ja="コンパイル済みコード"; ar="الشيفرة المترجمة" }
-        let libraryData = { en="Library data"; zh="系统库数据"; zhHant="系統程式庫資料"; ja="ライブラリのデータ"; ar="بيانات المكتبات" }
-        let threadStacks = { en="Thread stacks"; zh="线程栈"; zhHant="執行緒堆疊"; ja="スレッドのスタック"; ar="مكدسات سلاسل التنفيذ" }
-        let otherMemory = { en="Other"; zh="其他"; zhHant="其他"; ja="その他"; ar="أخرى" }
-        let lastHour = { en="Last hour"; zh="最近 1 小时"; zhHant="最近 1 小時"; ja="過去 1 時間"; ar="آخر ساعة" }
-        let lastDay = { en="Last 24 hours"; zh="最近 24 小时"; zhHant="最近 24 小時"; ja="過去 24 時間"; ar="آخر 24 ساعة" }
-        let collecting = { en="Collecting…"; zh="正在收集…"; zhHant="正在收集…"; ja="収集中…"; ar="جارٍ الجمع…" }
-        let collectingOff = { en="Resource history is off; turn it on above to record what the app uses."
-                              zh="资源记录已关闭；在上方打开后才会记录资源占用。"
-                              zhHant="資源記錄已關閉；在上方開啟後才會記錄資源用量。"
-                              ja="リソース履歴はオフです。上でオンにするとリソース使用量が記録されます。"
-                              ar="سجل الموارد متوقف؛ فعّله بالأعلى لتسجيل استخدام الموارد." }
-        let cpu = { en="CPU"; zh="CPU"; zhHant="CPU"; ja="CPU"; ar="المعالج" }
-        let privateMemory = { en="Private memory"; zh="专用内存"; zhHant="專用記憶體"; ja="プライベート メモリ"; ar="الذاكرة الخاصة" }
-        let workingSet = { en="Working set"; zh="工作集"; zhHant="工作集"; ja="ワーキング セット"; ar="مجموعة العمل" }
-        let managedHeap = { en=".NET heap"; zh=".NET 堆"; zhHant=".NET 堆積"; ja=".NET ヒープ"; ar="كومة .NET" }
-        let tabPictures = { en="Tab pictures"; zh="标签页截图"; zhHant="分頁圖片"; ja="タブの画像"; ar="صور علامات التبويب" }
-        let threads = { en="Threads"; zh="线程"; zhHant="執行緒"; ja="スレッド"; ar="سلاسل التنفيذ" }
-        let handles = { en="Handles"; zh="句柄"; zhHant="控制代碼"; ja="ハンドル"; ar="المقابض" }
-        let gdiObjects = { en="GDI objects"; zh="GDI 对象"; zhHant="GDI 物件"; ja="GDI オブジェクト"; ar="كائنات GDI" }
-        let userObjects = { en="USER objects"; zh="USER 对象"; zhHant="USER 物件"; ja="USER オブジェクト"; ar="كائنات USER" }
-        let eventHooks = { en="Event hooks"; zh="事件钩子"; zhHant="事件攔截器"; ja="イベント フック"; ar="خطافات الأحداث" }
-        let desktopHooks = { en="Desktop-wide hooks"; zh="全桌面钩子"; zhHant="全桌面攔截器"; ja="デスクトップ全体のフック"; ar="خطافات على مستوى سطح المكتب" }
-        let groups = { en="Groups"; zh="组"; zhHant="群組"; ja="グループ"; ar="المجموعات" }
-        let tabs = { en="Tabs"; zh="标签页"; zhHant="分頁"; ja="タブ"; ar="علامات التبويب" }
+        let pointForMeaning = loc "Diagnostics.pointForMeaning"
+        let privateMemoryMeaning = loc "Diagnostics.privateMemoryMeaning"
+        let dotNetObjectsMeaning = loc "Diagnostics.dotNetObjectsMeaning"
+        let heapFreeMeaning = loc "Diagnostics.heapFreeMeaning"
+        let tabPicturesMeaning = loc "Diagnostics.tabPicturesMeaning"
+        let compiledCodeMeaning = loc "Diagnostics.compiledCodeMeaning"
+        let libraryDataMeaning = loc "Diagnostics.libraryDataMeaning"
+        let threadStacksMeaning = loc "Diagnostics.threadStacksMeaning"
+        let otherMemoryMeaning = loc "Diagnostics.otherMemoryMeaning"
+        let cpuMeaning = loc "Diagnostics.cpuMeaning"
+        let physicalMemoryMeaning = loc "Diagnostics.physicalMemoryMeaning"
+        let threadsMeaning = loc "Diagnostics.threadsMeaning"
+        let handlesMeaning = loc "Diagnostics.handlesMeaning"
+        let gdiObjectsMeaning = loc "Diagnostics.gdiObjectsMeaning"
+        let userObjectsMeaning = loc "Diagnostics.userObjectsMeaning"
+        let eventHooksMeaning = loc "Diagnostics.eventHooksMeaning"
+        let desktopHooksMeaning = loc "Diagnostics.desktopHooksMeaning"
+        let groupsMeaning = loc "Diagnostics.groupsMeaning"
+        let tabsMeaning = loc "Diagnostics.tabsMeaning"
+        let dotNetObjects = loc "Diagnostics.dotNetObjects"
+        let heapFree = loc "Diagnostics.heapFree"
+        let compiledCode = loc "Diagnostics.compiledCode"
+        let libraryData = loc "Diagnostics.libraryData"
+        let threadStacks = loc "Diagnostics.threadStacks"
+        let otherMemory = loc "Diagnostics.otherMemory"
+        let collecting = loc "Diagnostics.collecting"
+        let cpu = loc "Diagnostics.cpu"
+        let privateMemory = loc "Diagnostics.privateMemory"
+        let physicalMemory = loc "Diagnostics.physicalMemory"
+        let managedHeap = loc "Diagnostics.managedHeap"
+        let tabPictures = loc "Diagnostics.tabPictures"
+        let threads = loc "Diagnostics.threads"
+        let handles = loc "Diagnostics.handles"
+        let gdiObjects = loc "Diagnostics.gdiObjects"
+        let userObjects = loc "Diagnostics.userObjects"
+        let eventHooks = loc "Diagnostics.eventHooks"
+        let desktopHooks = loc "Diagnostics.desktopHooks"
+        let groups = loc "Diagnostics.groups"
+        let tabs = loc "Diagnostics.tabs"
+#endif

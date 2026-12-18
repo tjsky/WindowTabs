@@ -10,17 +10,28 @@ module WorkspaceData =
     let version = 3
     /// Drops an entry that is harmless rather than damaged, without a warning.
     exception private SkipEntry
+    /// The message is shown in the app. Do not append a framework-localized parameter line.
+    let private invalidField key message =
+        raise (ArgumentException(sprintf "%s (%s)" (tr message) key))
     let number (obj:JObject) key fallback =
         match obj.[key] with
         | null -> fallback
-        | value when value.Type=JTokenType.Integer -> value.Value<int>()
-        | _ -> invalidArg key ("Invalid number: "+key)
+        | value when value.Type=JTokenType.Integer ->
+            try value.Value<int>()
+            with
+            | :? OverflowException | :? InvalidCastException -> invalidField key Strings.Workspaces.expectedNumber
+        | _ -> invalidField key Strings.Workspaces.expectedNumber
     let text (obj:JObject) key fallback =
         match obj.[key] with
         | null -> fallback
         | value when value.Type=JTokenType.String -> value.Value<string>()
-        | _ -> invalidArg key ("Invalid text: "+key)
+        | _ -> invalidField key Strings.Workspaces.expectedText
     let tabLayout (obj:JObject) : GroupTabLayout =
+        let flag (key:string) =
+            match obj.[key] with
+            | null -> false
+            | value when value.Type=JTokenType.Boolean -> value.Value<bool>()
+            | _ -> invalidArg key (tr Strings.Workspaces.invalidTabLayout)
         let alignment key =
             match text obj key "Center" with
             | "Left" -> TabLeft | "Center" -> TabCenter | "Right" -> TabRight
@@ -30,15 +41,15 @@ module WorkspaceData =
             | "Horizontal" -> TabDockTop | "Bottom" -> TabDockBottom
             | "Left" -> TabDockLeft | "Right" -> TabDockRight
             | _ -> invalidArg "position" (tr Strings.Workspaces.invalidTabLayout)
-        { dock=dock
+        let keep = flag "keepWindowSizes" || flag "independentWindows"
+        { dock=dock; border=BorderSettings.read obj.["border"]
           columnWidth=number obj "columnWidth" SettingsCatalog.columnWidthDefault |> between SettingsCatalog.columnWidthRange
           normalAlignment=alignment "normalAlignment"; insideAlignment=alignment "insideAlignment"
           // Workspaces saved before the choice was kept show their titles.
-          iconOnly=
-            match obj.["iconsOnly"] with
-            | null -> false
-            | value when value.Type=JTokenType.Boolean -> value.Value<bool>()
-            | _ -> invalidArg "iconsOnly" (tr Strings.Workspaces.invalidTabLayout)
+          iconOnly=flag "iconsOnly"
+          // Older layouts checked both options when the user chose independent frames.
+          transparentMode=flag "transparentMode" && (not keep || flag "manualOffScreen")
+          keepWindowSizes=keep
           // Where the row was dragged to, as a share of the width beside it; left out when on an alignment.
           position=
             match obj.["rowPosition"] with
@@ -53,7 +64,11 @@ module WorkspaceData =
             JObject(JProperty("position",position),JProperty("columnWidth",between SettingsCatalog.columnWidthRange layout.columnWidth),
                     JProperty("normalAlignment",alignment layout.normalAlignment),JProperty("insideAlignment",alignment layout.insideAlignment),
                     JProperty("iconsOnly",layout.iconOnly))
+        layout.border |> Option.iter(fun style -> written.["border"] <- BorderSettings.write style)
         layout.position |> Option.iter(fun fraction -> written.["rowPosition"] <- JValue(fraction))
+        if layout.transparentMode then written.["transparentMode"] <- JValue(true)
+        if layout.keepWindowSizes && layout.transparentMode then written.["manualOffScreen"] <- JValue(true)
+        if layout.keepWindowSizes then written.["keepWindowSizes"] <- JValue(true)
         written
 
     /// A rectangle kept inside one of the areas: the one it overlaps most, else the nearest.
@@ -102,7 +117,7 @@ module WorkspaceData =
             | _ -> Pt(fallback,fallback)
         let rect = match obj.["rcNormalPosition"] with :? JObject as r -> r | _ -> obj
         let width,height = number rect "width" 0,number rect "height" 0
-        if width<=0 || height<=0 || width>100000 || height>100000 then invalidArg "placement" "Invalid window dimensions."
+        if width<=0 || height<=0 || width>100000 || height>100000 then invalidField "placement" Strings.Workspaces.invalidDimensions
         { flags=0;showCmd=number obj "showCmd" 1
           ptMaxPosition=point "ptMaxPosition" -1;ptMinPosition=point "ptMinPosition" -1
           rcNormalPosition=Rect(Pt(number rect "x" 0,number rect "y" 0),Sz(width,height)) } : OSWindowPlacement
@@ -140,7 +155,8 @@ module WorkspaceData =
                             | :? JArray as ratios -> ratios |> Seq.map(fun ratio -> SplitMetrics.clampRatio(ratio.Value<float>())) |> List.ofSeq
                             | _ -> levels |> List.map(fun _ -> 0.5)
                         let focused = match pane.["focused"] with null -> false | value -> value.Value<bool>()
-                        number pane "window" -1,{levels=levels;ratios=ratios;focused=focused;parked=parked}
+                        let id = number pane "splitId" 0
+                        number pane "window" -1,{splitId=id;levels=levels;ratios=ratios;focused=focused;parked=parked || id<>0}
                     | _ -> invalidArg "panes" "Expected an object.") |> List.ofSeq
             | _ -> invalidArg "panes" "Missing panes."
         if panes.Length<2 || panes |> List.exists(fun (index,_) -> index<0) then invalidArg "panes" "A split needs two panes."
@@ -154,7 +170,7 @@ module WorkspaceData =
                 JProperty("frame",JObject(JProperty("x",split.frame.x),JProperty("y",split.frame.y),
                                           JProperty("width",split.frame.width),JProperty("height",split.frame.height))),
                 JProperty("panes",JArray(split.panes |> List.map(fun (index,pane) ->
-                    JObject(JProperty("window",index),JProperty("levels",JArray(pane.levels |> List.map(level >> box))),
+                    JObject(JProperty("window",index),JProperty("splitId",pane.splitId),JProperty("levels",JArray(pane.levels |> List.map(level >> box))),
                             JProperty("ratios",JArray(pane.ratios |> List.map box)),JProperty("focused",pane.focused)) :> obj))))
 
     /// Validate each entry independently. Callers retain the original JSON if anything is rejected.
@@ -179,8 +195,9 @@ module WorkspaceData =
             let kind = number obj "matchType" 0
             WindowTitleMatcher.compile kind title |> ignore
             obj.["title"] <- JValue(title)
-            obj.["name"] <- JValue(text obj "name" "Window")
+            obj.["name"] <- JValue(text obj "name" (Localization.plain Strings.MagicCards.window))
             obj.["processPath"] <- JValue(text obj "processPath" "")
+            obj.["appId"] <- JValue(text obj "appId" "")
             obj.["matchType"] <- JValue(kind)
             obj.["zorder"] <- JValue(number obj "zorder" 0)
             obj
@@ -192,9 +209,9 @@ module WorkspaceData =
             | :? JArray as saved when saved.Count=0 -> raise SkipEntry
             | _ -> ()
             let p = match obj.["placement"] with :? JObject as p -> placement p | _ -> failwith (tr Strings.Workspaces.missingPlacement)
-            let windows = collect "Window" obj.["windows"] window
+            let windows = collect (tr Strings.MagicCards.window) obj.["windows"] window
             if windows.IsEmpty then failwith (tr Strings.Workspaces.noValidWindows)
-            obj.["name"] <- JValue(text obj "name" "Group")
+            obj.["name"] <- JValue(text obj "name" (Localization.plain Strings.Workspaces.group))
             obj.["placement"] <- writePlacement p
             obj.["windows"] <- JArray(windows |> Seq.map box)
             try
@@ -215,15 +232,15 @@ module WorkspaceData =
                 obj.Remove("split") |> ignore
             obj
         let workspace (obj:JObject) =
-            let groups = collect "Group" obj.["groups"] group
-            obj.["name"] <- JValue(text obj "name" "Workspace")
+            let groups = collect (tr Strings.Workspaces.group) obj.["groups"] group
+            obj.["name"] <- JValue(text obj "name" (Localization.plain Strings.Workspaces.workspace))
             obj.["groups"] <- JArray(groups |> Seq.map box)
             obj
         try
             let schema = number root "workspaceSchemaVersion" 1
             if schema<1 || schema>version then [],[tr Strings.Workspaces.unsupportedVersion],true
             else
-                let result = collect "Workspace" root.["workspaces"] workspace
+                let result = collect (tr Strings.Workspaces.workspace) root.["workspaces"] workspace
                 result,List.ofSeq warnings,false
         with ex -> [],[ex.Message],true
 

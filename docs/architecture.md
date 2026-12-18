@@ -28,6 +28,19 @@
   Pure palette presets live in `ThemePresets`, not in the view.
 - Destroyed HWND subscriptions are removed before disposing their hooks. Group exit
   removes the group from the main-thread registry and releases drag notifications.
+  `WinEventRanges` combines only consecutive event IDs. For a known UI thread,
+  the desktop shares one location and name hook across its windows. The other
+  five hooks stay with each member. Console hosts and unknown sources keep
+  all six hooks per member. Floating bar movement uses one hook per process
+  because an owned bar can run on another thread.
+  The desktop routes events by window handle (owner handle for floating bars)
+  and posts to the group STA. Each membership has its own subscription so a
+  transfer can attach the new group before detaching the old one. Disposal
+  stops delivery immediately and releases the last hook on the desktop STA.
+- The desktop shares one foreground WinEvent hook from the first group to the last.
+  Each subscriber only posts the HWND to its group STA. Keep distinct activations in
+  order for close and focus tracking. Shell redraws can share one pending icon read
+  until a flash, activation or another window's redraw intervenes.
 - Suspend/resume operations use `TemporaryState.run`; nested suspensions are counted.
   Native animation overrides also restore state in `finally`.
 
@@ -42,6 +55,10 @@ move/placement operation. PID/thread identity checks reject closed foreign HWNDs
 Already-running Win32 calls cannot be interrupted: a new owner's placement waits
 behind that call, while its UI remains responsive. Releasing a group does not wait
 for native calls and releases queue entries when outstanding work ends.
+The same runtime claim guards taskbar adoption. A group claims a window before
+publishing its membership, so a delayed refresh in its former group cannot adopt
+it while the replacement's native taskbar owner is temporarily absent. Runtime
+claims are distinct even when a rebuilt group retains the same persisted token.
 
 Minimize/restore uses the same stream and acknowledges its own WinEvents to avoid
 feeding an older transition back into the group. Native animation settings are
@@ -77,6 +94,18 @@ member becoming the actual foreground window still selects that tab immediately;
 membership updates retain the remaining order throughout the transition. This
 policy applies to every application and both shared and separate preview owners.
 
+Selecting a follower during placement retains its pending geometry and show state,
+but removes its old stacking anchor. Foreground notifications do not replace the
+group's frame with that follower's unfinished native placement.
+If the previous top's native show state changed before its event arrived, selection
+captures that source state and queues its followers before promoting the new tab.
+When a tab drops into a single group with a shared frame, activation precedes
+alignment so the worker cannot place the new tab behind the one it replaces.
+Windows that keep their own size still land at the pointer before activation.
+When a foreground notification or restore completion observes a changed frame first,
+it also queues the followers: caching that frame alone would lose the transition
+if selection changed before the source's location notification arrived.
+
 `WindowRefreshQueue` batches events for 30 ms without continually resetting its
 deadline. Repeated events for an HWND collapse to one update. Ordinary show/hide,
 uncloak and shell events reconcile dirty windows; explicit refresh, group removal/exit
@@ -84,6 +113,29 @@ and drag completion retain full reconciliation. A queued full refresh supersedes
 HWNDs. No periodic desktop polling was added. Uncloaking is watched because Chromium
 browsers cloak a new window themselves for a moment as it starts: looked at then, the
 window is hidden and not grouped, and nothing else says when it is shown.
+
+## Grouping priority
+
+On the main STA, `GroupingPolicy.choose` selects the first applicable source.
+A drop takes precedence over a pending template, new tab or command-line launch.
+Next come the window's restart token, a remembered application and title, a
+grouping rule, automatic grouping by app, and finally an independent group.
+Each lookup runs only when needed because matching a launch consumes a request.
+A saved placement or rule can win even if its group still needs to be created.
+
+A deliberate drop marks the destination as manual, including a same-app drop.
+Manual and remembered groups are protected from automatic additions, rule
+edits, delayed title matching, desktop reconciliation and automatic merging.
+Explicitly enabling auto-group reclaims unremembered singletons once, so a
+later detach still holds. A cross-app rule can reclaim such a singleton on
+rule edits or restart. Restart checks the whole strip's token count before
+treating the first window as a singleton. Explicitly turning Tabs on for an
+app clears the independent workspace flag on its open windows only.
+The manual flag survives taskbar rebuilds. A template cannot reclaim a window
+the user moved into another manual group. Explicit placement, including new
+tabs and workspace restoration, can still change membership. Ungroup removes
+the manual record and detaches each open member into a separate group. Existing
+rules still apply to future windows.
 
 ## Virtual desktops
 
@@ -128,11 +180,19 @@ the current application over other tabs' Peek images. The per-tab ownership sepa
 their Peek contents while retaining the common root owner's desktop. A preview releases
 its application before destroying its HWND, so closing a preview cannot close that app.
 Explorer hands a thumbnail click to the last active window under the clicked preview's
-top owner, so while the group's thumbnails are up (a thumbnail or Peek request, until
-Explorer's thumbnail popup closes: `TaskListThumbnailWnd`, or a "PopupHost" XAML window on
-Windows 11) the previews have no owner and a click opens its own tab. The applications
+top owner, so while the group's thumbnails are up the previews have no owner.
+A thumbnail or Peek request briefly watches for Explorer's popup if the images
+are requested before it appears. Only live Peek requests can also identify an
+unrecognized flyout under the pointer. It must be a visible, uncloaked XAML
+host or topmost popup in the taskbar process. The preview tracks that window
+until it hides, even if the pointer moves away. Explorer hides the popup before delivering
+the click. The previews remain independent through the first hidden check and
+get a bounded extra wait while the taskbar still has focus. The applications
 keep their desktop meanwhile. Owned again, each preview is registered again, in order,
 with the active one marked, or Explorer shows the group as a single window.
+Each preview is placed before its right neighbour in strip order. Only new
+registrations schedule a second ordering pass after 500 ms to accommodate
+late registration by Explorer. Opening the flyout cancels that pending pass.
 
 Auto-grouping keeps one group of an app per desktop. When windows move between desktops
 (closing a desktop moves its windows to the next), two automatic groups of one app can
@@ -181,7 +241,26 @@ Ordinary groups reclaim each window's taskbar button when it joins, including
 windows rediscovered at startup after a combined session ended unexpectedly.
 Combined groups recreate their proxy and previews through the existing z-order
 updates. Both kinds restore remaining live windows' buttons when the group exits.
-Only managed windows are reconciled; no recovery file or regular taskbar polling is used.
+Recovery only reconciles managed windows and needs no recovery file or periodic
+taskbar scan. The [notification badge fallback](background-timers.md) runs separately.
+When badge registration settles, clear `WS_EX_APPWINDOW` before Explorer builds
+its thumbnail list. Keep the group AppID and native overlay registration.
+File Explorer windows skip native overlay registration so a startup flash cannot
+leave a second, unresponsive thumbnail beside the group's preview. They still
+participate in temporary button changes for Snap.
+For Win+Arrow (including Shift), the keyboard hook posts to the foreground
+window's preview before looking up app rules. It never waits for the group STA.
+The group checks ownership, focus and whether the thumbnail flyout is still
+visible before temporarily setting the flag for native Snap. A 100 ms check
+runs only during this operation and ends on Windows key release or focus loss.
+Opening previews also ends the operation. On separation, each member regains
+its original flag.
+
+Preview capture samples the entire frame with higher density near its edges.
+Adjacent thumbnail and Peek requests reuse a capture for 500 ms. A completed
+frame awaiting publication can be reused for up to two seconds. A blank
+background capture becomes eligible for retry on demand after five seconds.
+These intervals do not schedule periodic screen captures.
 Shutdown destroys whole groups rather than removing their members one at a time.
 Combined groups restore buttons while their preview owners still carry the desktop,
 then confirm the shell's direct desktop records on workers before releasing owners.
@@ -189,6 +268,13 @@ Applications without `WS_EX_APPWINDOW` temporarily receive that flag during this
 registration: Explorer otherwise ignores the restored button while it is owned.
 After proxies are released, only the added flag is removed and each surviving,
 unowned application receives one final AddTab, regardless of the visibility cache.
+An icon alone does not ensure Win+Arrow works. After release, a worker checks
+the direct desktop record once Explorer has had 200 ms to process AddTab. Only
+an explicit missing record on the current desktop warrants a brief tool-window
+style change on the group STA. This keeps the window visible and restores the
+original taskbar bits. A pending window property follows transfers if the
+source STA retires. Exit reserves the final 500 ms of its existing deadline
+for this check.
 PID/thread checks prevent restoring styles to a closed window's reused HWND.
 The group STA keeps pumping messages while confirmation runs. Its 50 ms timer
 exists only during exit preparation and stops on completion or after three seconds;
@@ -338,6 +424,10 @@ preserves the working shortcut and does not persist the rejected value. While an
 records (`ShortcutRecording`), every hotkey is released, as Windows would otherwise hand a
 registered key to the program before the box saw it and run its command; they are registered
 again as the last recording ends, before the recorded key is taken.
+While a shortcut box has focus and records, a temporary keyboard hook detects chords
+already registered elsewhere before Windows dispatches them. A brief registration probe
+distinguishes a conflict from an ordinary key; only conflicts are swallowed and reported
+on the next UI turn. Ending recording disposes the hook and invalidates queued notices.
 
 Each command has a scope (`CommandScope`): a tab, group or split command's key is held only
 while the command is `enabled` for the window in front, one with tabs, and more than one for
@@ -444,9 +534,13 @@ programs to start into one group. A start that finds a copy running sends its ar
 over a named pipe (`CommandPipe`, per sign-in session; `CommandServer` listens in the running
 copy and answers on the main thread) and prints the reply to the console it was started from
 (`ConsoleOutput`); without a running copy it starts one, which does the request once its first
-scan is over, a workspace asked for taking the session restore's place. Programs started
-together are matched by executable name for a minute: the first window to appear makes a group
-by hand (`tryLaunched`, ahead of the remembered groups and the rules) and the rest join it.
+scan is over. An explicit workspace or named template takes the session restore's
+place. A template client passes foreground permission to the connected server
+before sending its request so the tray process can activate the launch. A command-line group
+gets a minute to match its windows. A bare executable name supplied to `--group`
+can match by file name during the three-second handoff period. Explicit paths
+still require a full path match for handoffs. The first match creates a manual group. Its final
+tab order follows the command line.
 
 With nothing typed the list keeps that group order. Once a query is typed the
 matches are listed best first, without group separators, and the first one is the
@@ -463,6 +557,9 @@ after the app name.
 Workspace schema 3 stores placement points and rectangles as separate objects
 and an optional per-group tab layout (position, logical width, both alignments and,
 for a row dragged to a place of its own, `rowPosition`).
+Groups with an explicit taskbar choice also store `combineIconsInTaskbar`.
+Absent fields, including those in older snapshots, follow the current global
+setting. Workspace and session restores apply the choice when creating the group.
 Saving collects layouts asynchronously on their group STAs and publishes the
 workspace once all snapshots complete. Restore queues the saved layout before
 adding windows. Schemas 1 and 2 still load; absent or damaged layouts use current
@@ -488,7 +585,162 @@ Cancellation is cooperative between native calls; it cannot interrupt a Win32 ca
 already in progress. Generation checks discard queued stale results, and stale node
 trees release their owned icons. Closing the view cancels its worker.
 
+## Group templates
+
+The Workspaces tree's Restore selected action accepts either a workspace or one
+of its groups. A group selection passes only that group's saved windows to the
+existing restore pipeline, including placement, tab layout, missing-window
+reporting and retries. It neither rewrites the snapshot nor changes the last-used
+workspace shortcut target. Individual saved window rows are not restorable.
+The first pass requires the saved title rule and, when available, the app path.
+A partial match cannot pull windows out of a larger live group. Missing apps
+can be started even when another group uses them. Only newly visible candidates
+with the saved path can use app-only matching on retry. All restore modes exclude
+handles already placed by earlier attempts.
+
+Manual workspace and group restores reuse matching windows before requesting
+missing ones. The Workspaces page and command palette share the default-on
+`workspaceLaunchMissing` setting. With it off, the result dialog still offers
+the manual launch action. The first request starts each eligible app once.
+Only apps that supplied a window get additional requests for remaining windows.
+Startup session restoration continues to use its own mode. Both use the main STA's
+`WindowLaunchTracker` for missing apps. A single launch can supply multiple windows.
+The batch collects them for 1.5 seconds after the last arrival once all launches
+have responded, with a 20-second deadline. Only handles collected by that batch
+are candidates for its retry. The initial restore still searches existing windows.
+
+The settings page and command handlers share one manual restore on the main
+STA. It starts before the command's delayed scan and stays active through both
+launch attempts, even if the user dismisses the progress dialog. A manually
+restored group is marked as hand-made before its first member arrives so that
+automatic grouping leaves it intact. Transfers use `addAfterDetaching`. The
+destination waits for staged transfers and pending adds to finish before it
+applies the saved tab order and split on its own STA. Each retry rebuilds the
+order from the saved indices of both earlier and newly restored windows.
+While transfers are pending the main thread asynchronously samples each
+destination's actual tabs, then requests a final snapshot after its queued
+layout. Confirmation stops after five seconds without membership growth or
+twenty seconds overall. Only live windows confirmed on a live destination's
+strip and still in its desktop snapshot count, so a stalled transfer does not
+invalidate an entire group. Independent windows must be outside all groups.
+
+Group templates are launch recipes under a separate `groupTemplates` settings
+object (schema 1). They do not change workspace snapshots or session restoration.
+Each template has a stable ID, a name and an ordered list of targets, arguments
+and working directories. Saving captures only the current group. Explorer's
+active location is queried off the main STA. File-system folders, including
+Desktop, keep their paths. Home, This PC, Recycle Bin, Network and Gallery
+use stable Shell targets for both launch and window matching. These virtual
+locations cannot receive file drops. If Shell.Windows misses a window, capture
+checks the Windows 11 address bar for a supported location and verifies that
+any resulting directory exists. Unreadable Explorer tabs join the skipped
+items warning, including queries still pending after three seconds.
+Saving assigns a unique numbered
+name immediately. Double-clicking the saved template opens the editor for
+renaming, adding or removing targets and supplying launch arguments.
+
+Quick saves skip unidentified launchers and missing files or folders on fixed
+local drives. A single warning lists skipped items. If no items remain, no
+template is created. Editing an existing template requires all items to pass
+these checks. A failed edit leaves the original recipe intact and the editor
+open for correction. Unavailable network paths and
+removable drives remain in the recipe. A working directory that fails validation
+keeps the editor open for correction.
+
+Packaged apps retain their image path and an optional registered application
+ID (`appId`). Older recipes can resolve a versioned WindowsApps path by
+package family and an unambiguous package-relative executable in the current
+manifest. A unique package-scoped execution alias preserves arguments and
+working directory. Without an alias, activation by application ID accepts
+arguments only, so an explicit working directory produces a diagnostic.
+Discovery matches the current executable or application ID, not the alias.
+An existing frame is eligible only if it was cloaked and empty before activation
+and now hosts the newly started process with the requested application ID.
+An unidentified shared host still cannot stand in for a specific application.
+Workspace snapshots also retain the application ID for shared host windows.
+Restore, relaunch and template conversion use that identity. Only a frame's
+own child establishes its hosted identity. Matching a detached child by title
+is limited to choosing a display icon.
+
+Template actions use posted `IProgram` adapters. Templates, new tabs, command-line
+groups and workspace launches share a main-STA tracker and a single timer for
+window discovery and attachment checks. New tabs keep the requesting group and
+anchor. `GroupPlacement` transfers windows and reads confirmed membership on
+the destination STA after pending adds. Each template launch
+issues all launch requests in recipe order without waiting for a timer tick
+or an earlier window. Every open starts a separate run, even if the
+same template is still launching.
+Each new HWND can satisfy only one launch. Direct process matches take priority
+over handoffs. A hidden `PseudoConsoleWindow` links a live console client PID
+to its specific terminal owner HWND. The pre-launch snapshot excludes existing
+terminal windows even when they host a new console tab. Folder launches require the exact Explorer
+folder. A snapshot of existing top-level HWNDs excludes windows that predate each
+launch. The matching timers start once the batch has issued all launch requests,
+so slow activation cannot consume the first item's discovery period.
+For three seconds after dispatch, any executable can hand off to a new
+window with the same executable path, even if the launched process stays alive.
+A document handoff requires an exited or absent launcher, the associated executable
+and a title containing the file name. Browsers
+and Explorer request new windows by default; explicit arguments remain unchanged.
+No app-name or title fallback takes an existing window. An application that
+reuses an old window or opens only an internal tab may time out instead of being
+grouped. Shell folder queries retry while a new
+window is still initializing.
+
+While a template is still waiting for windows, a chooser can close after it
+has already joined the group. A destroyed executable window frees its slot
+again. If no other member remains, the next match creates a fresh group.
+Moving a live window never frees its slot. After the three-second handoff
+period a template stops waiting for an executable if its launcher has exited,
+a pre-existing window of that exact executable is still open and no window
+has matched that app in this run. Other slots normally wait twenty seconds.
+Only a slot whose window disappeared can wait up to one minute from launch
+for a replacement from a verified process. No user input is tracked. Beyond
+the short path-only handoff, a resident process must match the recorded
+executable path, PID and process start time. The tracker cannot distinguish
+another new window opened by hand in that same process during this interval.
+Completed templates stop tracking immediately.
+
+Discovery can assign a verified new window directly to the template group.
+Windows discovered before verification transfer through `addAfterDetaching`,
+waiting for their previous group to finish cleanup. A group-STA acknowledgement
+confirms each attachment independently. A final asynchronous membership read
+excludes closed or moved tabs from both the success count and the final order
+without moving them back. The final order follows the
+recipe. Failures leave successful items in their group. The next open always
+launches the entire recipe in a fresh group. The template captures the pointer's
+monitor before starting any app. The group seeds its first frame on that monitor
+if still connected. Workspace restores keep their own positioning.
+Confirmed template items keep
+their process handles until the run finishes or the tracker is disposed.
+During a multi-item template launch, only its matched tabs ignore shell flash
+requests. After the final tab order is queued, tabs that never flashed accept
+alerts immediately. A burst that began during launch can continue pulsing.
+Ignore its repeats until focus returns, the gap exceeds 1.5 seconds or five
+seconds have passed since completion. This uses event timestamps without a timer.
+
 ## Settings and diagnostics
+
+The group editor lists eligible windows even when app rules disable tabs.
+Saving a move into a group gives just that window a temporary exception on
+the destination group. It follows transfers and taskbar rebuilds. Detaching,
+closing or restarting clears it. Discovery still applies app rules to new
+windows, and temporary members are omitted from remembered groups.
+
+The group editor's `groupEditorPreviews` preference is shared with the command
+palette through `SettingsCatalog`. Adjacent preview groups that fit within half
+the available width share a line without reordering groups. Larger groups use the
+full width. Expanding a group keeps both preview bands and all cards in their
+original positions. A separate full-width content panel opens below their shared
+line, pushing only subsequent lines down without changing draft order. Preview
+drags only show a destination until release, so changing membership cannot resize
+or remove a drop target mid-drag. Preview cards wrap in the existing tab order
+and preserve the draft, expanded split and scroll anchor when toggled. Only visible
+cards register DWM thumbnails; their source rectangles are clipped with the viewport
+so scrolling does not distort the image. Hovering never opens a separate window
+preview. Clicking a card expands or collapses the split editor with a short
+transition; subsequent rows and their inline thumbnails move together while the
+selected row's cards stay in place. Closing releases all DWM registrations.
 
 Taskbar button visibility is remembered per HWND, so unchanged z-order
 notifications do not repeatedly call Explorer to add or delete a button.
@@ -519,22 +771,37 @@ default in the header. Empty group roots persist independently of their applicat
 Changing an enabled mapping uses the established app regroup path; disabling or
 deleting one leaves legacy automatic grouping off until the user enables it.
 The editor posts `regroupApplications` to the main STA. It enables the affected
-apps once and removes their old membership; removal notifications rediscover them
-only after native cleanup. It never toggles tabs off around an asynchronous refresh.
+apps once and removes only eligible automatic or rule memberships. Enabling
+automatic grouping uses the same path. A tab rename rechecks only that window
+and moves it only if its rule target changed. Removal notifications rediscover
+windows after native cleanup without toggling tabs off during the refresh.
 `StartupGrouping` exercises both startup and the actual editor/service boundary on
 a hidden desktop, with isolated settings and explicit fixture HWNDs.
 Dragging does not create rules.
 
 `SettingsCatalog` shares setting IDs, labels, boolean defaults, numeric
 ranges and choice values between search and editors. Appearance values are normalized
-at load and update boundaries. Every user-visible text is a `LocalizedText` record in
-`Strings` (one field per language, so a missing translation fails to compile) and is
-shown with `tr`; it compiles into the single exe. `Localization.languages` lists the
+at load and update boundaries. Display text comes from `Strings` as `LocalizedText`
+and is shown with `tr`. `Localization.languages` lists the
 supported languages, and the `language` setting overrides the Windows display language.
 Diagnostics report resource counts, scan timing and an allow-list of non-identifying
 settings; paths and titles are excluded. Full settings export is a
 separate user-selected action and reads the current in-memory root, including pending
 debounced edits.
+
+### Translation tables
+
+Edit the keyed TSV files in [Resources/Locale](../WtProgram/Resources/Locale/).
+[PackLocales.fsx](../packaging/PackLocales.fsx) writes one shared key table in
+English source order and one file of escaped values per language in `Locale.zip`.
+It matches keys by name so translators can reorder rows independently.
+Missing entries use English at build time. Empty values remain empty. The
+[release checks](releasing.md) still require complete translations.
+
+`LocaleStore` builds the index under the load lock before publishing any
+language table. The index is then read-only. Opening one language reads only
+the index and that language's values. Multilingual search can load the rest.
+The Architecture suite compares every packed value with its source by key.
 
 ## Lists
 
@@ -544,6 +811,23 @@ sizes everything with `Dpi`, and takes plain `TreeListItem` rows: a tree column 
 chevron and icon, text columns and check-box columns. Items do not own their icons;
 views dispose icons they create (`ImgHelper.disposeItems`). It replaced the vendored
 2009 TreeViewAdv library.
+
+### Emoji search data
+
+The picker reads `catalog.tsv` from `EmojiAnnotations.zip` and at most one
+additional language table. The row index joins each localized label to its
+emoji. Preserve the order in `EmojiCatalog.txt` and regenerate all tables
+together with [the importer](../packaging/import_emoji_annotations.py).
+Install the [packaging requirements](../packaging/requirements.txt) and
+pass the directory containing the two pinned CLDR archives listed in the
+importer's header. Normal builds use the checked-in ZIP.
+
+`EmojiCatalog.find` checks each search word against both names and keywords
+by substring. The base catalog keeps the first copy of each extra keyword
+and omits terms already covered by a name. A row with no extra terms has
+three fields in the source and an empty final field in the ZIP. If matching
+changes, recheck this rule before updating the catalog. Run `GroupOperations`
+for multilingual search and `TabShadow` for rendering.
 
 ## DPI and stress verification
 
@@ -593,8 +877,10 @@ does not come back. Reset keeps the table with the other app rules.
 
 `MouseGestureInput` reads the low-level mouse hook's events first, on the main thread, and does
 nothing slow there: only the right button's press, release, the other buttons and, while a
-press is pending, the moves. A press over another program's window, not the taskbar or the
-desktop, with gestures on for its app and nothing full screen, is kept from the app. Released
+press is pending, the moves. A right press locks the top-level window under the pointer and uses its app bindings for the
+whole stroke. The desktop uses Everywhere bindings and the taskbar keeps its native right click.
+A matched command receives the locked window. A shortcut requests focus for that window and
+is sent only if it becomes foreground. An independent foreground change during the stroke cancels it. Released
 within 10 logical pixels of where it went down, the click is sent again; held there for 300 ms,
 or another button pressed meanwhile, the press is sent again and the rest goes to the app, as a
 right-drag in File Explorer needs. Further, it is a stroke: the release is kept too and the stroke
@@ -624,14 +910,13 @@ only to direct shortcuts; an app that keeps all its tab keys (`ShortcutRules`) k
 these too. Global numeric shortcuts retain their enabled default.
 Per-app rules also default to enabled; the tab context menu toggles a
 case-insensitive set of disabled application paths. The settings pages do not expose
-these rules. The independent leader (Alt+backtick by default) arms the
+these rules. The independent leader (Alt+F, disabled by default) arms the
 foreground group for ten seconds and posts badge visibility and the selection-key
 order to its STA. Unique letters, digits and unshifted US punctuation are configurable;
 the default is 123456789. Badges replace inactive tab icons at full contrast; the
 active tab keeps its index but has no badge. Selection keys
 and Escape capture matching releases; other keys cancel and pass through. Mouse
-buttons, foreground changes and timeout cancel the leader. Fresh installs enable
-the leader; existing settings without its toggle leave it disabled.
+buttons, foreground changes and timeout cancel the leader.
 
 The palette has 16 colours: seven main colours, eight extra colours, then grey.
 The menu uses this order; stored indices stay unchanged. By-window allocation cycles
@@ -669,3 +954,17 @@ While a themed menu is open, its group STA owns a low-level mouse hook so clicks
 in other processes dismiss it too. The hook posts dismissal to the menu thread,
 always passes input through, and is removed on close or disposal. Hit testing
 includes visible submenus and their rounded regions.
+
+Custom tab icons use the same window lifetime validation and persistence as names
+and colours. The main STA publishes immutable path snapshots; each group owns its
+custom icons and disposes them when replaced, removed, or shut down. The custom
+picture keeps its full size; the renderer adds the original app icon as a bottom-right
+badge with its own overflow space. File loading is shared
+with taskbar icons; missing files fall back to the original. The tab menu and command
+palette share the picker and group command, including restoring the original icon.
+The taskbar icon picker uses the same categories and file validation. Stable `builtin:`
+IDs select Windows stock icons or coloured system-font symbols; file paths select
+custom images. `recentTabIcons` retains ten case-insensitively unique file paths,
+shared between tab and taskbar choices. Restoring an icon is an action; the selected
+choice is labelled Current without covering its preview. Common menu symbols use
+contrast-adjusted colours, or the system menu foreground in high contrast.

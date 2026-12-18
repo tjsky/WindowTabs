@@ -59,13 +59,16 @@
     <Compile Include="Shared\Dpi.fs" />
     <Compile Include="Shared\Win32.fs" />
     <Compile Include="Shared\VirtualDesktop.fs" />
-    <Compile Include="Shared\WindowIconCache.fs" />
     <Compile Include="Shared\WindowPlacementQueue.fs" />
     <Compile Include="Shared\AppearanceModel.fs" />
     <Compile Include="Shared\AppIdentity.fs" />
     <Compile Include="Shared\WindowTitle.fs" />
     <Compile Include="Shared\WindowShortcuts.fs" />
+    <Compile Include="Shared\CustomCommands.fs" />
+    <Compile Include="Shared\GroupShortcuts.fs" />
+    <Compile Include="Shared\FreehandGesture.fs" />
     <Compile Include="Shared\MouseGestures.fs" />
+    <Compile Include="Shared\MouseTriggers.fs" />
     <Compile Include="Shared\ProgramTypes.fs" />
     <Compile Include="Shared\Localization.fs" />
     <Compile Include="Shared\Strings.fs" />
@@ -86,21 +89,24 @@
     <Compile Include="Shared\ThemeService.fs" />
     <Compile Include="Shared\AppearanceEditing.fs" />
     <Compile Include="Shared\SettingsColors.fs" />
+    <Compile Include="Shared\Shell.fs" />
+    <Compile Include="Shared\TabIcons.fs" />
+    <Compile Include="Shared\WindowIconCache.fs" />
     <Compile Include="Shared\GestureGlyph.fs" />
     <Compile Include="Shared\ThemedMenu.fs" />
     <Compile Include="Shared\AnimationWindow.fs" />
     <Compile Include="Shared\Forms.fs" />
     <Compile Include="Shared\Json.fs" />
-    <Compile Include="Shared\Shell.fs" />
     <Compile Include="Shared\Model.fs" />
     <Compile Include="Shared\UIHelper.fs" />
     <Compile Include="HotKeyManager.fs" />
+    <Compile Include="TabShadow.fs" />
     <Compile Include="DragDropController.fs" />
     <Compile Include="TitleBarDrop.fs" />
     <Compile Include="TabStripSprite.fs" />
-    <Compile Include="TabShadow.fs" />
     <Compile Include="TabTitleTip.fs" />
     <Compile Include="GestureHint.fs" />
+    <Compile Include="GestureTrail.fs" />
     <Compile Include="TabStrip.fs" />
     <Compile Include="AppearanceJson.fs" />
     <Compile Include="SettingsFileStore.fs" />
@@ -111,7 +117,9 @@
     <Compile Include="SplitViewChrome.fs" />
     <Compile Include="Notice.fs" />
     <Compile Include="WindowGroup.fs" />
+    <Compile Include="BorderEditor.fs" />
     <Compile Include="TabStripDecorator.fs" />
+    <Compile Include="GroupPlugins\TaskbarSnap.fs" />
     <Compile Include="GroupPlugins\SuperBarPlugin.fs" />
     <Compile Include="GroupPlugins\MouseScrollPlugin.fs" />
     <Compile Include="GroupPlugins\NumericTabHotKeyPlugin.fs" />
@@ -120,6 +128,10 @@
     <Compile Include="Desktop.fs" />
     <Compile Include="GroupEditorApply.fs" />
     <Compile Include="Workspace\WorkspaceData.fs" />
+    <Compile Include="Workspace\GroupTemplates.fs" />
+    <Compile Include="Workspace\WindowLaunch.fs" />
+    <Compile Include="Workspace\GroupPlacement.fs" />
+    <Compile Include="Workspace\WindowLaunchTracker.fs" />
     <Compile Include="Workspace\WorkspaceModel.fs" />
     <Compile Include="Commands.fs" />
     <Compile Include="CommandLine.fs" />
@@ -129,6 +141,9 @@
     <Compile Include="ManagerViewService\SettingsEditors.fs" />
     <Compile Include="ManagerViewService\SettingsPage.fs" />
     <Compile Include="ManagerViewService\SettingsUi.fs" />
+    <Compile Include="ManagerViewService\BorderEditorWindow.fs" />
+    <Compile Include="ManagerViewService\EmojiCatalog.fs" />
+    <Compile Include="ManagerViewService\EmojiPicker.fs" />
     <Compile Include="ManagerViewService\SettingsAlert.fs" />
     <Compile Include="ManagerViewService\ColorPickerWindow.fs" />
     <Compile Include="ManagerViewService\SettingsTreeList.fs" />
@@ -142,10 +157,15 @@
     <Compile Include="ManagerViewService\Views\DiagnosticsView.fs" />
     <Compile Include="ManagerViewService\Views\ProgramView.fs" />
     <Compile Include="ManagerViewService\Views\WorkspaceView.fs" />
+    <Compile Include="ManagerViewService\Views\GroupTemplateView.fs" />
+    <EmbeddedResource Include="ManagerViewService\ApplyUpdate.ps1" LogicalName="ApplyUpdate.ps1" />
+    <Compile Include="ManagerViewService\UpdateDialog.fs" />
     <Compile Include="ManagerViewService\DesktopManagerForm.fs" />
     <Compile Include="ManagerViewService\ManagerViewService.fs" />
+    <Compile Include="GroupTemplateLauncher.fs" />
     <Compile Include="FilterService.fs" />
     <Compile Include="DesktopPlugins\MouseGestureInput.fs" />
+    <Compile Include="DesktopPlugins\MouseTriggerInput.fs" />
     <Compile Include="DesktopPlugins\InputManagerPlugin.fs" />
     <Compile Include="DesktopPlugins\NotifyIconPlugin.fs" />
     <Compile Include="DesktopPlugins\ExceptionHandlerPlugin.fs" />
@@ -153,17 +173,54 @@
     <Compile Include="TabSearch.fs" />
     <Compile Include="CommandPalette.fs" />
     <Compile Include="SplitPanePicker.fs" />
+    <Compile Include="GroupEditorPreview.fs" />
     <Compile Include="GroupEditor.fs" />
+    <Compile Include="WindowCustomizations.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Loaded by file name (GetManifestResourceStream "Bemo.ico"), so keep the bare names. -->
+    <EmbeddedResource Include="Resources\EmojiAnnotations.zip" LogicalName="EmojiAnnotations.zip" />
     <EmbeddedResource Include="Resources\*.ico" LogicalName="%(Filename)%(Extension)" />
+    <LocaleFile Include="Resources\Locale\*.tsv" />
   </ItemGroup>
+
+  <Target Name="PackLocales"
+          Inputs="@(LocaleFile);Shared\Localization.fs;..\packaging\PackLocales.fsx;$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)Locale.zip">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="dotnet fsi --exec &quot;../packaging/PackLocales.fsx&quot; &quot;Resources/Locale&quot; &quot;$(IntermediateOutputPath)Locale.zip&quot;" />
+  </Target>
+
+  <Target Name="CompressLocales" DependsOnTargets="PackLocales"
+          Condition="'$(UseZopfli)' == 'true'"
+          Inputs="$(IntermediateOutputPath)Locale.zip;..\packaging\compress_zip.py"
+          Outputs="$(IntermediateOutputPath)Locale.zopfli.zip">
+    <Exec Command="python &quot;../packaging/compress_zip.py&quot; &quot;$(IntermediateOutputPath)Locale.zip&quot; &quot;$(IntermediateOutputPath)Locale.zopfli.zip&quot;" />
+  </Target>
+
+  <Target Name="IncludeLocaleResource"
+          BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="PackLocales;CompressLocales">
+    <PropertyGroup>
+      <LocaleArchive>$(IntermediateOutputPath)Locale.zip</LocaleArchive>
+      <LocaleArchive Condition="'$(UseZopfli)' == 'true'">$(IntermediateOutputPath)Locale.zopfli.zip</LocaleArchive>
+    </PropertyGroup>
+    <ItemGroup>
+      <EmbeddedResource Include="$(LocaleArchive)" LogicalName="Locale.zip" />
+      <FileWrites Include="$(IntermediateOutputPath)Locale.zip" />
+      <FileWrites Include="$(IntermediateOutputPath)Locale.zopfli.zip" Condition="'$(UseZopfli)' == 'true'" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Update="FSharp.Core" Version="10.1.401" />
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
     <ProjectReference Include="..\Win32\Win32.csproj" />
   </ItemGroup>

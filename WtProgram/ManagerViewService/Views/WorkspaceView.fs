@@ -20,16 +20,13 @@ type RestoreMark(state:RestoreState, active:bool) as this =
     member _.Active = active
     override this.OnPaint(e) =
         let p = SettingsColors.current()
-        let contrast = SystemInformation.HighContrast
-        let dark = ThemeService.currentIsDark() && not contrast
         let fill,ink =
-            if contrast then (if active then SystemColors.WindowText else SystemColors.GrayText),SystemColors.Window
-            elif not active then p.disabledText,p.background
+            if not active then p.disabledText,p.background
             else
                 match state with
-                | Restored -> if dark then Color.FromRGB(0x6CCB5F),Color.Black else Color.FromRGB(0x0F7B0F),Color.White
-                | NotFound -> if dark then Color.FromRGB(0xFCE100),Color.Black else Color.FromRGB(0x9D5D00),Color.White
-                | Failed -> if dark then Color.FromRGB(0xFF99A4),Color.Black else Color.FromRGB(0xC42B1C),Color.White
+                | Restored -> p.success,p.onStatus
+                | NotFound -> p.warning,p.onStatus
+                | Failed -> p.error,p.onStatus
         let g = e.Graphics
         g.Clear(this.BackColor)
         g.SmoothingMode <- Drawing2D.SmoothingMode.AntiAlias
@@ -56,9 +53,8 @@ type RestoreMark(state:RestoreState, active:bool) as this =
 /// The result of a restore: the workspace, how many windows are in each state with its mark,
 /// then each window that was not found or failed, with its full title or error, wrapped.
 /// It opens while the restored windows are still being placed and shown, so it stays on top
-/// until it is closed. Given a way to launch apps, it offers once to start the apps of windows
-/// not found that are not running, then shows the result of trying those windows again.
-type WorkspaceRestoreDialog(first:WorkspaceRestoreResult, ?launch:WorkspaceRestoreResult -> (WorkspaceRestoreResult -> unit) -> unit) as this =
+/// until it is closed. Automatic and on-demand launches share a single retry action.
+type WorkspaceRestoreDialog(first:WorkspaceRestoreResult, ?launch:WorkspaceRestoreResult -> (WorkspaceRestoreResult -> unit) -> unit, ?autoLaunch:bool) as this =
     inherit Form()
     let mutable result = first
     let mutable launched = false
@@ -89,7 +85,7 @@ type WorkspaceRestoreDialog(first:WorkspaceRestoreResult, ?launch:WorkspaceResto
                                           Margin=Padding(-Dpi.scale 3,0,(if i<shown.Length-1 then Dpi.scale 22 else 0),0)))
         table.Controls.Add(counts)
         // Titles are often file paths with no spaces, which a label would cut off rather than wrap.
-        let wrap (text:string) font = String.Join("\n",SettingsTextWrap.lines text font (width-indent-SystemInformation.VerticalScrollBarWidth))
+        let wrap (text:string) font = String.Join("\n",SettingsTextWrap.lines text font (width-indent-Dpi.scale 14))
         let details = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.TopDown,
                                           WrapContents=false,Margin=Padding.Empty)
         let section state (items:(string*string) list) (hint:LocalizedText option) =
@@ -113,8 +109,27 @@ type WorkspaceRestoreDialog(first:WorkspaceRestoreResult, ?launch:WorkspaceResto
         let listed = details.Controls.Count>0
         // The summary is centred; the list reads from the left and, empty, still
         // keeps the dialog at its width.
-        let holder = new Panel(AutoScroll=true,Margin=Padding(0,(if listed then Dpi.scale 20 else 0),0,0))
+        let holder = new Panel(Margin=Padding(0,(if listed then Dpi.scale 20 else 0),0,0))
+        let scroll = new SettingsScrollBar(TabStop=false)
+        let mutable offset = 0
+        let maximum() = max 0 (details.Height-holder.ClientSize.Height)
+        let apply value =
+            offset <- max 0 (min (maximum()) value)
+            details.Top <- -offset
+            scroll.configure(maximum(),holder.ClientSize.Height,offset)
+        let smooth = new SmoothScroller((fun () -> offset),(fun n -> max 0 (min (maximum()) n)),apply)
         holder.Controls.Add(details)
+        holder.Controls.Add(scroll)
+        scroll.BringToFront()
+        scroll.changed.Add(smooth.jump)
+        holder.SizeChanged.Add(fun _ ->
+            scroll.Bounds <- Rectangle(holder.ClientSize.Width-scroll.Width,0,scroll.Width,holder.ClientSize.Height)
+            apply offset)
+        details.SizeChanged.Add(fun _ -> apply offset)
+        holder.MouseWheel.Add(fun e ->
+            smooth.by(SmoothScroller.wheelStep e.Delta holder.ClientSize.Height)
+            match e with :? HandledMouseEventArgs as handled -> handled.Handled <- true | _ -> ())
+        holder.Disposed.Add(fun _ -> (smooth :> IDisposable).Dispose())
         table.Controls.Add(holder)
         let buttons = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,
                                           FlowDirection=FlowDirection.RightToLeft,Anchor=AnchorStyles.Right,Margin=Padding(0,Dpi.scale 24,0,0))
@@ -138,6 +153,7 @@ type WorkspaceRestoreDialog(first:WorkspaceRestoreResult, ?launch:WorkspaceResto
                         result <- next
                         build()))
             buttons.Controls.Add(button)
+            if defaultArg autoLaunch false then this.Shown.Add(fun _ -> button.PerformClick())
         | _ -> ()
         table.Controls.Add(buttons)
         this.SuspendLayout()
@@ -194,6 +210,7 @@ type WorkspaceView() as this =
     let Cell = CellScope()
     /// Models whose rows are expanded, kept across rebuilds.
     let expanded = HashSet<obj>(HashIdentity.Reference)
+    let folderKeys = Runtime.CompilerServices.ConditionalWeakTable<Dynamic,obj>()
     /// Rows are built with the page; a workspace saved before then has none to update.
     let mutable loaded = false
 
@@ -230,7 +247,7 @@ type WorkspaceView() as this =
         // Columns close together: the title and the method each have room enough of their own.
         list.CellGap <- 8
         list.SelectionChanged.Add(fun _ ->
-            this.wm.selected <- (if isNull list.SelectedItem then null else list.SelectedItem.Tag :?> Dynamic))
+            this.wm.selected <- (match list.SelectedItem with null -> null | row -> match row.Tag with :? Dynamic as model -> box model | _ -> null))
         // Double-click (or Enter) edits the item, as its edit button does; the arrow expands.
         list.ExpandOnDoubleClick <- false
         list.ItemActivated.Add(fun _ -> this.editSelected())
@@ -240,13 +257,76 @@ type WorkspaceView() as this =
                 for group in row.Children do group.Expanded <- group.Children.Count>0
             for model in Seq.append [row] row.Children do
                 if model.Expanded then expanded.Add(model.Tag) |> ignore else expanded.Remove(model.Tag) |> ignore)
-        list.ActionInvoked.Add(fun (_,action) -> if action=0 then this.editSelected() else this.removeSelected())
+        list.GlyphTips <- Map.ofList [SaveTemplateGlyph,tr Strings.GroupTemplates.saveAsTemplate
+                                      LaunchGroupGlyph,tr Strings.GroupTemplates.launchNewGroup]
+        list.ActionInvoked.Add(fun (row,index) ->
+            let actions = defaultArg row.Actions list.RowActions
+            match actions.[index],row.Tag with
+            | SaveTemplateGlyph,(:? WorkspaceGroup as group) -> WorkspaceGroupLaunch.save group
+            | LaunchGroupGlyph,(:? WorkspaceGroup as group) -> WorkspaceGroupLaunch.launch group
+            | EditGlyph,_ -> this.editSelected()
+            | DeleteGlyph,_ -> this.removeSelected()
+            | _ -> ())
         // The keyboard's way to the delete button.
         list.KeyDown.Add(fun e ->
             if e.KeyCode=Keys.Delete then
                 e.Handled <- true
                 this.removeSelected())
         list
+
+    member this.templateList : SettingsTreeList = Cell.cacheProp this <| fun() ->
+        let list =
+            new SettingsTreeList([TreeListColumn(tr Strings.Common.name,166,TextColumn)
+                                  TreeListColumn(tr Strings.GroupTemplates.items,0,TextColumn)
+                                  TreeListColumn("",60,ActionColumn)],
+                                 ShowHeader=false,ShowExpanders=false,ExpandOnDoubleClick=false,IconSize=20,IconsAfterName=true,
+                                 AccessibleName=tr Strings.GroupTemplates.title)
+        list.CellGap <- 8
+        list.RowActions <- [EditGlyph;DeleteGlyph]
+        list.ActionIconSize <- Some 14
+        let selected action =
+            if not (isNull list.SelectedItem) then action (list.SelectedItem.Tag :?> string)
+        let edit() = selected (fun id -> Services.program.editGroupTemplate id)
+        list.ItemActivated.Add(fun _ -> edit())
+        list.ActionInvoked.Add(fun (_,action) -> if action=0 then edit() else selected GroupTemplates.delete)
+        list.KeyDown.Add(fun e ->
+            if e.KeyCode=Keys.Delete then
+                e.Handled <- true
+                selected GroupTemplates.delete)
+        list
+
+    member private this.templateCard : SettingsListCard = Cell.cacheProp this <| fun() ->
+        new SettingsListCard(this.templateList,Margin=Padding(0,Dpi.scale 8,0,0))
+
+    member private this.reloadTemplates(select:string option) =
+        let list = this.templateList
+        let selected = defaultArg select (if isNull list.SelectedItem then null else list.SelectedItem.Tag :?> string)
+        ImgHelper.disposeItems list.Roots
+        list.Roots.Clear()
+        for template in GroupTemplates.list() do
+            let names,targets = GroupTemplates.summary template
+            let row = TreeListItem(template.name,Tag=template.id,Values=[|"";names|])
+            ApplicationNames.setTemplateIcons row (Dpi.scale list.IconSize) targets
+            list.Roots.Add row
+        this.templateCard.Height <- this.templateCard.Padding.Vertical + Dpi.scale list.RowHeight * (max 1 (min 4 list.Roots.Count))
+        list.Rebuild()
+        list.SelectedItem <- list.Roots |> Seq.tryFind(fun row -> row.Tag=box selected) |> Option.toObj
+
+    member this.openTemplateButton : Button = Cell.cacheProp this <| fun() ->
+        let btn = SettingsUi.button (tr Strings.GroupTemplates.launchNewGroup)
+        let list = this.templateList
+        btn.Kind <- SettingsButtonKind.Primary
+        btn.Enabled <- false
+        list.SelectionChanged.Add(fun _ -> btn.Enabled <- not (isNull list.SelectedItem))
+        btn.Click.Add(fun _ ->
+            if not (isNull list.SelectedItem) then Services.program.openGroupTemplate (list.SelectedItem.Tag :?> string))
+        btn
+
+    /// Settings has focus, so let the user choose which live group to capture.
+    member this.saveTemplateButton : Button = Cell.cacheProp this <| fun() ->
+        let btn = SettingsUi.button (tr Strings.GroupTemplates.saveFromGroup)
+        btn.Click.Add(fun _ -> Services.program.saveGroupTemplate IntPtr.Zero)
+        btn
 
     member this.panel : SettingsListPage = Cell.cacheProp this <| fun() ->
         let panel =
@@ -255,7 +335,7 @@ type WorkspaceView() as this =
                                  "",
                                  this.list,
                                  [],
-                                 extra=this.parts)
+                                 extra=this.parts,minimumListHeight=140)
         // In the order ActionInvoked expects them.
         if not this.wm.isReadOnly then this.list.RowActions <- [EditGlyph;DeleteGlyph]
         loaded <- true
@@ -265,7 +345,15 @@ type WorkspaceView() as this =
             if not (obj.ReferenceEquals(source,this.wm)) then
                 this.wm.loadSettings()
                 this.reload())
-        panel.Disposed.Add(fun _ -> saved.Dispose())
+        this.reloadTemplates None
+        let templates = GroupTemplates.changed.Subscribe(this.reloadTemplates)
+        let restore = WorkspaceModel.restoreChanged.Subscribe(fun () -> this.restoreButton.Enabled <- this.wm.canRestore)
+        panel.Disposed.Add(fun _ ->
+            restore.Dispose()
+            saved.Dispose()
+            templates.Dispose()
+            ImgHelper.disposeItems this.templateList.Roots
+            ImgHelper.disposeItems this.list.Roots)
         panel
 
     /// Rebuilds the rows from the model in the order saved, keeping expansion and selection.
@@ -280,9 +368,23 @@ type WorkspaceView() as this =
                 | :? WorkspaceGroup -> GroupGlyph
                 | _ -> WindowGlyph
             let row = TreeListItem(model?name,Glyph=glyph,Tag=model,Expanded=expanded.Contains(model))
+            match box model with
+            | :? WorkspaceGroup as group when not group.independent && not group.windows.isEmpty && not this.wm.isReadOnly ->
+                row.Actions <- Some [SaveTemplateGlyph;LaunchGroupGlyph;EditGlyph;DeleteGlyph]
+            | :? WorkspaceWindow as window -> row.Icon <- Option.toObj (ApplicationNames.appIcon window.processPath None)
+            | _ -> ()
             if showSettings then row.Values <- [|"";model?title;MatchTypeText.label (model?matchType)|]
-            for child in (model?children : List2<Dynamic>).list do row.Add(item child) |> ignore
+            let independent = lazy (
+                let key = folderKeys.GetOrCreateValue(model)
+                TreeListItem(tr Strings.Workspaces.independentWindows,Glyph=WorkspaceGlyph,Tag=key,Actions=Some [],Expanded=expanded.Contains key))
+            for child in (model?children : List2<Dynamic>).list do
+                match box child with
+                | :? WorkspaceGroup as group when group.independent ->
+                    for window in group.windows.list do independent.Value.Add(item window) |> ignore
+                | _ -> row.Add(item child) |> ignore
+            if independent.IsValueCreated then row.Add(independent.Value) |> ignore
             row
+        ImgHelper.disposeItems list.Roots
         list.Roots.Clear()
         list.Roots.AddRange(this.wm.workspaces.list |> List.map(fun ws -> item ws))
         list.Rebuild()
@@ -305,7 +407,7 @@ type WorkspaceView() as this =
 
     /// The page's first part, over the saved workspaces and their buttons: the groups as they
     /// are, with the editor's button, then the saved part's own heading.
-    /// The saved part's note, to the right of its buttons.
+    /// The saved part's note at the right of its heading.
     member this.savedNote : Label = Cell.cacheProp this <| fun() ->
         new Label(Text=tr Strings.Workspaces.savedDescription,AutoSize=true,Tag="muted",UseMnemonic=false)
     member this.nowNote : Label = Cell.cacheProp this <| fun() ->
@@ -315,37 +417,63 @@ type WorkspaceView() as this =
     member this.helpButton : SettingsHelpButton = Cell.cacheProp this <| fun() ->
         new SettingsHelpButton(tr Strings.Workspaces.help,AccessibleName=tr Strings.SettingsWindow.howToUse,Font=SettingsUi.bodyFont())
 
-    /// The page's two parts over the list: the groups as they are, with the editor's button, and
-    /// the saved workspaces, the help beside their heading. Each part's note stands to the right
-    /// of its buttons, wrapping in the room they leave, so it takes no line of its own.
+    /// The flexible middle column keeps each section's description and switch at the right edge.
     member this.parts : Control = Cell.cacheProp this <| fun() ->
         let block = new TableLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,Margin=Padding.Empty)
         block.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
-        let heading text (top:int) (beside:Control list) =
-            let row = new FlowLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,
-                                          FlowDirection=FlowDirection.LeftToRight,Margin=Padding(0,top,0,Dpi.scale 8),Padding=Padding.Empty)
-            row.Controls.Add(new Label(Text=text,AutoSize=true,Font=SettingsUi.subsectionFont(),UseMnemonic=false,Margin=Padding.Empty))
-            for control in beside do
-                control.Margin <- Padding(Dpi.scale 8,0,0,0)
-                row.Controls.Add(control)
-            row :> Control
-        let line (buttons:Control list) (note:Label) =
-            let row = new TableLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=buttons.Length+1,RowCount=1,
-                                           Margin=Padding.Empty,Padding=Padding.Empty)
-            for _ in buttons do row.ColumnStyles.Add(ColumnStyle(SizeType.AutoSize)) |> ignore
+        let line (left:Control list) (right:Control list) =
+            let row = new TableLayoutPanel(AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=left.Length+1+right.Length,
+                                           RowCount=1,Margin=Padding.Empty)
+            left |> List.iteri(fun i control ->
+                row.ColumnStyles.Add(ColumnStyle(SizeType.AutoSize)) |> ignore
+                control.Anchor <- AnchorStyles.Left
+                control.Margin <- Padding(0,0,Dpi.scale 8,0)
+                row.Controls.Add(control,i,0))
             row.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
-            buttons |> List.iteri(fun i button ->
-                button.Margin <- Padding(0,0,Dpi.scale 8,0)
-                row.Controls.Add(button,i,0))
-            // Anchored to both sides of its cell, the note wraps to the room the buttons leave.
+            right |> List.iteri(fun i control ->
+                row.ColumnStyles.Add(ColumnStyle(SizeType.AutoSize)) |> ignore
+                control.Anchor <- AnchorStyles.Right
+                control.Margin <- Padding(Dpi.scale 8,0,0,0)
+                row.Controls.Add(control,left.Length+1+i,0))
+            row
+        let heading text top beside (note:Label) =
+            let title = new Label(Text=text,AutoSize=true,Font=SettingsUi.subsectionFont(),UseMnemonic=false)
+            let row = line ((title :> Control)::beside) []
             note.Anchor <- AnchorStyles.Left ||| AnchorStyles.Right
-            note.Margin <- Padding(Dpi.scale 4,0,0,0)
-            row.Controls.Add(note,buttons.Length,0)
-            row :> Control
-        for control in [ heading (tr Strings.Workspaces.groupsNow) 0 []
-                         line [this.editGroupsButton] this.nowNote
-                         heading (tr Strings.Workspaces.savedWorkspaces) (Dpi.scale 24) [this.helpButton]
-                         line [this.newButton;this.restoreButton] this.savedNote ] do
+            note.TextAlign <- ContentAlignment.MiddleRight
+            note.Margin <- Padding.Empty
+            row.Controls.Add(note,row.ColumnCount-1,0)
+            row.Margin <- Padding(0,Dpi.scale top,0,Dpi.scale 8)
+            row
+        let toggle = SettingsBindings.settingToggle "workspaceLaunchMissing"
+        toggle.AccessibleName <- tr Strings.Workspaces.launchMissing
+        let caption = new Label(Text=toggle.AccessibleName,AutoSize=true,UseMnemonic=false,Cursor=Cursors.Hand)
+        caption.Click.Add(fun _ -> toggle.Checked <- not toggle.Checked)
+        // Keep the switch with its caption when a translation is too wide for the button row.
+        let actions = line [this.newButton;this.restoreButton] []
+        let launch = line [] [caption;toggle]
+        launch.Anchor <- AnchorStyles.Right
+        actions.RowCount <- 2
+        actions.Controls.Add(launch,2,0)
+        let fitLaunch() =
+            let needed (control:Control) = control.GetPreferredSize(Size.Empty).Width+control.Margin.Horizontal
+            let below = needed this.newButton + needed this.restoreButton + needed launch > block.ClientSize.Width
+            if below<>(actions.GetRow(launch)=1) then
+                actions.SuspendLayout()
+                actions.SetCellPosition(launch,if below then TableLayoutPanelCellPosition(0,1) else TableLayoutPanelCellPosition(2,0))
+                actions.SetColumnSpan(launch,if below then 3 else 1)
+                launch.Margin <- Padding(0,(if below then Dpi.scale 8 else 0),0,0)
+                actions.ResumeLayout()
+        block.SizeChanged.Add(fun _ -> fitLaunch())
+        caption.FontChanged.Add(fun _ -> fitLaunch())
+        let templateNote = new Label(Text=tr Strings.GroupTemplates.description,AutoSize=true,Tag="muted",UseMnemonic=false)
+        for control in [ heading (tr Strings.Workspaces.groupsNow) 0 [] this.nowNote :> Control
+                         line [this.editGroupsButton] []
+                         heading (tr Strings.GroupTemplates.title) 24 [] templateNote
+                         line [this.saveTemplateButton;this.openTemplateButton] []
+                         this.templateCard :> Control
+                         heading (tr Strings.Workspaces.savedWorkspaces) 24 [this.helpButton] this.savedNote
+                         actions ] do
             SettingsUi.add block control
         // The list stands a little under the saved part's buttons.
         block.Padding <- Padding(0,0,0,Dpi.scale 8)
@@ -353,16 +481,28 @@ type WorkspaceView() as this =
 
     member this.restoreButton : Button = Cell.cacheProp this <| fun() ->
         let btn = SettingsUi.button (tr Strings.Workspaces.restoreSelected)
-        // The accent marks the action on the selected workspace, apart from saving a new one.
+        // The accent marks restoring the selected workspace or group, apart from saving a new one.
         btn.Kind <- SettingsButtonKind.Primary
         btn.Enabled <- false
         btn.Click.Add <| fun _ ->
-            this.wm.restore() |> Option.iter(fun result ->
-                // Started apps get a moment to open their windows; those windows are then tried again.
-                let launch (result:WorkspaceRestoreResult) shown =
-                    WorkspaceLaunch.start result.launchable (fun failures -> shown (result.Then(this.wm.retry result,failures)))
-                use dialog = new WorkspaceRestoreDialog(result,launch)
-                dialog.ShowDialog(btn.FindForm()) |> ignore)
+            WorkspaceModel.beginRestore(fun finish ->
+                match this.wm.restore() with
+                | None -> finish()
+                | Some result ->
+                    // Closing the report does not stop a launch already under way.
+                    let mutable started = false
+                    let launch first shown =
+                        started <- true
+                        this.wm.launchMissing(first,fun next ->
+                            try shown next
+                            finally finish())
+                    result.confirm(fun confirmed ->
+                        try
+                            if not btn.IsDisposed then
+                                use dialog = new WorkspaceRestoreDialog(this.wm.manualResult confirmed,launch,autoLaunch=this.wm.autoLaunchMissing)
+                                dialog.ShowDialog(btn.FindForm()) |> ignore
+                        finally
+                            if not started then finish()))
         // Once the turn's changes are done: deleting a row selects it first, then nothing, and
         // following each step lit the button for a moment at every delete.
         let mutable pending = false
@@ -387,23 +527,34 @@ type WorkspaceView() as this =
             this.wm.remove()
             this.reload()
 
+    /// Long translated labels should fit on one line without shrinking the editor.
+    static member editLabelWidth (fields:EditField list) =
+        let width (TextField(caption,_) | ChoiceField(caption,_,_)) =
+            TextRenderer.MeasureText(caption,SettingsUi.bodyFont(),Size.Empty,TextFormatFlags.NoPrefix).Width+Dpi.scale 8
+        fields |> List.map width |> List.fold max (Dpi.scale 112)
+
     member private this.showEditDialog(editInfo:IEditInfo) =
         let fields = editInfo.fields
+        let labelWidth = WorkspaceView.editLabelWidth fields
         use form = new Form(Font=SettingsUi.bodyFont(),FormBorderStyle=FormBorderStyle.FixedDialog,
                             MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,
                             StartPosition=FormStartPosition.CenterParent)
-        form.ClientSize <- Size(Dpi.scale 440,Dpi.scale (96+fields.Length*48))
+        form.ClientSize <- Size(labelWidth+Dpi.scale 328,Dpi.scale (96+fields.Length*48))
         let table = new TableLayoutPanel(Dock=DockStyle.Fill,ColumnCount=2,
                                           RowCount=fields.Length+1,Padding=Padding(Dpi.scale 20))
-        table.ColumnStyles.Add(ColumnStyle(SizeType.Absolute,float32(Dpi.scale 112))) |> ignore
+        table.ColumnStyles.Add(ColumnStyle(SizeType.Absolute,float32 labelWidth)) |> ignore
         table.ColumnStyles.Add(ColumnStyle(SizeType.Percent,100.0f)) |> ignore
         fields |> List.iteri (fun i field ->
             table.RowStyles.Add(RowStyle(SizeType.Absolute,float32(Dpi.scale 48))) |> ignore
             let caption,input =
                 match field with
-                | TextField(caption,editor) -> caption,new SettingsTextInput(editor.control) :> Control
+                | TextField(caption,editor) ->
+                    let control = editor.control
+                    control.AccessibleName <- caption
+                    caption,new SettingsTextInput(control) :> Control
                 | ChoiceField(caption,choices,selected) ->
                     let choice = SettingsUi.choice choices
+                    choice.AccessibleName <- caption
                     choice.SelectedIndex <- selected.Value
                     choice.SelectedIndexChanged.Add(fun _ -> selected.Value <- choice.SelectedIndex)
                     caption,choice :> Control
@@ -444,6 +595,7 @@ type WorkspaceView() as this =
             expanded.Add(model) |> ignore
             (model?children : List2<Dynamic>).iter expand
         expand ws
+        expanded.Add(folderKeys.GetOrCreateValue(ws)) |> ignore
         if loaded then this.reload(box ws)
 
     interface ISettingsView with

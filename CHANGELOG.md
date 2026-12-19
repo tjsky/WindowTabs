@@ -3,6 +3,50 @@
 Releases after v2026.11.11 include upstream WindowTabs changes; upstream release
 notes are kept as written. Fork releases are listed in date order with the rest.
 
+## v2026.12.19-beta.1 — 2026-12-19 (preview)
+
+Changes since v2026.11.11, merging upstream WindowTabs through v2026.12.17-beta.1
+with this fork's tab styles and fixes.
+
+### Tabs, groups and workspaces
+
+- Save a group as a template to reopen its apps and folders together later.
+- Move the tab bar to the bottom of a window, and keep several independent split views in one group.
+- Customize the colour, width and corners of group borders.
+- Select several tabs with Ctrl-click or Shift-click, then move or close them together, with a destination preview while dragging.
+- Pin groups, drag a window onto another group's tabs to join it, and let windows in a group keep separate positions and sizes.
+- Switch back to the last used tab, and close tabs to the right from the tab menu.
+- Preserve each group's taskbar choice across workspace and session restores, and recover missing taskbar previews.
+
+### Appearance
+
+- **Classic trapezoid** is back among the tab styles in Settings → Appearance, with an **Aero** colour preset.
+- Set group colours from the tab menu; they also show in **App rules**.
+- Round floating tabs and restore their spacing.
+
+### Window switching and shortcuts
+
+- Type to find windows in the Alt + Tab switcher.
+- Search open groups in a box of their own (Ctrl + Alt + G), and give a group a shortcut with Alt + Enter on its row.
+- List commands with `--commands` and saved workspace names with `--workspaces`.
+
+### Languages
+
+- Interface languages increase from five to 20. English, 简体中文, 繁體中文, 日本語 and العربية are joined by Deutsch, Español, Français, Italiano, Nederlands, Polski, Português, Русский, Українська, हिन्दी, ไทย, Tiếng Việt, Türkçe, 한국어 and Bahasa Indonesia.
+
+### Support and updates
+
+- **App rules** now refreshes on its own when apps open, close or change windows, without switching pages.
+- Support charts resource use over the last hour and the last day; recording stays off until enabled.
+- Read release highlights in your interface language, mute reminders for one version, and turn on **Pre-release** to try previews early.
+- Update checks, release highlights and diagnostic links point at this fork's repository and releases.
+
+### Upgrading
+
+Exit WindowTabs, replace the old `WindowTabs.exe` and run it. Settings written by
+earlier versions are kept, including `tabStyle: "classic"`, the interface language
+and app rules. The published exe is unsigned, so Windows may ask before it runs.
+
 ## v2026.12.17-beta.1 — 2026-12-17 (preview)
 
 Changes since v2026.11.20.
